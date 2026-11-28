@@ -5,7 +5,9 @@
 //!
 //! Mods don't ship this shared file. They declare `population-palette/set`
 //! actions, and the manager writes one file from the game's original with every
-//! enabled mod's changes; the `population-palette` mod serves it.
+//! enabled mod's changes into the `population-palette` mod, beside the original.
+//! That mod writes the changes into the game's memory once the game has loaded
+//! its own palette (a loose palette file crashes the game).
 //! See plans/mod-manager.md#background-character-colours.
 
 use std::collections::BTreeMap;
@@ -20,6 +22,8 @@ use serde_json::Value;
 pub const GAME_PATH: &str = "SYSTEMS/POPULATION/CHARACTERPALETTEDATA.PRJ";
 /// Where the combined file sits inside the provider's mod folder.
 pub const MERGED_SRC: &str = "merged/CHARACTERPALETTEDATA.PRJ";
+/// The game's own palette beside it, for the provider to find the original colours in memory.
+pub const ORIGINAL_SRC: &str = "merged/ORIGINAL.PRJ";
 pub const PROVIDER: &str = "population-palette";
 pub const SET_ACTION: &str = "population-palette/set";
 
