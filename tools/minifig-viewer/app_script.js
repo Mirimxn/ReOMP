@@ -702,8 +702,10 @@ async function updatePaletteChoice(){const show=!!self.MM&&isPopulation();for(co
   const sel=$('expPalette');
   try{if(!PALETTE_NAMES)PALETTE_NAMES=await MM.paletteCharacters();}
   catch(e){sel.innerHTML='<option value="">(the game palette could not be read)</option>';console.error(e);return;}
-  const g=guessPalette(CH.C.baseName,PALETTE_NAMES);const esc=(t)=>t.replace(/[&<>"]/g,(c)=>'&#'+c.charCodeAt(0)+';');
-  sel.innerHTML='<option value="">Keep the game\'s colours</option>'+PALETTE_NAMES.map(n=>'<option'+(n===g?' selected':'')+'>'+esc(n)+'</option>').join('');}
+  // not chosen by default: an installed palette crashes the game when a background character is turned into a quest
+  // character (Coruscant's talking clone, Kamino) — see plans/roadmap.md, 2026-11-29. The guess is marked instead.
+  const guess=guessPalette(CH.C.baseName,PALETTE_NAMES),g=null;const esc=(t)=>t.replace(/[&<>"]/g,(c)=>'&#'+c.charCodeAt(0)+';');
+  sel.innerHTML='<option value="">Keep the game\'s colours</option>'+PALETTE_NAMES.map(n=>'<option value="'+esc(n)+'"'+(n===g?' selected':'')+'>'+esc(n)+(n===guess?' (probably this one)':'')+'</option>').join('');}
 const PALETTE_PARTS={head:['Skin'],body_front:['Upper Body'],body_back:['Upper Body'],arm_l:['Arms'],arm_r:['Arms'],hand_l:['Hands'],hand_r:['Hands'],
   leg_l:['Lower Body','Legs'],leg_r:['Lower Body','Legs'],hips:['Lower Body','Hips']};
 const PALETTE_DEP={id:'population-palette',minVersion:'1.0.0'};
