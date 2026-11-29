@@ -29,3 +29,7 @@ Reference `omp-lswtss-asset-replacement.dll` with `<Private>false</Private>`. Al
 | `AddHideFilter(owner, Func<string, bool> isHidden)` | Given the canonical path; returning `true` makes the game's lookup fail as if the file didn't exist, even when a loose copy is in the game folder. Returns an `IDisposable`. |
 
 Observers and filters run on the game's loading thread in registration order. An exception in one is logged and doesn't affect the others or the game's lookup.
+
+## Files the game reads straight from its archives
+
+Some files are not opened: the game asks the archive where a file's data is and reads it from there (level population scenes and the `SYSTEMS/POPULATION` data, at least). From 1.0.2, for a registered file that replaces one in the archives, that question is answered "not in the archives", so the game opens the mod's file instead. Before, the answer was "found" with no position written, and the game crashed when it loaded such a file (even an unchanged copy).
