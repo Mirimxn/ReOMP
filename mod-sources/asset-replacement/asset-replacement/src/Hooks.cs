@@ -33,6 +33,8 @@ public static partial class AssetReplacement
         }
     );
 
+    const bool DisableExistsAnswer = true;
+
     // A path in the game folder that never exists, for opening hidden files.
     static readonly nint _missingPath = Marshal.StringToCoTaskMemUTF8("omp-hidden/this-file-is-hidden");
 
@@ -110,7 +112,10 @@ public static partial class AssetReplacement
         (nativeDataRawPtr) =>
         {
             var result = _isFileExistsHook!.Trampoline!(nativeDataRawPtr);
-            if (result || nativeDataRawPtr == nint.Zero || !HasRegistrations)
+            // TEST 1.0.4: the path of a handle the archives don't have is no longer read here, to see whether
+            // reading it is what crashes the game near Coruscant's Federal District puzzle (any mod installed).
+            // New files the archive index doesn't list (vehicle previews) may not load in this test build.
+            if (DisableExistsAnswer || result || nativeDataRawPtr == nint.Zero || !HasRegistrations)
             {
                 return result;
             }

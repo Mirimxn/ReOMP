@@ -12,7 +12,7 @@ public static partial class V1
         {
             var result = _cApi1NttResourceHandleAsyncLoadMethodHook!.Trampoline!(nativeDataRawPtr);
 
-            if (_vehicleDebugLog && nativeDataRawPtr != nint.Zero)
+            if (false && _vehicleDebugLog && nativeDataRawPtr != nint.Zero) // TEST v1 0.2.5: the handle's path isn't read
             {
                 try
                 {
