@@ -74,10 +74,10 @@ public static partial class AssetReplacement
     );
 
     // Vtable slot 31 looks a path up in the archives and writes where its data is (archive index and
-    // offset) to arg1. The game reads some files straight from that place instead of opening them:
-    // level population scenes and the SYSTEMS/POPULATION data, at least. A mod's replacement for an
-    // archive file must answer "not in the archives", or the game reads from a position this hook
-    // never wrote and crashes. A new file (not in the archives) keeps the old answer.
+    // offset) to arg1. Registered files answer "found" without a position, as OMP always did: answering
+    // "not found" for replaced archive files (1.0.2) made the game crash with ordinary character mods.
+    // Files the game reads straight from that position (level population scenes, SYSTEMS/POPULATION
+    // data) therefore can't be replaced through this mod yet; see mod.md.
     static readonly CFuncHook1<CApi1.NuFileDeviceDat.FileGetPositionMethod.NativeDelegate> _getPositionHook = new(
         CApi1.NuFileDeviceDat.FileGetPositionMethod.Info.NativePtr,
         (nativeDataRawPtr, arg0, arg1) =>
@@ -95,12 +95,6 @@ public static partial class AssetReplacement
                     }
                     if (IsRegistered(canon))
                     {
-                        var inArchive = _getPositionHook!.Trampoline!(nativeDataRawPtr, arg0, arg1) != 0;
-                        if (inArchive)
-                        {
-                            LogOnce(canon, $"{canon}: replaces an archive file; reported as not in the archives so the game opens the mod's file");
-                            return 0;
-                        }
                         return 1;
                     }
                 }
@@ -108,17 +102,6 @@ public static partial class AssetReplacement
             return _getPositionHook!.Trampoline!(nativeDataRawPtr, arg0, arg1);
         }
     );
-
-    static readonly System.Collections.Generic.HashSet<string> _logged = new();
-
-    static void LogOnce(string key, string message)
-    {
-        lock (_logged)
-        {
-            if (!_logged.Add(key)) return;
-        }
-        Log(message);
-    }
 
     // The game checks its archive index before loading some resources (e.g. vehicle
     // previews). Files added by mods aren't in that index, so report them as existing.
