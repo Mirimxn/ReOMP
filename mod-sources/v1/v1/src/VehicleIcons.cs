@@ -59,16 +59,7 @@ public static partial class V1
     // Called from the file hooks for every file the game opens from its DAT archives.
     static void EnsureVehicleIconSheet(string requestedPath)
     {
-        // The palette, area population and quest files are logged in every session (few requests) while
-        // background characters are being worked on; the rest only with a mod's debugLog.
-        if (requestedPath.Contains("systems/", StringComparison.OrdinalIgnoreCase) ||
-            requestedPath.Contains("_population.", StringComparison.OrdinalIgnoreCase) ||
-            requestedPath.Contains("quests/", StringComparison.OrdinalIgnoreCase))
-        {
-            var served = FetchIsDiskResourceRegistered(GetResourceCanonPath(requestedPath));
-            VehicleLog($"file request: {requestedPath} -> {(served ? "mod file" : "game DAT")}");
-        }
-        else if (_vehicleDebugLog &&
+        if (_vehicleDebugLog &&
             (requestedPath.Contains("ui/icons", StringComparison.OrdinalIgnoreCase) ||
              requestedPath.Contains("chars/minifig", StringComparison.OrdinalIgnoreCase) ||
              requestedPath.Contains("chars/population", StringComparison.OrdinalIgnoreCase) ||
