@@ -279,8 +279,8 @@ fn combine_palette(core: &Core, specs: &[Spec], mods: &mut [DeployMod], reasons:
         Err(e) => return reasons.push(format!("Couldn't read the game's background-character colours: {e}")),
     };
     match palette::apply_edits(&original, &edits) {
-        // Not placed at the game path: the game crashes with a loose palette. The provider finds the changed
-        // palettes in the game's memory by comparing the two files and writes the new colours there.
+        // Not placed at the game path: the provider compares the two files and writes the changed palettes
+        // into the game's own as the game unpacks it.
         Ok(bytes) => {
             provider.generated = vec![(palette::MERGED_SRC.to_string(), bytes), (palette::ORIGINAL_SRC.to_string(), original)];
             provider.generated_sha = crate::deploy::generated_sha(&provider.generated);

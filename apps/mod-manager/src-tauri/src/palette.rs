@@ -6,8 +6,8 @@
 //! Mods don't ship this shared file. They declare `population-palette/set`
 //! actions, and the manager writes one file from the game's original with every
 //! enabled mod's changes into the `population-palette` mod, beside the original.
-//! That mod writes the changes into the game's memory once the game has loaded
-//! its own palette (a loose palette file crashes the game).
+//! That mod writes the changes into the palette as the game unpacks it from
+//! its archives.
 //! See plans/mod-manager.md#background-character-colours.
 
 use std::collections::BTreeMap;

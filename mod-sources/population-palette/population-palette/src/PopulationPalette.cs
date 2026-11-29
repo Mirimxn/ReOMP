@@ -15,10 +15,9 @@ namespace OMP.LSWTSS;
 /// writes the game's own palette (<c>merged/ORIGINAL.PRJ</c>) and the palette with every enabled mod's
 /// changes (<c>merged/CHARACTERPALETTEDATA.PRJ</c>) into this mod's folder.
 ///
-/// The palette is not given to the game as a file: the game crashes when a background character it painted
-/// from a loose palette becomes a quest character. Instead, each time the game loads its own palette, this
-/// mod finds the changed palettes in the game's memory (by the sequence of their original colours) and
-/// writes the new colours and switches there. It logs what it found to <c>omp-population-palette.log</c>.
+/// The palette is not given to the game as a file: the new colours are written into it as the game unpacks it
+/// from its archives (see <see cref="Unpacking"/>), with a slower search of memory as a fallback. It logs what it does
+/// to <c>omp-population-palette.log</c>.
 /// </summary>
 public static class PopulationPalette
 {
@@ -151,13 +150,22 @@ public static class PopulationPalette
             return;
         }
         var pass = Interlocked.Increment(ref _pass);
-        Log($"the game asked for its palette (load {pass}); changing the colours in memory");
+        var patchedBefore = Unpacking.Patched;
+        Log($"the game asked for its palette (load {pass})");
         // The game parses the file after the request returns, and may copy the colours on: write them several times.
         // Every pass runs, even after a find, because a find can be a stale copy rather than the game's palette.
         Task.Run(async () =>
         {
+            // Normally the palette is changed as the game unpacks it. Only when that didn't happen, search memory:
+            // that search is slow (about a minute) and too late for the far-away characters.
+            await Task.Delay(5000);
+            if (Unpacking.Patched > patchedBefore)
+            {
+                return;
+            }
+            Log($"load {pass}: the palette wasn't changed while unpacking; searching memory");
             var anyMissing = true;
-            foreach (var delay in new[] { 300, 700, 1000, 2000, 4000, 8000 })
+            foreach (var delay in new[] { 0, 1000, 2000, 4000 })
             {
                 await Task.Delay(delay);
                 await Scanning.WaitAsync();
@@ -200,6 +208,9 @@ public static class PopulationPalette
 
         static CFuncHook1<DecompressDelegate>? _hook;
         static int _patched;
+
+        /// <summary>How many palettes were changed while unpacking, this session.</summary>
+        public static int Patched => Volatile.Read(ref _patched);
 
         public static void Hook()
         {

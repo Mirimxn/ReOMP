@@ -33,8 +33,6 @@ public static partial class AssetReplacement
         }
     );
 
-    const bool DisableExistsAnswer = true;
-
     // A path in the game folder that never exists, for opening hidden files.
     static readonly nint _missingPath = Marshal.StringToCoTaskMemUTF8("omp-hidden/this-file-is-hidden");
 
@@ -105,32 +103,8 @@ public static partial class AssetReplacement
         }
     );
 
-    // The game checks its archive index before loading some resources (e.g. vehicle
-    // previews). Files added by mods aren't in that index, so report them as existing.
-    static readonly CFuncHook1<NttResourceHandle.IsFileExistsMethod.NativeDelegate> _isFileExistsHook = new(
-        NttResourceHandle.IsFileExistsMethod.Info.NativePtr,
-        (nativeDataRawPtr) =>
-        {
-            var result = _isFileExistsHook!.Trampoline!(nativeDataRawPtr);
-            // TEST 1.0.4: the path of a handle the archives don't have is no longer read here, to see whether
-            // reading it is what crashes the game near Coruscant's Federal District puzzle (any mod installed).
-            // New files the archive index doesn't list (vehicle previews) may not load in this test build.
-            if (DisableExistsAnswer || result || nativeDataRawPtr == nint.Zero || !HasRegistrations)
-            {
-                return result;
-            }
-            try
-            {
-                var path = ((NttResourceHandle.NativeHandle)nativeDataRawPtr).ResourcePath1;
-                if (!string.IsNullOrEmpty(path) && IsRegistered(path))
-                {
-                    return true;
-                }
-            }
-            catch (Exception)
-            {
-            }
-            return result;
-        }
-    );
+    // There used to be a hook on NttResourceHandle.IsFileExists here, from the original v1, answering "exists"
+    // for mod files the archive index doesn't list. It read the handle's ResourcePath1, which crashes the game
+    // for some handles (near the Federal District puzzle in Coruscant, with any mod installed). Without it, new
+    // characters, vehicles and their previews still load (developer test, 0.14.10), so it was removed in 1.1.0.
 }

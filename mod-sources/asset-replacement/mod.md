@@ -1,6 +1,6 @@
 # Asset Replacement
 
-Routes the game's lookups for mod-supplied game files to the copies in the game folder. It is the only mod that hooks the game's archive file device (`NuFileDeviceDat` create-file and get-position, `NttResourceHandle::IsFileExists`, and the device constructors). Other mods use the API below instead of hooking those functions. [Plan](../../plans/mods/asset-replacement.md)
+Routes the game's lookups for mod-supplied game files to the copies in the game folder. It is the only mod that hooks the game's archive file device (`NuFileDeviceDat` create-file and get-position, and the device constructors). Other mods use the API below instead of hooking those functions. [Plan](../../plans/mods/asset-replacement.md)
 
 ## Manifest action
 
@@ -30,6 +30,8 @@ Reference `omp-lswtss-asset-replacement.dll` with `<Private>false</Private>`. Al
 
 Observers and filters run on the game's loading thread in registration order. An exception in one is logged and doesn't affect the others or the game's lookup.
 
-## Files the game reads straight from its archives
+## Crash fixed in 1.1.0
 
-Some files are not opened: the game asks the archive where a file's data is (archive device vtable slot 31) and reads it from there. Level population scenes and the `SYSTEMS/POPULATION` data (the palette included) are loaded this way, and registering a replacement for one crashes the game when it loads, even for an unchanged copy. Registered files answer that question "found" without a position; answering "not found" for replaced archive files (1.0.2) made the game crash with ordinary character mods and was reverted in 1.0.3. Until this is solved, don't register those files.
+Up to 1.0.3 this mod also hooked `NttResourceHandle::IsFileExists`, as the original v1 did, to answer "exists" for mod files the archive index doesn't list. To decide, it read the resource handle's path, and for some handles that read crashes the game outright: near the Federal District puzzle in Coruscant the game crashed whenever any mod with registered files was installed. 1.1.0 removes that hook. New characters, vehicles and their previews still load without it.
+
+For a while the crash was blamed on replaced level population scenes and on the palette, because tests with those were the ones that went to that spot. Unchanged copies of both crashed only because of this hook; they can be registered like any other file.

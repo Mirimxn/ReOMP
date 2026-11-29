@@ -32,7 +32,6 @@ public static partial class AssetReplacement
             _datDeviceConstructorHook.Enable();
             _createFileHook.Enable();
             _getPositionHook.Enable();
-            _isFileExistsHook.Enable();
             _isInitialized = true;
         }
         Log("file hooks enabled");
