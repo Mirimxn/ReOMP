@@ -139,6 +139,7 @@ public static class PopulationPalette
             }
             AssetReplacement.InitIfNotInitialized();
             _observer = AssetReplacement.AddRequestObserver(modId, OnRequest);
+            Unpacking.Hook();
             Log($"waiting for the game to load its palette ({patches.Count} palettes to change)");
         }
     }
@@ -179,6 +180,86 @@ public static class PopulationPalette
     }
 
     static readonly SemaphoreSlim Scanning = new(1, 1);
+
+    /// <summary>
+    /// The game's archives store files in Oodle-compressed chunks, unpacked by oo2core's OodleLZ_Decompress.
+    /// Each unpacked chunk is searched for the changed palettes as stored in the file and written before the game
+    /// reads it, so every part of the game sees the new colours from the start. The memory scan stays as a fallback.
+    /// </summary>
+    static class Unpacking
+    {
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate long DecompressDelegate(nint comp, long compSize, nint raw, long rawLen, int fuzzSafe, int checkCrc, int verbosity,
+            nint decBufBase, long decBufSize, nint callback, nint callbackUserData, nint decoderMemory, long decoderMemorySize, int threadPhase);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
+        static extern nint GetModuleHandleA(string name);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
+        static extern nint GetProcAddress(nint module, string name);
+
+        static CFuncHook1<DecompressDelegate>? _hook;
+        static int _patched;
+
+        public static void Hook()
+        {
+            try
+            {
+                var module = GetModuleHandleA("oo2core_8_win64.dll");
+                var function = module == 0 ? 0 : GetProcAddress(module, "OodleLZ_Decompress");
+                if (function == 0)
+                {
+                    Log("Oodle isn't loaded; only the memory scan is used");
+                    return;
+                }
+                _hook = new CFuncHook1<DecompressDelegate>(function, Detour);
+                _hook.Enable();
+                Log("watching the game unpack its files for the palette");
+            }
+            catch (Exception e)
+            {
+                Log($"couldn't watch the game unpack its files: {e.Message}");
+            }
+        }
+
+        static long Detour(nint comp, long compSize, nint raw, long rawLen, int fuzzSafe, int checkCrc, int verbosity,
+            nint decBufBase, long decBufSize, nint callback, nint callbackUserData, nint decoderMemory, long decoderMemorySize, int threadPhase)
+        {
+            var result = _hook!.Trampoline!(comp, compSize, raw, rawLen, fuzzSafe, checkCrc, verbosity, decBufBase, decBufSize, callback, callbackUserData, decoderMemory, decoderMemorySize, threadPhase);
+            try
+            {
+                if (result > 0 && raw != 0 && result < int.MaxValue)
+                {
+                    PatchChunk(raw, (int)result);
+                }
+            }
+            catch
+            {
+            }
+            return result;
+        }
+
+        static unsafe void PatchChunk(nint raw, int length)
+        {
+            var patches = _patches;
+            if (patches == null) return;
+            var data = new Span<byte>((void*)raw, length);
+            foreach (var patch in patches)
+            {
+                if (patch.RawOriginal.Length == 0 || patch.RawOriginal.Length != patch.RawChanged.Length) continue;
+                var from = 0;
+                while (from < data.Length)
+                {
+                    var hit = data.Slice(from).IndexOf(patch.RawOriginal);
+                    if (hit < 0) break;
+                    patch.RawChanged.CopyTo(data.Slice(from + hit));
+                    from += hit + patch.RawChanged.Length;
+                    var n = Interlocked.Increment(ref _patched);
+                    if (n <= 50) Log($"{patch.Describe()}: changed while the game unpacked its palette");
+                }
+            }
+        }
+    }
 
     /// <summary>Finds every changed palette in memory and writes it. True when each was found at least once.</summary>
     static bool ApplyAll(int pass)
