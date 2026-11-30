@@ -698,13 +698,11 @@ function Planned({ label }: { label: string }) {
 
 const isActive = (m: ModView) => m.enabled || m.selected !== null;
 
-/// Mods in the order they were first seen: at the first load active mods (enabled, or brought in as
-/// a dependency) come first; mods seen later go to the end. Switching a mod on doesn't move it.
-function orderMods(mods: ModView[], rank: Map<string, number>): ModView[] {
-  const unseen = mods.filter((m) => !rank.has(m.id));
-  unseen.sort((a, b) => Number(isActive(b)) - Number(isActive(a)));
-  for (const m of unseen) rank.set(m.id, rank.size);
-  return [...mods].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+/// Active mods (enabled, or brought in as a dependency) first; the order within each group is unchanged.
+/// A mod switched on moves up to the active ones, but the page doesn't scroll after it (see
+/// `overflow-anchor` in index.html): the mods that were around it stay in view.
+function orderMods(mods: ModView[]): ModView[] {
+  return [...mods].sort((a, b) => Number(isActive(b)) - Number(isActive(a)));
 }
 
 function matchesShow(m: ModView, show: "all" | "active" | "inactive") {
@@ -725,9 +723,6 @@ function App() {
   const [tab, setTab] = useState<Tab>("mods");
   const [query, setQuery] = useState("");
   const [show, setShow] = useState<"all" | "active" | "inactive">("all");
-  // The list order is fixed the first time a mod is seen (active mods first at startup), so a mod
-  // doesn't jump to the top when it is switched on. Mods added later go to the end.
-  const listRank = useRef(new Map<string, number>());
   const tabRef = useRef(tab);
   tabRef.current = tab;
 
@@ -927,7 +922,7 @@ function App() {
             </select>
           </div>
           {(() => {
-            const shown = orderMods(library.mods, listRank.current).filter(
+            const shown = orderMods(library.mods).filter(
               (m) => matchesShow(m, show) && matchesQuery(m, query),
             );
             return shown.length === 0 ? (

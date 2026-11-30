@@ -6,6 +6,8 @@
     <title>ReOMP Mod Manager</title>
     <style>
       :root { color-scheme: light dark; font-family: system-ui, sans-serif; font-size: 15px; }
+      /* no scroll anchoring: a mod moving up to the active ones when switched on must not drag the page with it */
+      html, body { overflow-anchor: none; }
       body { margin: 0; }
       .app { padding: 1.25rem 1.5rem; min-height: 100vh; box-sizing: border-box; position: relative; }
       /* the bar with the title, tabs and buttons stays at the top while the page scrolls */

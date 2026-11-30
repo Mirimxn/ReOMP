@@ -1,6 +1,6 @@
 # Asset Replacement
 
-Routes the game's lookups for mod-supplied game files to the copies in the game folder. It is the only mod that hooks the game's archive file device (`NuFileDeviceDat` create-file and get-position, and the device constructors). Other mods use the API below instead of hooking those functions. [Plan](../../plans/mods/asset-replacement.md)
+Routes the game's lookups for mod-supplied game files to the copies in the game folder. It is the only mod that hooks the game's archive file device (`NuFileDeviceDat` create-file and get-position, and the device constructors) and Oodle's `OodleLZ_Decompress`. Other mods use the API below instead of hooking those functions. [Plan](../../plans/mods/asset-replacement.md)
 
 ## Manifest action
 
@@ -13,6 +13,18 @@ Declare `{"id": "asset-replacement", "minVersion": "1.0.0"}` as a dependency. `p
 The ReOMP Mod Manager places the file at `path` in the game folder when it installs the mod, keeps any loose original aside and restores it when the mod is removed. At startup this mod only registers the lookup. If nothing is at `path` (an install made without the manager), the packaged file is copied there; an existing file is never deleted or overwritten.
 
 A path belongs to the first mod that registers it. A later registration from another mod is rejected and logged with both mod IDs; the manager blocks such conflicts before deployment.
+
+## Patching files the game reads straight from its archives
+
+Some files never reach the file hooks: the game reads them directly at the position its archive index gives. Examples are the area load lists (`*.scene_baked.res`) and `SYSTEMS/POPULATION` data such as `AgentTypesData.prj` and `CharacterPaletteData.prj`. Registering a copy of such a file does nothing. Change it with a patch instead, applied as the game unpacks the file's compressed chunks:
+
+```json
+{ "typeId": "asset-replacement/patch", "payload": { "path": "systems/population/agenttypesdata.prj", "find": "0102…", "replace": "0103…" } }
+```
+
+`find` and `replace` are hex strings of the same length (spaces allowed). Every place the `find` bytes appear in an unpacked chunk is overwritten, so make them long enough to be unique (for example a whole resource handle: ID, length and path). `path` names the file for logs. Keeping the length keeps every offset in the file valid; a change that needs a different length can often use a mod file whose path has the same length as the original.
+
+Patches from different mods coexist. A patch whose bytes contain, or are contained in, another mod's patch is rejected and logged with both mod IDs. Each write is logged (the first 20 per patch). A pattern split across two compressed chunks isn't found; nothing is changed then.
 
 ## C# API
 
@@ -27,6 +39,7 @@ Reference `omp-lswtss-asset-replacement.dll` with `<Private>false</Private>`. Al
 | `RegisterModFile(modId, modDirPath, path, srcPath)` | What the manifest action does, for providers that forward their own resource actions. |
 | `AddRequestObserver(owner, Action<string> observer)` | Called with the requested path for every file the game opens from its archives. Returns an `IDisposable` that removes it. |
 | `AddHideFilter(owner, Func<string, bool> isHidden)` | Given the canonical path; returning `true` makes the game's lookup fail as if the file didn't exist, even when a loose copy is in the game folder. Returns an `IDisposable`. |
+| `AddUnpackPatch(owner, label, byte[] find, byte[] replace, Action? onApplied)` | Overwrites `find` with `replace` (same length) wherever it appears in a chunk the game unpacks. Returns an `IDisposable` that removes it, or `null` when another owner already patches overlapping bytes. `onApplied` runs on the loading thread after each write. |
 
 Observers and filters run on the game's loading thread in registration order. An exception in one is logged and doesn't affect the others or the game's lookup.
 
