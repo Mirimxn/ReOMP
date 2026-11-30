@@ -232,5 +232,28 @@ public static partial class AssetReplacement
         return false;
     }
 
-    static void Log(string message) => Console.WriteLine($"[asset-replacement] {message}");
+    static readonly object LogGate = new();
+    static string? _logPath;
+
+    // Console and <game>/omp-asset-replacement.log (started fresh each session).
+    static void Log(string message)
+    {
+        Console.WriteLine($"[asset-replacement] {message}");
+        try
+        {
+            lock (LogGate)
+            {
+                if (_logPath == null)
+                {
+                    var dir = Path.GetDirectoryName(Environment.ProcessPath) ?? ".";
+                    _logPath = Path.Combine(dir, "omp-asset-replacement.log");
+                    File.WriteAllText(_logPath, "");
+                }
+                File.AppendAllText(_logPath, $"[{DateTime.Now:HH:mm:ss}] {message}\n");
+            }
+        }
+        catch
+        {
+        }
+    }
 }

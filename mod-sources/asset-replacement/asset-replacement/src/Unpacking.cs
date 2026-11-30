@@ -20,6 +20,9 @@ public static partial class AssetReplacement
         public required string Label;
         public required byte[] Find;
         public required byte[] Replace;
+        /// <summary>The file name the patch is for, lower case (for the "file unpacked" log line), or null.</summary>
+        public string? FileName;
+        public int Seen;
         public Action? OnApplied;
         public int Applied;
     }
@@ -32,14 +35,23 @@ public static partial class AssetReplacement
     /// owner already patches the same bytes (logged with both owners). <paramref name="onApplied"/> runs, on the
     /// game's loading thread, each time the patch is written.
     /// </summary>
-    public static IDisposable? AddUnpackPatch(string owner, string label, byte[] find, byte[] replace, Action? onApplied = null)
+    public static IDisposable? AddUnpackPatch(string owner, string label, byte[] find, byte[] replace, Action? onApplied = null) =>
+        AddUnpackPatch(owner, label, find, replace, null, onApplied);
+
+    /// <summary>
+    /// As above; <paramref name="gamePath"/> names the file the bytes are in. When a chunk that starts that file
+    /// is unpacked, the log says so and whether the bytes were found, which tells a missing match from a file
+    /// the game doesn't unpack through Oodle.
+    /// </summary>
+    public static IDisposable? AddUnpackPatch(string owner, string label, byte[] find, byte[] replace, string? gamePath, Action? onApplied)
     {
         if (find.Length == 0 || find.Length != replace.Length)
         {
             Log($"{owner}: patch \"{label}\" skipped: the bytes to find and their replacement must be the same, non-zero length");
             return null;
         }
-        var patch = new UnpackPatch { Owner = owner, Label = label, Find = find, Replace = replace, OnApplied = onApplied };
+        var fileName = string.IsNullOrEmpty(gamePath) ? null : System.IO.Path.GetFileName(CanonPath(gamePath)).ToLowerInvariant();
+        var patch = new UnpackPatch { Owner = owner, Label = label, Find = find, Replace = replace, FileName = fileName, OnApplied = onApplied };
         lock (_lock)
         {
             foreach (var other in _unpackPatches)
@@ -82,6 +94,7 @@ public static partial class AssetReplacement
         static extern nint GetProcAddress(nint module, string name);
 
         static CFuncHook1<DecompressDelegate>? _hook;
+        static int _chunks;
         static int _tried;
 
         public static void Hook()
@@ -127,9 +140,12 @@ public static partial class AssetReplacement
         {
             var patches = _unpackPatches;
             if (patches.Length == 0) return;
+            if (Interlocked.Increment(ref _chunks) == 1) Log("the game unpacked its first file chunk; patches are being checked");
             var data = new Span<byte>((void*)raw, length);
             foreach (var patch in patches)
             {
+                var startsFile = patch.FileName != null && HeaderNames(data, patch.FileName);
+                var before = patch.Applied;
                 var from = 0;
                 while (from < data.Length)
                 {
@@ -148,8 +164,25 @@ public static partial class AssetReplacement
                         Log($"{patch.Owner}: after patch \"{patch.Label}\": {e.Message}");
                     }
                 }
+                if (startsFile && Interlocked.Increment(ref patch.Seen) <= 10)
+                {
+                    Log(patch.Applied > before
+                        ? $"{patch.Owner}: unpacked {patch.FileName}, patch \"{patch.Label}\" written"
+                        : $"{patch.Owner}: unpacked {patch.FileName} ({length} bytes in this chunk), but the bytes of patch \"{patch.Label}\" weren't in it");
+                }
             }
         }
+    }
+
+    // A game file starts with its header: a size, "CC4HSERHSER", then its own path. True when the start of the
+    // chunk names the file (case-insensitive).
+    static bool HeaderNames(ReadOnlySpan<byte> chunk, string fileName)
+    {
+        var head = chunk.Slice(0, Math.Min(chunk.Length, 160));
+        if (head.IndexOf("HSERHSER"u8) < 0) return false;
+        Span<char> text = stackalloc char[head.Length];
+        for (var i = 0; i < head.Length; i++) text[i] = char.ToLowerInvariant((char)head[i]);
+        return ((ReadOnlySpan<char>)text).IndexOf(("/" + fileName).AsSpan()) >= 0;
     }
 
     /// <summary>Handler for the <c>asset-replacement/patch</c> manifest action.</summary>
@@ -184,7 +217,7 @@ public static partial class AssetReplacement
                 Log($"{modId}: patch for {payload.Path} skipped: {e.Message}");
                 return;
             }
-            AddUnpackPatch(modId, $"{CanonPath(payload.Path)} ({modId})", find, replace);
+            AddUnpackPatch(modId, $"{CanonPath(payload.Path)} ({modId})", find, replace, payload.Path, null);
         }
 
         static byte[] FromHex(string hex)

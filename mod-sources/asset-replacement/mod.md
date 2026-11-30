@@ -24,7 +24,7 @@ Some files never reach the file hooks: the game reads them directly at the posit
 
 `find` and `replace` are hex strings of the same length (spaces allowed). Every place the `find` bytes appear in an unpacked chunk is overwritten, so make them long enough to be unique (for example a whole resource handle: ID, length and path). `path` names the file for logs. Keeping the length keeps every offset in the file valid; a change that needs a different length can often use a mod file whose path has the same length as the original.
 
-Patches from different mods coexist. A patch whose bytes contain, or are contained in, another mod's patch is rejected and logged with both mod IDs. Each write is logged (the first 20 per patch). A pattern split across two compressed chunks isn't found; nothing is changed then.
+Patches from different mods coexist. A patch whose bytes contain, or are contained in, another mod's patch is rejected and logged with both mod IDs. Each write is logged (the first 20 per patch), and so is each time the named file is unpacked, with whether the bytes were in it. Since 1.2.1 everything this mod logs also goes to `omp-asset-replacement.log` in the game folder. A pattern split across two compressed chunks isn't found; nothing is changed then.
 
 ## C# API
 
