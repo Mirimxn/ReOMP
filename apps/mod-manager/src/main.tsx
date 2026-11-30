@@ -673,12 +673,61 @@ function GameFiles({ targets }: { targets: TargetView[] }) {
   );
 }
 
+type Tab = "mods" | "files" | "characters" | "npcs" | "cutscenes" | "spaceships" | "vehicles" | "levels";
+const TABS: [Tab, string][] = [
+  ["mods", "Mods"],
+  ["files", "Game files"],
+  ["characters", "Characters"],
+  ["npcs", "NPC editor"],
+  ["cutscenes", "Cutscene editor"],
+  ["spaceships", "Spaceship editor"],
+  ["vehicles", "Vehicle editor"],
+  ["levels", "Level editor"],
+];
+/// Tabs kept for editors that aren't built yet.
+const PLANNED = new Set<Tab>(["npcs", "cutscenes", "spaceships", "vehicles", "levels"]);
+
+function Planned({ label }: { label: string }) {
+  return (
+    <section>
+      <h2>{label}</h2>
+      <p className="empty">Coming in a later version.</p>
+    </section>
+  );
+}
+
+const isActive = (m: ModView) => m.enabled || m.selected !== null;
+
+/// Mods in the order they were first seen: at the first load active mods (enabled, or brought in as
+/// a dependency) come first; mods seen later go to the end. Switching a mod on doesn't move it.
+function orderMods(mods: ModView[], rank: Map<string, number>): ModView[] {
+  const unseen = mods.filter((m) => !rank.has(m.id));
+  unseen.sort((a, b) => Number(isActive(b)) - Number(isActive(a)));
+  for (const m of unseen) rank.set(m.id, rank.size);
+  return [...mods].sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+}
+
+function matchesShow(m: ModView, show: "all" | "active" | "inactive") {
+  return show === "all" || (show === "active") === isActive(m);
+}
+
+function matchesQuery(m: ModView, query: string) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = `${m.name} ${m.id} ${m.description ?? ""}`.toLowerCase();
+  return words.every((w) => text.includes(w));
+}
+
 function App() {
   const [library, setLibrary] = useState<LibraryView | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"mods" | "files" | "characters">("mods");
+  const [tab, setTab] = useState<Tab>("mods");
+  const [query, setQuery] = useState("");
+  const [show, setShow] = useState<"all" | "active" | "inactive">("all");
+  // The list order is fixed the first time a mod is seen (active mods first at startup), so a mod
+  // doesn't jump to the top when it is switched on. Mods added later go to the end.
+  const listRank = useRef(new Map<string, number>());
   const tabRef = useRef(tab);
   tabRef.current = tab;
 
@@ -743,15 +792,11 @@ function App() {
       <header>
         <h1>ReOMP Mod Manager</h1>
         <nav className="tabs">
-          <button className={tab === "mods" ? "active" : ""} onClick={() => setTab("mods")}>
-            Mods
-          </button>
-          <button className={tab === "files" ? "active" : ""} onClick={() => setTab("files")}>
-            Game files
-          </button>
-          <button className={tab === "characters" ? "active" : ""} onClick={() => setTab("characters")}>
-            Characters
-          </button>
+          {TABS.map(([id, label]) => (
+            <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+              {label}
+            </button>
+          ))}
         </nav>
         <button
           className="start-game"
@@ -778,6 +823,7 @@ function App() {
 
       {tab === "files" && <GameFiles targets={library.targets} />}
       {tab === "characters" && <Characters targets={library.targets} />}
+      {PLANNED.has(tab) && <Planned label={TABS.find(([id]) => id === tab)![1]} />}
       <div hidden={tab !== "mods"}>
       <section>
         <h2>Game</h2>
@@ -865,14 +911,36 @@ function App() {
       {library.mods.length === 0 ? (
         <p className="empty">No mods in the library yet.</p>
       ) : (
-        <ul className="mods">
-          {/* active mods (enabled, or brought in as a dependency) first; the order within each group is unchanged */}
-          {[...library.mods]
-            .sort((a, b) => Number(b.enabled || b.selected !== null) - Number(a.enabled || a.selected !== null))
-            .map((m) => (
-            <ModRow key={m.id} mod={m} onOutcome={showOutcome} />
-          ))}
-        </ul>
+        <>
+          <div className="toolbar">
+            <input
+              className="search"
+              type="search"
+              placeholder="Search mods by name, ID or description"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <select value={show} onChange={(e) => setShow(e.target.value as typeof show)} title="Which mods to show">
+              <option value="all">All mods</option>
+              <option value="active">Active only</option>
+              <option value="inactive">Inactive only</option>
+            </select>
+          </div>
+          {(() => {
+            const shown = orderMods(library.mods, listRank.current).filter(
+              (m) => matchesShow(m, show) && matchesQuery(m, query),
+            );
+            return shown.length === 0 ? (
+              <p className="empty">No mods match.</p>
+            ) : (
+              <ul className="mods">
+                {shown.map((m) => (
+                  <ModRow key={m.id} mod={m} onOutcome={showOutcome} />
+                ))}
+              </ul>
+            );
+          })()}
+        </>
       )}
 
       {library.legacy.length > 0 && (
