@@ -996,6 +996,68 @@ pub async fn assets_read(app: AppHandle, path: String, source: u32) -> Result<ta
     .map_err(|e| e.to_string())?
 }
 
+/// One game file from the archives (the latest archive holding it), ignoring loose copies.
+fn read_archived(index: &crate::assets::AssetIndex, path: &str) -> Result<Vec<u8>, String> {
+    let item = index
+        .search(path, "", 64)
+        .0
+        .into_iter()
+        .filter(|i| i.path == path && i.source != crate::assets::LOOSE)
+        .max_by_key(|i| i.source)
+        .ok_or_else(|| format!("{path} isn't in the game's archives"))?;
+    index.read(item, &crate::assets::GameCodecs::for_game(&index.game_dir))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NpcArea {
+    path: String,
+    name: String,
+}
+
+/// The areas with background characters: every population scene in the archives.
+#[tauri::command]
+pub async fn npc_areas(app: AppHandle) -> Result<Vec<NpcArea>, String> {
+    let index = asset_index(&app)?;
+    let (items, _) = index.search(crate::npc::SCENE_SUFFIX, "", 100_000);
+    let mut out: Vec<NpcArea> = items
+        .into_iter()
+        .filter(|i| i.path.ends_with(crate::npc::SCENE_SUFFIX) && i.source != crate::assets::LOOSE)
+        .map(|i| NpcArea { path: i.path.clone(), name: crate::npc::area_name(&i.path) })
+        .collect();
+    out.dedup_by(|a, b| a.path == b.path);
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+/// The agent types an area's population scene loads, with their names, palettes and far-away cells.
+#[tauri::command]
+pub async fn npc_area(app: AppHandle, path: String) -> Result<Vec<crate::npc::NpcView>, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let scene = read_archived(&index, &path)?;
+        let agents = crate::npc::parse_scene_agents(&scene);
+        let types = crate::npc::parse_agent_types(&read_archived(&index, crate::npc::AGENT_TYPES_PATH)?)?;
+        let palettes = crate::palette::parse(&crate::palette::read_original(&index.game_dir)?)?;
+        Ok(crate::npc::describe(&agents, &types, &palettes))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// One far-away cell of an atlas picture as 128 x 128 RGBA.
+#[tauri::command]
+pub async fn npc_cell(app: AppHandle, atlas: String, cell: i32) -> Result<tauri::ipc::Response, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let texture = read_archived(&index, &atlas)?;
+        let cell = usize::try_from(cell).map_err(|_| format!("cell {cell} isn't valid"))?;
+        crate::npc::atlas_cell(&texture, cell).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Starts the game from the first set-up game folder. The manager's window
 /// stays open; while it is still installing mods the game isn't started.
 #[tauri::command]

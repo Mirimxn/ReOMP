@@ -42,6 +42,15 @@
       .tabs button { border: 1px solid transparent; background: none; }
       .tabs button.active { border-color: currentColor; font-weight: 600; }
       .characters { display: flex; flex-direction: column; gap: 0.5rem; }
+      .npcs .asset-bar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.5rem; }
+      .npc-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr)); gap: 0.75rem; }
+      .npc { display: flex; gap: 0.75rem; padding: 0.6rem; border: 1px solid color-mix(in srgb, currentColor 15%, transparent); border-radius: 6px; }
+      .npc-cells { display: flex; flex-direction: column; gap: 0.25rem; }
+      .atlas-cell { margin: 0; text-align: center; font-size: 0.75rem; }
+      .atlas-cell canvas { width: 96px; height: 96px; image-rendering: pixelated; display: block; background: #888; }
+      .npc dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 0.6rem; font-size: 0.9rem; min-width: 0; }
+      .npc dt { opacity: 0.7; }
+      .npc dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .characters .asset-bar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
       iframe.character-maker { width: 100%; height: calc(100vh - 9rem); border: 1px solid #8884; border-radius: 6px; background: #eef0f2; }
       .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 0.75rem 0; }

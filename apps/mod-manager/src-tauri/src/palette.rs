@@ -39,6 +39,8 @@ pub struct Element {
 #[derive(Debug, Clone)]
 pub struct Collection {
     pub name: String,
+    /// The far-away pictures: atlas texture path (when set) and cell index.
+    pub atlases: Vec<(Option<String>, i32)>,
     pub palettes: Vec<Vec<Element>>,
 }
 
@@ -172,14 +174,17 @@ pub fn parse(d: &[u8]) -> Result<Vec<Collection>, String> {
     let mut out = Vec::new();
     for _ in 0..r.count()? {
         let name = r.string()?;
+        let mut atlases = Vec::new();
         for _ in 0..r.count()? {
             r.u32()?;
             r.u32()?;
-            if r.u8()? != 0 {
+            let path = if r.u8()? != 0 {
                 r.take(16)?;
-                r.string()?;
-            }
-            r.u32()?;
+                Some(r.string()?)
+            } else {
+                None
+            };
+            atlases.push((path, r.u32()? as i32));
         }
         let mut palettes = Vec::new();
         for _ in 0..r.count()? {
@@ -196,7 +201,7 @@ pub fn parse(d: &[u8]) -> Result<Vec<Collection>, String> {
             }
             palettes.push(elements);
         }
-        out.push(Collection { name, palettes });
+        out.push(Collection { name, atlases, palettes });
     }
     if r.p != d.len() {
         return Err("the palette file has data this version doesn't understand".into());

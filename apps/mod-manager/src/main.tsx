@@ -494,6 +494,173 @@ function Characters({ targets }: { targets: TargetView[] }) {
   );
 }
 
+type NpcArea = { path: string; name: string };
+type NpcView = {
+  uid: number;
+  alias: string | null;
+  lightweight: string | null;
+  head: string | null;
+  body: string | null;
+  palette: string | null;
+  atlases: [string, number][];
+};
+
+const fileName = (p: string | null) => (p ? p.split("/").pop()!.replace(/\.prefab(_baked)?$/i, "") : "—");
+
+/// The far-away look: the agent type's cell of the atlas picture, drawn from the game's texture.
+function AtlasCell({ atlas, cell }: { atlas: string; cell: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setProblem(null);
+    invoke<ArrayBuffer>("npc_cell", { atlas, cell })
+      .then((rgba) => {
+        const canvas = ref.current;
+        if (!live || !canvas) return;
+        const image = new ImageData(new Uint8ClampedArray(rgba), 128, 128);
+        canvas.getContext("2d")!.putImageData(image, 0, 0);
+      })
+      .catch((e) => live && setProblem(String(e)));
+    return () => {
+      live = false;
+    };
+  }, [atlas, cell]);
+  const picture = fileName(atlas).replace(/_dx11\.texture$/i, "");
+  return (
+    <figure className="atlas-cell" title={problem ?? `${picture}, cell ${cell}`}>
+      <canvas ref={ref} width={128} height={128} />
+      <figcaption>
+        {picture} #{cell}
+      </figcaption>
+    </figure>
+  );
+}
+
+/// NPC editor, stage 1 (plans/npc-editor.md): pick an area and see its background characters as the game
+/// defines them. Editing comes in the next stages.
+function NpcEditor({ targets }: { targets: TargetView[] }) {
+  const available = targets.filter((t) => t.path);
+  const [kind, setKind] = useState(available[0]?.kind ?? "steam");
+  const [areas, setAreas] = useState<NpcArea[] | null>(null);
+  const [area, setArea] = useState("");
+  const [filter, setFilter] = useState("");
+  const [npcs, setNpcs] = useState<NpcView[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const open = (k: string) => {
+    setBusy(true);
+    setError(null);
+    setAreas(null);
+    setNpcs(null);
+    invoke<AssetSummary>("assets_open", { kind: k })
+      .then(() => invoke<NpcArea[]>("npc_areas"))
+      .then(setAreas)
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    if (available.length > 0) open(kind);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!area) return;
+    setBusy(true);
+    setError(null);
+    setNpcs(null);
+    invoke<NpcView[]>("npc_area", { path: area })
+      .then(setNpcs)
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(false));
+  }, [area]);
+
+  if (available.length === 0) {
+    return (
+      <section>
+        <h2>NPC editor</h2>
+        <p className="hint">Choose your game folder in the Mods tab first. The NPC editor reads the areas and their characters from it.</p>
+      </section>
+    );
+  }
+  const shown = (npcs ?? []).filter((n) => {
+    const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const text = [n.alias, n.lightweight, n.head, n.palette].join(" ").toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+  return (
+    <section className="npcs">
+      <div className="asset-bar">
+        {available.length > 1 && (
+          <select value={kind} onChange={(e) => setKind(e.target.value as TargetView["kind"])} aria-label="Game">
+            {available.map((t) => (
+              <option key={t.kind} value={t.kind}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        )}
+        <select value={area} onChange={(e) => setArea(e.target.value)} disabled={!areas} aria-label="Area">
+          <option value="">{areas ? `Choose an area (${areas.length})` : "Reading the game files…"}</option>
+          {areas?.map((a) => (
+            <option key={a.path} value={a.path} title={a.path}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+        <input
+          className="search"
+          type="search"
+          placeholder="Filter characters"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+        <button disabled={busy} onClick={() => open(kind)}>
+          Reload game files
+        </button>
+      </div>
+      {error && <p className="problem">{error}</p>}
+      {busy && <p className="hint">Reading…</p>}
+      {npcs && (
+        <>
+          <p className="hint">
+            {npcs.length} kinds of background character in this area. Close up they use the character file; far away,
+            the head file on a plain body, coloured from the cell of the atlas picture shown. Editing comes in the next
+            versions.
+          </p>
+          <ul className="npc-list">
+            {shown.map((n) => (
+              <li key={n.uid} className="npc">
+                <div className="npc-cells">
+                  {n.atlases.length === 0 ? (
+                    <span className="hint">no far-away picture</span>
+                  ) : (
+                    n.atlases.map(([atlas, cell]) => <AtlasCell key={`${atlas}#${cell}`} atlas={atlas} cell={cell} />)
+                  )}
+                </div>
+                <dl>
+                  <dt>Type</dt>
+                  <dd>
+                    {n.alias ?? "(unknown)"} <span className="hint">#{n.uid}</span>
+                  </dd>
+                  <dt>Close up</dt>
+                  <dd title={n.lightweight ?? ""}>{fileName(n.lightweight)}</dd>
+                  <dt>Far-away head</dt>
+                  <dd title={n.head ?? ""}>{fileName(n.head)}</dd>
+                  <dt>Far-away body</dt>
+                  <dd title={n.body ?? ""}>{fileName(n.body)}</dd>
+                  <dt>Palette</dt>
+                  <dd>{n.palette ?? "—"}</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
 function GameFiles({ targets }: { targets: TargetView[] }) {
   const available = targets.filter((t) => t.path);
   const [kind, setKind] = useState(available[0]?.kind ?? "steam");
@@ -685,7 +852,7 @@ const TABS: [Tab, string][] = [
   ["levels", "Level editor"],
 ];
 /// Tabs kept for editors that aren't built yet.
-const PLANNED = new Set<Tab>(["npcs", "cutscenes", "spaceships", "vehicles", "levels"]);
+const PLANNED = new Set<Tab>(["cutscenes", "spaceships", "vehicles", "levels"]);
 
 function Planned({ label }: { label: string }) {
   return (
@@ -818,6 +985,7 @@ function App() {
 
       {tab === "files" && <GameFiles targets={library.targets} />}
       {tab === "characters" && <Characters targets={library.targets} />}
+      {tab === "npcs" && <NpcEditor targets={library.targets} />}
       {PLANNED.has(tab) && <Planned label={TABS.find(([id]) => id === tab)![1]} />}
       <div hidden={tab !== "mods"}>
       <section>

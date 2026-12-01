@@ -8,6 +8,7 @@ mod deploy;
 mod deployer;
 mod legacy;
 mod library;
+mod npc;
 mod package;
 mod palette;
 mod resolve;
@@ -59,6 +60,9 @@ fn main() {
             commands::set_file_choices,
             commands::assets_paths,
             commands::assets_read,
+            commands::npc_areas,
+            commands::npc_area,
+            commands::npc_cell,
             commands::palette_characters,
             commands::launch_game,
             commands::package_bytes,

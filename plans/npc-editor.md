@@ -14,7 +14,7 @@ The Mod Manager's NPC editor tab changes background ("population") characters pe
 
 ## Stages
 
-1. **Pick and read.** Area list from the archive index (`*_population.scene_baked`); for an area, its agent types with their close-up prefab, far-away head and body, palette and atlas cell; a read-only far-away preview of the cell.
+1. **Pick and read** (manager 0.16.0). Area list from the archive index (`*_population.scene_baked`); for an area, its agent types with their close-up prefab, far-away head and body, palette and atlas cell; a read-only far-away preview of the cell.
 2. **Close-up export.** The current character editor on the chosen agent's prefab, exported as the renamed copy plus a scene handle edit. The manager combines scene handle edits from several mods into one scene copy, like the palette.
 3. **Far-away head.** Choose a head from the game's bulk heads; the export makes the same-length copy and the three patches. Optional FBX UV import.
 4. **Far-away look.** Pick a cell from the atlas pictures loaded in that area, or paint over the cell with a dropped picture (game header kept).
