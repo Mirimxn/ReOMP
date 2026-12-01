@@ -625,6 +625,10 @@ async function packModel(p,P,tag){const B=p.newModel.bytes,sp=p.newModel.selfPat
     const sref=(PF.selfPath(src).split('/').pop().replace(/_dx11\.[^.]+$/i,'')).toLowerCase();let c=src;if(sref.length===ref.length&&sref===ref)c=PF.renameInHeader(c,ref,U);
     files.push([dir+U.toUpperCase()+'_DX11.'+e2.toUpperCase(),PF.retargetHeader(c,dir+U.toUpperCase()+'_DX11.'+e2)]);}
   return {path:(dir+U+'_dx11.'+ext).toLowerCase(),id,files,missing};}
+// NPC editor: the area's scene is patched in place, so the copy's name keeps the base's length: the base with its
+// last characters replaced by "_" and a short code from the mod, area and character
+function npcName(base,key){const L=base.length;const h=PF.crc32(PF.enc(key)).toString(36).padStart(7,'0');
+  if(L<8)return internalName(h,base);return (base.slice(0,L-6)+'_'+h.slice(-5)).toLowerCase();}
 function internalName(id,base){const L=base.length;const s=id.replace(/[^A-Za-z0-9]/g,'');const h=PF.crc32(PF.enc(id.toUpperCase())).toString(36).toUpperCase().padStart(7,'0');
   let n=s.length>L?s.slice(0,Math.max(1,L-3))+h:s+h+h+h;return n.slice(0,L);}
 const slug=(s)=>s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,48);
@@ -721,7 +725,7 @@ const RES_ACTION=self.MM?'asset-replacement/register':'v1/register-custom-resour
 const MOD_DEPS=()=>self.MM?[{id:'v1',minVersion:'0.2.0'},{id:'asset-replacement',minVersion:'1.0.0'}]:[{id:'v1'}];
 async function exportMod(){if(!CH)return;const C=CH.C;
   const name=$('expName').value.trim(),id=$('expId').value.trim().toUpperCase(),mod=$('expMod').value.trim(),desc=$('expDesc').value.trim();
-  const mode=$('expMode').value,update=mode=='update',replace=mode=='replace'||update;
+  const mode=$('expMode').value,npc=mode=='npc'?NPC:null,update=mode=='update',replace=mode=='replace'||update||!!npc;
   const src=update?modOf(CH.src):null;
   if(update&&!src)return say(self.MM?'Updating works for a character from one of your installed mods (its files show as "mod …" in the game file search). '+CH.C.baseName+' is from the game.':'Updating a mod works for a character loaded from a mod in the connected game folder (find it with the game file search). '+CH.C.baseName+' was not.',true);
   if(!replace&&!name)return say('Give the character a name first.',true);
@@ -729,7 +733,8 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(!update&&!/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(mod))return say('The mod folder name may use lower-case letters, digits, - and _.',true);
   const btnE=$('exportBtn');btnE.disabled=true;
   try{
-  const pname=replace?C.baseName:internalName(id,C.baseName);const files=[],resources=[],texList=[],alone=[];const cache=new Map();
+  if(npc&&normPath(C.selfPath)!=normPath(npc.prefab))return say('Open '+npc.prefab.split('/').pop()+' (the character the NPC editor sent) before exporting it for '+npc.area+'.',true);
+  const pname=npc?npcName(C.baseName,mod+'|'+npc.scene+'|'+npc.uid):replace?C.baseName:internalName(id,C.baseName);const files=[],resources=[],texList=[],alone=[];const cache=new Map();
   const tick=()=>new Promise(r=>setTimeout(r,0));
   async function texFor(m,folder,stem,ref){
     if(m.src){const key=m.src.name+'|'+m.src.size+'|'+m.flip;if(cache.has(key))return cache.get(key);
@@ -743,7 +748,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     if(m.game&&(!ref||m.game.path!=ref.path))return m.game;
     if(m.cleared)return null;
     return undefined;}   // unchanged
-  const P=pname.toLowerCase();const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:replace,body:{},parts:[],donors:donorPlan()};
+  const P=pname.toLowerCase();const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:replace&&!npc,body:{},parts:[],donors:donorPlan()};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
@@ -779,7 +784,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(!replace)resources.unshift(prefabRel);
   let sceneRel=null;
   let scenePath=null;
-  if(CH.scene){const sc=PF.apply(CH.scene.bytes,plan,{textures:texList});sceneRel=dir+pname.toUpperCase()+'_CHEAPMINIFIG.SCENE_BAKED';scenePath=sc.selfPath;files.push([sceneRel,sc.data]);}
+  if(CH.scene&&!npc){const sc=PF.apply(CH.scene.bytes,plan,{textures:texList});sceneRel=dir+pname.toUpperCase()+'_CHEAPMINIFIG.SCENE_BAKED';scenePath=sc.selfPath;files.push([sceneRel,sc.data]);}
   // a population character's new files take over the resource ids of the files they replace (PF.apply's idMap)
   {const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');const ids=Object.keys(pre.idMap||{});
     if(ids.length)for(const f of files){if(f[1]===pre.data)continue;const n=(f[1][20]<<8)|f[1][21];const k=hx(f[1].slice(22+n,22+n+16));
@@ -808,6 +813,24 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       say('Updated '+src.id+': '+(out.length-1)+' changed file'+(out.length>2?'s':'')+(added.length?', '+added.length+' new':'')+'. '+how);return;}
     await saveFile(src.id+'.zip',PF.zip(out.map(([n,d])=>[src.id+'/'+n,d])));
     say('Exported '+src.id+'.zip with '+(out.length-1)+' files for mods/'+src.id+(added.length?' and '+added.length+' new entries in its mod.json':'')+'. Unzip it into the mods folder over the old one (close the game first).');return;}
+  if(npc){   // NPC editor: a renamed copy (same name length) that only this area's population scene points at
+    const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+    const find=PF.unhex(npc.closeUpHandle);const fv=new DataView(find.buffer);
+    const L=fv.getUint32(4+5+16,true);const oldPath=PF.latin(find,4+5+16+4,4+5+16+4+L-1);
+    const file=oldPath.split('/').pop();const stem=file.replace(/\.prefab_baked$/i,'');
+    if(stem.toLowerCase()!=C.baseName.toLowerCase())throw new Error('the area points at '+file+', not at '+C.baseName);
+    const newPath=oldPath.slice(0,oldPath.length-file.length)+pname+file.slice(stem.length);
+    const n=(pre.data[20]<<8)|pre.data[21];const nid=pre.data.slice(22+n,22+n+16);
+    const rep=find.slice();rep.set(nid,4+5);rep.set(PF.enc(newPath),4+5+16+4);
+    const pal=paletteActions(plan);
+    const manifest={name:name||(npc.alias+' ('+npc.area+')'),version:'1.0.0',description:desc||('Changes '+npc.alias+' close up in '+npc.area+'.'),
+      dependencies:[{id:'asset-replacement',minVersion:'1.2.0'}].concat(pal.length?[PALETTE_DEP]:[]),
+      actions:[{typeId:RES_ACTION,payload:{path:newPath.toLowerCase(),srcPath:prefabRel}},
+        ...resources.filter(r=>r!=prefabRel).map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}})),
+        {typeId:'asset-replacement/patch',payload:{path:npc.scene,find:hx(find),replace:hx(rep)}},...pal]};
+    files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
+    await saveFile(mod+'.zip',PF.zip(files.map(([n,d])=>[mod+'/'+n,d])));
+    say((self.MM?MM.done(mod):'Exported '+mod+'.zip')+': '+npc.alias+' in '+npc.area+' now uses '+pname+' close up. Other areas keep the original.'+(pal.length?' Its palette colours ('+pal[0].payload.character+') now match for '+pal.map(a=>a.payload.element.toLowerCase()).join(', ')+'.':''));return;}
   if(replace){   // the game's own files at their own paths: the roster row and preview stay the base's
     const pal=paletteActions(plan);
     const manifest={name:name||C.baseName,version:'1.0.0',description:desc||('Replaces '+C.baseName),dependencies:MOD_DEPS().concat(pal.length?[PALETTE_DEP]:[]),
@@ -836,10 +859,14 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     say('Export failed: '+(e&&e.message||e)+(at?' [in '+at+']':''),true);console.error(e);}
   finally{btnE.disabled=false;}}
 $('exportBtn').onclick=exportMod;
-const MODE_NOTE={replace:'The mod replaces the base character in the game: same roster slot, name and preview. Faction, character ID, icon and preview base are not used.',
+const MODE_NOTE={npc:'The mod changes this background character in one area only: a copy of the character under a new name, and the area\'s population file pointed at it while the game unpacks it. Faction, character ID, icon and preview base are not used.',replace:'The mod replaces the base character in the game: same roster slot, name and preview. Faction, character ID, icon and preview base are not used.',
   update:self.MM?'Saves your edits as the next version of the installed mod the character came from: its prefab, preview and textures are replaced, new files are added to its mod.json, and the Mod Manager installs the new version. Name, faction, ID, icon, preview base and mod folder are not used.':'Saves the edits into the mod the character came from: the same prefab and preview files, their textures, and its mod.json with any new files added. Unzip it over that mod folder. Name, faction, ID, icon, preview base and mod folder are not used.'};
 $('expMode').onchange=()=>{const m=$('expMode').value;$('expModeNote').hidden=m=='new';$('expModeNote').textContent=MODE_NOTE[m]||'';
   for(const i of ['expFaction','expId','expIconBtn','expPreview'])if($(i))$(i).disabled=m!='new';$('expName').disabled=m=='update';$('expMod').disabled=m=='update';};
+// NPC editor: the manager opens this page with #npc={prefab, scene, area, uid, alias, closeUpHandle}
+const NPC=(()=>{try{const m=/[#&]npc=([^&]*)/.exec(location.hash);return m?JSON.parse(decodeURIComponent(m[1])):null;}catch(e){return null;}})();
+if(NPC){const o=document.createElement('option');o.value='npc';o.textContent='This background character in '+NPC.area;$('expMode').prepend(o);$('expMode').value='npc';$('expMode').onchange();
+  if(!$('expMod').value)$('expMod').value=slug(NPC.alias+'-'+NPC.area);}
 async function saveFile(filename,data){
   if(self.MM)return MM.save(filename,data);
   const dl=window.claude&&window.claude.use?await window.claude.use('downloads').catch(()=>null):null;

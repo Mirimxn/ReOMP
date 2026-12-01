@@ -456,6 +456,7 @@ function objectNames(m){const seen=new Map();const isId=(c)=>(c>=48&&c<=57)||(c>
     const prefixed=m[i-1]===e-i+1;const k=seen.get(s)||{n:0,prefixed:false,at:i};k.n++;k.prefixed=k.prefixed||prefixed;seen.set(s,k);i=e;}
   return [...seen].filter(([,k])=>k.prefixed).sort((a,b)=>b[1].n-a[1].n||a[1].at-b[1].at).map(([s])=>s);}
 
-return {graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
+const unhex=(h)=>{const c=h.replace(/\s+/g,'');const o=new Uint8Array(c.length>>1);for(let i=0;i<o.length;i++)o[i]=parseInt(c.substr(2*i,2),16);return o;};
+return {unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
 })();
 if(typeof module!='undefined')module.exports=PF;

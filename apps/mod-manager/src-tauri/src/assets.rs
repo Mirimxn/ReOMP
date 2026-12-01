@@ -121,7 +121,7 @@ impl AssetIndex {
     }
 
     /// Items whose path starts with `prefix`, found by binary search.
-    fn with_prefix(&self, prefix: &str) -> &[Item] {
+    pub fn with_prefix(&self, prefix: &str) -> &[Item] {
         let start = self.items.partition_point(|i| i.path.as_str() < prefix);
         let end = start + self.items[start..].partition_point(|i| i.path.starts_with(prefix));
         &self.items[start..end]

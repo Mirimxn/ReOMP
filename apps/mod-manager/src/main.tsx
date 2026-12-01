@@ -428,7 +428,10 @@ function toCharacterMaker(message: object) {
 /// The character maker (tools/minifig-viewer, built into public/character-maker.html).
 /// It reads the game through the same index as the Game files tab, so that is opened
 /// first, and its finished mods go through the normal import.
-function Characters({ targets }: { targets: TargetView[] }) {
+/// What the character maker needs to export a background character for one area (NPC editor stage 2).
+type NpcEdit = { prefab: string; scene: string; area: string; uid: number; alias: string; closeUpHandle: string };
+
+function Characters({ targets, npc, onLeaveNpc }: { targets: TargetView[]; npc: NpcEdit | null; onLeaveNpc: () => void }) {
   const available = targets.filter((t) => t.path);
   const [kind, setKind] = useState(available[0]?.kind ?? "steam");
   const [opened, setOpened] = useState<string | null>(null);
@@ -488,8 +491,21 @@ function Characters({ targets }: { targets: TargetView[] }) {
         </button>
         <span className="hint">Drop textures or models onto the page. Dropped onto a part of the body, they go to that part.</span>
       </div>
+      {npc && (
+        <p className="hint npc-banner">
+          Editing <b>{npc.alias}</b> for {npc.area}: the export changes this background character in that area only.{" "}
+          <button onClick={onLeaveNpc}>Edit other characters instead</button>
+        </p>
+      )}
       {error && <p className="problem">{error}</p>}
-      {opened && <iframe key={opened} className="character-maker" src="character-maker.html" title="Character maker" />}
+      {opened && (
+        <iframe
+          key={`${opened}-${npc ? npc.scene + npc.uid : ""}`}
+          className="character-maker"
+          src={npc ? `character-maker.html#npc=${encodeURIComponent(JSON.stringify(npc))}` : "character-maker.html"}
+          title="Character maker"
+        />
+      )}
     </section>
   );
 }
@@ -497,6 +513,10 @@ function Characters({ targets }: { targets: TargetView[] }) {
 type NpcArea = { path: string; name: string };
 type NpcView = {
   uid: number;
+  standing: boolean;
+  modded: boolean;
+  scene: string;
+  closeUpHandle: string;
   alias: string | null;
   lightweight: string | null;
   head: string | null;
@@ -539,7 +559,7 @@ function AtlasCell({ atlas, cell }: { atlas: string; cell: number }) {
 
 /// NPC editor, stage 1 (plans/npc-editor.md): pick an area and see its background characters as the game
 /// defines them. Editing comes in the next stages.
-function NpcEditor({ targets }: { targets: TargetView[] }) {
+function NpcEditor({ targets, onEditCloseUp }: { targets: TargetView[]; onEditCloseUp: (n: NpcEdit) => void }) {
   const available = targets.filter((t) => t.path);
   const [kind, setKind] = useState(available[0]?.kind ?? "steam");
   const [areas, setAreas] = useState<NpcArea[] | null>(null);
@@ -624,12 +644,16 @@ function NpcEditor({ targets }: { targets: TargetView[] }) {
       {npcs && (
         <>
           <p className="hint">
-            {npcs.length} kinds of background character in this area. Close up they use the character file; far away,
-            the head file on a plain body, coloured from the cell of the atlas picture shown. Editing comes in the next
-            versions.
+            {npcs.filter((n) => !n.standing).length} kinds of walking character and {npcs.filter((n) => n.standing).length}{" "}
+            standing ones (rumour givers, puzzle and quest characters) in this area, as the game sees them with your
+            installed mods. Close up they use the character file; far away, the head file on a plain body, coloured from
+            the cell of the atlas picture shown.
           </p>
+          {[false, true].map((standing) => (
+            <div key={String(standing)}>
+              <h3>{standing ? "Standing characters" : "Walking characters"}</h3>
           <ul className="npc-list">
-            {shown.map((n) => (
+            {shown.filter((n) => n.standing === standing).map((n) => (
               <li key={n.uid} className="npc">
                 <div className="npc-cells">
                   {n.atlases.length === 0 ? (
@@ -651,10 +675,32 @@ function NpcEditor({ targets }: { targets: TargetView[] }) {
                   <dd title={n.body ?? ""}>{fileName(n.body)}</dd>
                   <dt>Palette</dt>
                   <dd>{n.palette ?? "—"}</dd>
+                  <dt></dt>
+                  <dd className="npc-actions">
+                    {n.modded && <span className="badge">changed by a mod</span>}
+                    <button
+                      disabled={!n.lightweight}
+                      title="Open this character in the character maker; its export changes it in this area only"
+                      onClick={() =>
+                        onEditCloseUp({
+                          prefab: n.lightweight!,
+                          scene: n.scene,
+                          area: areas?.find((a) => a.path === area)?.name ?? n.scene,
+                          uid: n.uid,
+                          alias: n.alias ?? fileName(n.lightweight),
+                          closeUpHandle: n.closeUpHandle,
+                        })
+                      }
+                    >
+                      Edit close up
+                    </button>
+                  </dd>
                 </dl>
               </li>
             ))}
           </ul>
+            </div>
+          ))}
         </>
       )}
     </section>
@@ -888,6 +934,8 @@ function App() {
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<Tab>("mods");
+  // a background character the NPC editor sent to the character maker
+  const [npcEdit, setNpcEdit] = useState<NpcEdit | null>(null);
   const [query, setQuery] = useState("");
   const [show, setShow] = useState<"all" | "active" | "inactive">("all");
   const tabRef = useRef(tab);
@@ -984,8 +1032,16 @@ function App() {
       </header>
 
       {tab === "files" && <GameFiles targets={library.targets} />}
-      {tab === "characters" && <Characters targets={library.targets} />}
-      {tab === "npcs" && <NpcEditor targets={library.targets} />}
+      {tab === "characters" && <Characters targets={library.targets} npc={npcEdit} onLeaveNpc={() => setNpcEdit(null)} />}
+      {tab === "npcs" && (
+        <NpcEditor
+          targets={library.targets}
+          onEditCloseUp={(n) => {
+            setNpcEdit(n);
+            setTab("characters");
+          }}
+        />
+      )}
       {PLANNED.has(tab) && <Planned label={TABS.find(([id]) => id === tab)![1]} />}
       <div hidden={tab !== "mods"}>
       <section>

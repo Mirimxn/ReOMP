@@ -999,14 +999,37 @@ pub async fn assets_read(app: AppHandle, path: String, source: u32) -> Result<ta
 /// One game file from the archives (the latest archive holding it), ignoring loose copies.
 fn read_archived(index: &crate::assets::AssetIndex, path: &str) -> Result<Vec<u8>, String> {
     let item = index
-        .search(path, "", 64)
-        .0
-        .into_iter()
+        .with_prefix(path)
+        .iter()
         .filter(|i| i.path == path && i.source != crate::assets::LOOSE)
         .max_by_key(|i| i.source)
         .ok_or_else(|| format!("{path} isn't in the game's archives"))?;
     index.read(item, &crate::assets::GameCodecs::for_game(&index.game_dir))
 }
+
+/// A game file as the game sees it with the installed mods: a copy a mod placed in the game folder if
+/// there is one, otherwise the archive's, with the installed mods' unpack patches applied.
+fn read_modded(index: &crate::assets::AssetIndex, path: &str) -> Result<Vec<u8>, String> {
+    let codecs = crate::assets::GameCodecs::for_game(&index.game_dir);
+    let loose = index.find(path, crate::assets::LOOSE);
+    let bytes = match loose {
+        Some(item) => index.read(item, &codecs)?,
+        None => read_archived(index, path)?,
+    };
+    Ok(crate::npc::apply_installed_patches(&index.game_dir, path, bytes))
+}
+
+/// The palette as the game sees it: population-palette's merged copy when it is installed.
+fn read_palette_modded(game_dir: &std::path::Path) -> Result<Vec<u8>, String> {
+    let merged = game_dir.join("mods").join(crate::palette::PROVIDER).join(crate::palette::MERGED_SRC);
+    match std::fs::read(&merged) {
+        Ok(bytes) => Ok(bytes),
+        Err(_) => crate::palette::read_original(game_dir),
+    }
+}
+
+/// Population scenes that list at least one background character, by game directory and archive fingerprint.
+static NPC_AREAS: std::sync::Mutex<Option<(std::path::PathBuf, String, Vec<(String, String)>)>> = std::sync::Mutex::new(None);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1015,19 +1038,46 @@ pub struct NpcArea {
     name: String,
 }
 
-/// The areas with background characters: every population scene in the archives.
+/// The areas with background characters: the population scenes in the archives that list at least one.
+/// Reading every scene takes a few seconds, so the list is kept until the game's archives change.
 #[tauri::command]
 pub async fn npc_areas(app: AppHandle) -> Result<Vec<NpcArea>, String> {
     let index = asset_index(&app)?;
-    let (items, _) = index.search(crate::npc::SCENE_SUFFIX, "", 100_000);
-    let mut out: Vec<NpcArea> = items
-        .into_iter()
-        .filter(|i| i.path.ends_with(crate::npc::SCENE_SUFFIX) && i.source != crate::assets::LOOSE)
-        .map(|i| NpcArea { path: i.path.clone(), name: crate::npc::area_name(&i.path) })
-        .collect();
-    out.dedup_by(|a, b| a.path == b.path);
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(out)
+    tauri::async_runtime::spawn_blocking(move || {
+        let print = format!("{:?}", crate::assets::fingerprint(&index.game_dir));
+        if let Some((dir, p, list)) = NPC_AREAS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if *dir == index.game_dir && *p == print {
+                return Ok(list.iter().map(|(path, name)| NpcArea { path: path.clone(), name: name.clone() }).collect());
+            }
+        }
+        let (items, _) = index.search(crate::npc::SCENE_SUFFIX, "", 100_000);
+        let mut paths: Vec<String> = items
+            .into_iter()
+            .filter(|i| i.path.ends_with(crate::npc::SCENE_SUFFIX) && i.source != crate::assets::LOOSE)
+            .map(|i| i.path.clone())
+            .collect();
+        paths.sort();
+        paths.dedup();
+        let mut list: Vec<(String, String)> = paths
+            .into_iter()
+            .filter(|p| {
+                read_archived(&index, p).is_ok_and(|scene| {
+                    crate::npc::parse_scene_agents(&scene)
+                        .iter()
+                        .any(|a| a.lightweight.path.as_deref().is_some_and(|l| l.to_ascii_lowercase().starts_with("chars/")))
+                })
+            })
+            .map(|p| {
+                let name = crate::npc::area_name(&p);
+                (p, name)
+            })
+            .collect();
+        list.sort_by(|a, b| a.1.cmp(&b.1));
+        *NPC_AREAS.lock().unwrap_or_else(|e| e.into_inner()) = Some((index.game_dir.clone(), print, list.clone()));
+        Ok(list.into_iter().map(|(path, name)| NpcArea { path, name }).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The agent types an area's population scene loads, with their names, palettes and far-away cells.
@@ -1035,11 +1085,20 @@ pub async fn npc_areas(app: AppHandle) -> Result<Vec<NpcArea>, String> {
 pub async fn npc_area(app: AppHandle, path: String) -> Result<Vec<crate::npc::NpcView>, String> {
     let index = asset_index(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let scene = read_archived(&index, &path)?;
-        let agents = crate::npc::parse_scene_agents(&scene);
-        let types = crate::npc::parse_agent_types(&read_archived(&index, crate::npc::AGENT_TYPES_PATH)?)?;
-        let palettes = crate::palette::parse(&crate::palette::read_original(&index.game_dir)?)?;
-        Ok(crate::npc::describe(&agents, &types, &palettes))
+        let original_scene = read_archived(&index, &path)?;
+        let scene = read_modded(&index, &path)?;
+        let agent_types = crate::npc::parse_agent_types(&read_modded(&index, crate::npc::AGENT_TYPES_PATH)?)?;
+        let static_agent_types =
+            crate::npc::parse_static_agent_types(&read_modded(&index, crate::npc::STATIC_AGENT_TYPES_PATH)?)?;
+        let palettes = crate::palette::parse(&read_palette_modded(&index.game_dir)?)?;
+        Ok(crate::npc::describe(&crate::npc::Sources {
+            scene_path: &path,
+            scene: &scene,
+            original_scene: &original_scene,
+            agent_types: &agent_types,
+            static_agent_types: &static_agent_types,
+            palettes: &palettes,
+        }))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1050,7 +1109,7 @@ pub async fn npc_area(app: AppHandle, path: String) -> Result<Vec<crate::npc::Np
 pub async fn npc_cell(app: AppHandle, atlas: String, cell: i32) -> Result<tauri::ipc::Response, String> {
     let index = asset_index(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let texture = read_archived(&index, &atlas)?;
+        let texture = read_modded(&index, &atlas)?;
         let cell = usize::try_from(cell).map_err(|_| format!("cell {cell} isn't valid"))?;
         crate::npc::atlas_cell(&texture, cell).map(tauri::ipc::Response::new)
     })

@@ -11,6 +11,9 @@
 use serde::Serialize;
 
 pub const AGENT_TYPES_PATH: &str = "systems/population/agenttypesdata.prj";
+pub const STATIC_AGENT_TYPES_PATH: &str = "systems/population/staticagenttypesdata.prj";
+/// Scene UIDs from this value up are standing ("static") characters: rumour givers, puzzle and quest talkers.
+pub const STATIC_UID_BASE: u32 = 1024;
 pub const SCENE_SUFFIX: &str = "_population.scene_baked";
 
 /// A resource handle: reference type, then a flag; when set, a 16-byte ID and a path.
@@ -114,11 +117,82 @@ pub fn parse_agent_types(d: &[u8]) -> Result<Vec<AgentType>, String> {
     Ok(out)
 }
 
+/// Every entry of `StaticAgentTypesData.prj` (scene UID minus 1024): alias, the three handles, palette index,
+/// idle animation and a "look at player" flag.
+pub fn parse_static_agent_types(d: &[u8]) -> Result<Vec<AgentType>, String> {
+    let olst = find(d, b"OLST\0", 0).ok_or("not an agent types file (no object list)")?;
+    let mobj = find(d, b"MOBJ\0", olst).ok_or("not an agent types file (no object)")?;
+    let mut r = Reader { d, p: mobj + 5 };
+    let bad = || "the standing agent types file has data this version doesn't understand".to_string();
+    r.u32().ok_or_else(bad)?;
+    let n = r.count(100_000).ok_or_else(bad)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let mut entry = || -> Option<AgentType> {
+            let alias = r.string()?;
+            let lightweight = r.handle()?;
+            let head = r.handle()?;
+            let body = r.handle()?;
+            let palette = r.u32()?;
+            r.string()?; // idle animation
+            r.u8()?; // should look at player
+            Some(AgentType { alias, lightweight, head, body, palette })
+        };
+        out.push(entry().ok_or_else(bad)?);
+    }
+    Ok(out)
+}
+
+/// The `asset-replacement/patch` actions of the mods installed in the game for one game file, applied to
+/// its bytes the way asset-replacement applies them while the game unpacks it.
+pub fn apply_installed_patches(game_dir: &std::path::Path, path: &str, mut bytes: Vec<u8>) -> Vec<u8> {
+    let Ok(dirs) = std::fs::read_dir(game_dir.join("mods")) else { return bytes };
+    let want = path.replace('\\', "/").to_ascii_lowercase();
+    for dir in dirs.flatten() {
+        let Ok(text) = std::fs::read_to_string(dir.path().join("mod.json")) else { continue };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        let Some(actions) = json.get("actions").and_then(|a| a.as_array()) else { continue };
+        for a in actions {
+            if a.get("typeId").and_then(|t| t.as_str()) != Some("asset-replacement/patch") {
+                continue;
+            }
+            let p = &a["payload"];
+            let target = p.get("path").and_then(|v| v.as_str()).unwrap_or("").replace('\\', "/").to_ascii_lowercase();
+            if target != want {
+                continue;
+            }
+            let (Some(f), Some(r)) = (p.get("find").and_then(|v| v.as_str()).and_then(unhex), p.get("replace").and_then(|v| v.as_str()).and_then(unhex)) else { continue };
+            if f.is_empty() || f.len() != r.len() {
+                continue;
+            }
+            let mut from = 0;
+            while let Some(at) = find(&bytes, &f, from) {
+                bytes[at..at + r.len()].copy_from_slice(&r);
+                from = at + r.len();
+            }
+        }
+    }
+    bytes
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    let clean: Vec<u8> = s.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.len() % 2 != 0 {
+        return None;
+    }
+    clean
+        .chunks(2)
+        .map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
+        .collect()
+}
+
 /// One `AgentTypeGraph` of an area's population scene.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SceneAgent {
     pub uid: u32,
+    /// The UID and the close-up handle as stored, for patches.
+    pub raw: Vec<u8>,
     pub lightweight: Handle,
     pub head: Handle,
     pub body: Handle,
@@ -134,12 +208,16 @@ pub fn parse_scene_agents(d: &[u8]) -> Vec<SceneAgent> {
         from = at + 1;
         let mut r = Reader { d, p: at };
         let (Some(lightweight), Some(head), Some(body)) = (r.handle(), r.handle(), r.handle()) else { continue };
-        let all_set = [&lightweight, &head, &body].iter().all(|h| h.path.as_deref().is_some_and(|p| p.ends_with(".prefab_baked")));
-        if !all_set {
+        let prefab = |h: &Handle| h.path.as_deref().is_some_and(|p| p.to_ascii_lowercase().ends_with(".prefab_baked"));
+        let empty_or_prefab = |h: &Handle| h.path.is_none() || prefab(h);
+        if !prefab(&lightweight) || !empty_or_prefab(&head) || !empty_or_prefab(&body) {
             continue;
         }
         let uid = u32::from_le_bytes([d[at - 4], d[at - 3], d[at - 2], d[at - 1]]);
-        out.push(SceneAgent { uid, lightweight, head, body });
+        let mut close_up = Reader { d, p: at };
+        close_up.handle();
+        let raw = d[at - 4..close_up.p].to_vec();
+        out.push(SceneAgent { uid, raw, lightweight, head, body });
         from = r.p;
     }
     out
@@ -217,6 +295,14 @@ pub fn atlas_cell(texture: &[u8], cell: usize) -> Result<Vec<u8>, String> {
 #[serde(rename_all = "camelCase")]
 pub struct NpcView {
     pub uid: u32,
+    /// Standing characters (rumour givers, puzzle and quest talkers) rather than walking ones.
+    pub standing: bool,
+    /// Something in it differs from the game's own files (a mod is installed that changes it).
+    pub modded: bool,
+    /// The area's population scene, and the raw bytes of this entry's UID and close-up handle (hex), which an
+    /// export patches.
+    pub scene: String,
+    pub close_up_handle: String,
     /// The agent type's name from AgentTypesData, if the UID is in it.
     pub alias: Option<String>,
     pub lightweight: Option<String>,
@@ -227,20 +313,42 @@ pub struct NpcView {
     pub atlases: Vec<(String, i32)>,
 }
 
-pub fn describe(
-    scene: &[SceneAgent],
-    agent_types: &[AgentType],
-    palettes: &[crate::palette::Collection],
-) -> Vec<NpcView> {
+pub struct Sources<'a> {
+    pub scene_path: &'a str,
+    pub scene: &'a [u8],
+    /// The same scene as the game ships it, to mark what mods changed.
+    pub original_scene: &'a [u8],
+    pub agent_types: &'a [AgentType],
+    pub static_agent_types: &'a [AgentType],
+    pub palettes: &'a [crate::palette::Collection],
+}
+
+pub fn describe(src: &Sources) -> Vec<NpcView> {
+    let agents = parse_scene_agents(src.scene);
+    let original = parse_scene_agents(src.original_scene);
     let mut out = Vec::new();
-    for a in scene {
+    for a in &agents {
         if out.iter().any(|v: &NpcView| v.uid == a.uid) {
             continue;
         }
-        let t = agent_types.get(a.uid as usize);
-        let collection = t.and_then(|t| palettes.get(t.palette as usize));
+        // a background character has a close-up character file; entries without one aren't characters
+        if a.lightweight.path.as_deref().map_or(true, |p| !p.to_ascii_lowercase().starts_with("chars/")) {
+            continue;
+        }
+        let standing = a.uid >= STATIC_UID_BASE;
+        let t = if standing {
+            src.static_agent_types.get((a.uid - STATIC_UID_BASE) as usize)
+        } else {
+            src.agent_types.get(a.uid as usize)
+        };
+        let collection = t.and_then(|t| src.palettes.get(t.palette as usize));
+        let modded = original.iter().find(|o| o.uid == a.uid) != Some(a);
         out.push(NpcView {
             uid: a.uid,
+            standing,
+            modded,
+            scene: src.scene_path.to_string(),
+            close_up_handle: hex(&a.raw),
             alias: t.map(|t| t.alias.clone()),
             lightweight: a.lightweight.path.clone(),
             head: a.head.path.clone(),

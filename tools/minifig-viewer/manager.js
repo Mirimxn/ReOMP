@@ -41,6 +41,9 @@ window.MM=(()=>{
       const bytes=await readGame(body);
       addStdBody(minifigBody(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)));
       finishScan();
+      // NPC editor: open the background character it sent
+      if(typeof NPC!='undefined'&&NPC){const e=findGame(NPC.prefab);
+        if(e)await loadFromGame([e]);else say(NPC.prefab+' is not in the game files.',true);}
     },
     async read(m){return new Uint8Array(await invoke('assets_read',{path:m.path,source:m.source}));},
     // The Mod Manager's window receives dropped files; on this tab it passes them here with
