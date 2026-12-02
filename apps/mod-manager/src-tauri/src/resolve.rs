@@ -204,6 +204,21 @@ pub fn resolve_with(
         }
     }
 
+    // Far-away cell pictures: one copy of each atlas picture takes every mod's cells; two mods painting the
+    // same cell can't both show.
+    let mut cells: BTreeMap<(String, u32), String> = BTreeMap::new();
+    for (id, version) in &selection.selected {
+        for c in &library.packages[id][version].info.manifest.cell_images {
+            if let Some(other) = cells.insert((c.atlas.clone(), c.cell), id.clone()) {
+                if other != *id {
+                    let message = format!("{other} and {id} both paint cell {} of {}. Disable one of them.", c.cell, c.atlas);
+                    problem(problems, &other, message.clone());
+                    problem(problems, id, message);
+                }
+            }
+        }
+    }
+
     for cycle in find_cycles(library, &selection.selected) {
         let path = cycle.iter().chain(cycle.first()).cloned().collect::<Vec<_>>().join(" → ");
         for id in &cycle {

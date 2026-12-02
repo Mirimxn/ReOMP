@@ -1174,13 +1174,20 @@ pub async fn npc_far_mod(app: AppHandle, look: FarLook) -> Result<tauri::ipc::Re
             actions.push(serde_json::json!({"typeId": "asset-replacement/patch", "payload": {
                 "path": crate::palette::GAME_PATH.to_ascii_lowercase(), "find": hx(&find), "replace": hx(&replace)}}));
         }
+        let mut dependencies = vec![serde_json::json!({"id": "asset-replacement", "minVersion": "1.2.0"})];
         if let Some(image) = &look.image {
-            let atlas = read_modded(&index, &look.atlas)?;
-            let cell = usize::try_from(look.cell).map_err(|_| "that cell isn't valid".to_string())?;
-            let painted = crate::npc::paint_cell(&atlas, cell, image)?;
-            let src = look.atlas.to_ascii_uppercase();
-            actions.push(serde_json::json!({"typeId": "asset-replacement/register", "payload": {"path": look.atlas.to_ascii_lowercase(), "srcPath": src}}));
-            files.push((src, painted));
+            if image.len() != crate::npc::CELL * crate::npc::CELL * 4 {
+                return Err("The picture for a cell must be 128 x 128 pixels.".into());
+            }
+            if !(0..80).contains(&look.cell) {
+                return Err("That cell isn't one of the picture's 80 cells.".into());
+            }
+            // the manager paints every enabled mod's cells into one copy of the picture
+            let src = format!("CELLS/{}.RGBA", look.cell);
+            actions.push(serde_json::json!({"typeId": crate::npc::CELL_ACTION, "payload": {
+                "atlas": look.atlas.to_ascii_lowercase(), "cell": look.cell, "srcPath": src}}));
+            files.push((src, image.clone()));
+            dependencies.push(serde_json::json!({"id": crate::palette::PROVIDER, "minVersion": "1.4.0"}));
         }
         if actions.is_empty() {
             return Err("Choose another cell or a picture first.".into());
@@ -1188,8 +1195,8 @@ pub async fn npc_far_mod(app: AppHandle, look: FarLook) -> Result<tauri::ipc::Re
         let manifest = serde_json::json!({
             "name": (if look.name.trim().is_empty() { format!("{} far away ({})", look.character, look.area) } else { look.name.trim().to_string() }),
             "version": "1.0.0",
-            "description": (format!("Changes how {} looks far away{}.", look.character, if look.image.is_some() { " (a new picture in its cell of the area's atlas)" } else { "" })),
-            "dependencies": [{"id": "asset-replacement", "minVersion": "1.2.0"}],
+            "description": (format!("Changes how {} looks far away{}.", look.character, if look.image.is_some() { " (its own picture in a cell of the area's atlas)" } else { "" })),
+            "dependencies": dependencies,
             "actions": actions,
         });
         let mut buf = std::io::Cursor::new(Vec::new());

@@ -642,8 +642,18 @@ async function bulkModelOf(prefab: string): Promise<BulkModel> {
   return readBulkModel(await invoke<ArrayBuffer>("npc_file", { path: model.replace(/\.model$/, "_dx11.model") }));
 }
 
-/// A small front view of the far-away figure: body and head models textured with the cell, drawn in software.
-function FarPreview({ head, body, atlas, cell }: { head: string | null; body: string | null; atlas: string; cell: number }) {
+/// Small front and rear views of the far-away figure, turned 30° about the vertical axis: body and head models
+/// textured with the cell, drawn in software.
+function FarPreview(props: { head: string | null; body: string | null; atlas: string; cell: number }) {
+  return (
+    <div className="far-views">
+      <FarView {...props} turn={30} />
+      <FarView {...props} turn={210} />
+    </div>
+  );
+}
+
+function FarView({ head, body, atlas, cell, turn }: { head: string | null; body: string | null; atlas: string; cell: number; turn: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
@@ -662,10 +672,13 @@ function FarPreview({ head, body, atlas, cell }: { head: string | null; body: st
       const img = new ImageData(W, H);
       const z = new Float32Array(W * H).fill(-1e9);
       const scale = H / 0.48;
+      const a = (turn * Math.PI) / 180;
+      const [cs, sn] = [Math.cos(a), Math.sin(a)];
       const draw = (m: BulkModel, lift: number) => {
-        const X = (j: number) => W / 2 - m.pos[j * 3] * scale; // seen from the front (-z)
+        // seen from the front (-z) with the figure turned about the vertical axis
+        const X = (j: number) => W / 2 - (m.pos[j * 3] * cs + m.pos[j * 3 + 2] * sn) * scale;
         const Y = (j: number) => H * 0.98 - (m.pos[j * 3 + 1] + lift) * scale;
-        const Z = (j: number) => -m.pos[j * 3 + 2];
+        const Z = (j: number) => -(m.pos[j * 3 + 2] * cs - m.pos[j * 3] * sn);
         for (let t = 0; t < m.idx.length; t += 3) {
           const [a, bb, c] = [m.idx[t], m.idx[t + 1], m.idx[t + 2]];
           const xs = [X(a), X(bb), X(c)];
@@ -705,8 +718,16 @@ function FarPreview({ head, body, atlas, cell }: { head: string | null; body: st
     return () => {
       live = false;
     };
-  }, [head, body, atlas, cell]);
-  return <canvas ref={ref} className="far-preview" width={96} height={144} title={problem ?? "How it looks far away"} />;
+  }, [head, body, atlas, cell, turn]);
+  return (
+    <canvas
+      ref={ref}
+      className="far-preview"
+      width={96}
+      height={144}
+      title={problem ?? (turn < 180 ? "Far away, from the front" : "Far away, from behind")}
+    />
+  );
 }
 
 /// Pick another cell of the same atlas picture, and/or paint your own 128 x 128 picture into the cell; the

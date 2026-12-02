@@ -15,6 +15,12 @@ pub const STATIC_AGENT_TYPES_PATH: &str = "systems/population/staticagenttypesda
 /// Scene UIDs from this value up are standing ("static") characters: rumour givers, puzzle and quest talkers.
 pub const STATIC_UID_BASE: u32 = 1024;
 pub const SCENE_SUFFIX: &str = "_population.scene_baked";
+/// A mod's picture for one atlas cell: {atlas, cell, srcPath} (raw 128 x 128 RGBA). population-palette serves
+/// the atlas copies the manager paints from all enabled mods.
+pub const CELL_ACTION: &str = "population-palette/cell";
+/// Where the manager writes the painted atlas copies inside population-palette, and their list.
+pub const ATLAS_DIR: &str = "merged/atlas";
+pub const ATLAS_LIST: &str = "merged/atlases.json";
 
 /// A resource handle: reference type, then a flag; when set, a 16-byte ID and a path.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -397,6 +403,32 @@ pub fn cell_patch(palette: &[u8], collection: &str, atlas: &str, cell: i32) -> R
         }
     }
     Err(format!("{collection} doesn't use {atlas}"))
+}
+
+/// One file of a mod package.
+pub fn read_zip_entry(zip: &std::path::Path, name: &str) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(zip).map_err(|e| e.to_string())?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut entry = archive.by_name(name).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut entry, &mut out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// A file from the game's archives (the last archive holding it), without loose copies or mods.
+pub fn read_game_archive_file(game_dir: &std::path::Path, path: &str) -> Result<Vec<u8>, String> {
+    let wanted = path.replace('\\', "/").to_ascii_lowercase();
+    let codecs = crate::assets::GameCodecs::for_game(game_dir);
+    let mut found = None;
+    for file in crate::assets::archive_files(game_dir) {
+        let Ok(archive) = crate::dat::Archive::open(&file) else { continue };
+        if let Some(entry) = archive.entries.iter().find(|e| e.path == wanted) {
+            found = Some((file.clone(), entry.clone()));
+        }
+    }
+    let (file, entry) = found.ok_or_else(|| format!("{path} isn't in the game's archives"))?;
+    let mut f = std::fs::File::open(&file).map_err(|e| format!("can't open {}: {e}", file.display()))?;
+    crate::dat::read_entry(&mut f, &entry, &codecs)
 }
 
 /// What the NPC editor shows for one agent type of an area./// What the NPC editor shows for one agent type of an area.

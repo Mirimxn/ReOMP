@@ -79,6 +79,19 @@ public static class PopulationPalette
     /// Handler for <c>population-palette/set</c>. The change itself is in the palette the Mod Manager
     /// wrote; this checks the declaration and records it.
     /// </summary>
+    /// <summary>
+    /// <c>population-palette/cell</c>: a mod's picture for one far-away atlas cell. The Mod Manager paints every
+    /// enabled mod's cells into one copy of each atlas picture before the game starts (see ServeAtlases); the
+    /// action itself only records the declaration in the log.
+    /// </summary>
+    public static class CellAction
+    {
+        public static void Execute(string modId, string modDirPath, string modActionPayloadAsJson)
+        {
+            Log($"{modId}: far-away cell picture declared ({modActionPayloadAsJson})");
+        }
+    }
+
     public static class SetAction
     {
         public static void Execute(string modId, string modDirPath, string modActionPayloadAsJson)
@@ -111,6 +124,8 @@ public static class PopulationPalette
             // the log goes in the game folder, beside v1's: <game>/mods/population-palette → <game>
             var gameDir = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(modDirPath))).Parent?.Parent?.FullName;
             _logPath = Path.Combine(gameDir ?? ".", "omp-population-palette.log");
+            AssetReplacement.InitIfNotInitialized();
+            ServeAtlases(modId, modDirPath);
             var mergedPath = Path.Combine(modDirPath, MergedSrcPath);
             var originalPath = Path.Combine(modDirPath, OriginalSrcPath);
             if (!File.Exists(mergedPath) || !File.Exists(originalPath))
@@ -140,6 +155,32 @@ public static class PopulationPalette
             _observer = AssetReplacement.AddRequestObserver(modId, OnRequest);
             Unpacking.Hook(modId, patches);
             Log($"waiting for the game to load its palette ({patches.Count} palettes to change)");
+        }
+    }
+
+    /// <summary>
+    /// Far-away cell pictures: the Mod Manager paints every enabled mod's cells into one copy of each atlas
+    /// picture and lists them in merged/atlases.json ([{path, srcPath}]); each copy is served at its game path.
+    /// </summary>
+    static void ServeAtlases(string modId, string modDirPath)
+    {
+        var listPath = Path.Combine(modDirPath, "merged", "atlases.json");
+        if (!File.Exists(listPath)) return;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(listPath));
+            foreach (var entry in doc.RootElement.EnumerateArray())
+            {
+                var path = entry.GetProperty("path").GetString();
+                var src = entry.GetProperty("srcPath").GetString();
+                if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(src)) continue;
+                var ok = AssetReplacement.RegisterModFile(modId, modDirPath, path, src);
+                Log(ok ? $"far-away pictures: serving {path} with the mods' cells" : $"far-away pictures: couldn't serve {path}");
+            }
+        }
+        catch (Exception e)
+        {
+            Log($"far-away pictures: couldn't read the list: {e.Message}");
         }
     }
 

@@ -35,3 +35,7 @@ Each action needs `apply`, `colour` or both.
 - Without the Mod Manager there is no combined file. The changes are logged as not applied, and the game keeps its own palette.
 
 The Characters tab writes these actions for a background character: for each part you change it writes that part's colour from the tab (with `apply: true`) into the palette entry you choose. Far away the game draws background characters with the palette's colours only, so switching a part off isn't enough there.
+
+## Far-away cell pictures (1.4.0)
+
+`population-palette/cell` with `{ "atlas": "<atlas texture game path>", "cell": 0-79, "srcPath": "<raw 128 x 128 RGBA file>" }` gives a background character's far-away look its own picture. The Mod Manager paints every enabled mod's cells, in mod order, into one copy of each atlas picture, places the copy in the game folder and lists it in `merged/atlases.json`; this mod registers each copy at start-up. Two mods painting the same cell of the same picture are a blocking conflict in the manager.

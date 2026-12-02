@@ -213,6 +213,7 @@ fn prepare(core: &mut Core) -> Prepared {
             }
         }
         combine_palette(core, &specs, &mut mods, &mut reasons);
+        combine_cells(core, &specs, &mut mods, &mut reasons);
         match &deploy.payload {
             Some(Ok(p)) => payload = Some(p.clone()),
             Some(Err(e)) => reasons.push(format!(
@@ -262,6 +263,61 @@ fn prepare(core: &mut Core) -> Prepared {
 
 /// Writes every enabled mod's background-character colour changes into one copy
 /// of the game's palette, which the `population-palette` mod serves.
+/// Paints every enabled mod's far-away cell pictures into one copy of each atlas picture, written into
+/// population-palette with a list it registers at startup.
+fn combine_cells(core: &Core, specs: &[Spec], mods: &mut [DeployMod], reasons: &mut Vec<String>) {
+    let mut cells: Vec<(PathBuf, String, crate::package::CellImage)> = Vec::new();
+    for m in mods.iter() {
+        if let Some(entry) = core.library.version(&m.id, m.version) {
+            cells.extend(entry.info.manifest.cell_images.iter().map(|c| (m.zip.clone(), m.id.clone(), c.clone())));
+        }
+    }
+    if cells.is_empty() {
+        return;
+    }
+    let Some(spec) = specs.iter().find(|s| s.want) else { return };
+    let mut atlases: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for (zip, id, c) in &cells {
+        let image = match crate::npc::read_zip_entry(zip, &format!("{id}/{}", c.src)) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                reasons.push(format!("{id}: can't read its picture for cell {} of {}: {e}", c.cell, c.atlas));
+                continue;
+            }
+        };
+        if !atlases.contains_key(&c.atlas) {
+            match crate::npc::read_game_archive_file(&spec.game_dir, &c.atlas) {
+                Ok(bytes) => {
+                    atlases.insert(c.atlas.clone(), bytes);
+                }
+                Err(e) => {
+                    reasons.push(format!("{id}: can't read {}: {e}", c.atlas));
+                    continue;
+                }
+            }
+        }
+        let texture = atlases.get_mut(&c.atlas).expect("inserted above");
+        match crate::npc::paint_cell(texture, c.cell as usize, &image) {
+            Ok(painted) => *texture = painted,
+            Err(e) => reasons.push(format!("{id}: cell {} of {}: {e}", c.cell, c.atlas)),
+        }
+    }
+    let Some(provider) = mods.iter_mut().find(|m| m.id == palette::PROVIDER) else {
+        reasons.push(format!("Far-away cell pictures need {} installed.", palette::PROVIDER));
+        return;
+    };
+    let mut list = Vec::new();
+    for (i, (path, bytes)) in atlases.into_iter().enumerate() {
+        let src = format!("{}/{i}.texture", crate::npc::ATLAS_DIR);
+        list.push(serde_json::json!({"path": path, "srcPath": src}));
+        // placed in the game folder like any resource, so the manager replaces or removes it when cells change
+        provider.resources.push(crate::package::Resource { path: path.to_ascii_uppercase(), src: src.clone() });
+        provider.generated.push((src, bytes));
+    }
+    provider.generated.push((crate::npc::ATLAS_LIST.to_string(), serde_json::to_vec_pretty(&list).unwrap_or_default()));
+    provider.generated_sha = crate::deploy::generated_sha(&provider.generated);
+}
+
 fn combine_palette(core: &Core, specs: &[Spec], mods: &mut [DeployMod], reasons: &mut Vec<String>) {
     let mut edits = Vec::new();
     for m in mods.iter() {
