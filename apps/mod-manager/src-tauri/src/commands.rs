@@ -1091,14 +1091,122 @@ pub async fn npc_area(app: AppHandle, path: String) -> Result<Vec<crate::npc::Np
         let static_agent_types =
             crate::npc::parse_static_agent_types(&read_modded(&index, crate::npc::STATIC_AGENT_TYPES_PATH)?)?;
         let palettes = crate::palette::parse(&read_palette_modded(&index.game_dir)?)?;
-        Ok(crate::npc::describe(&crate::npc::Sources {
+        let mut out = crate::npc::describe(&crate::npc::Sources {
             scene_path: &path,
             scene: &scene,
             original_scene: &original_scene,
             agent_types: &agent_types,
             static_agent_types: &static_agent_types,
             palettes: &palettes,
-        }))
+        });
+        // puzzle and quest characters: placed by the area's other scenes, in its folder and below
+        let folder = path.rsplit_once('/').map(|(f, _)| format!("{f}/")).unwrap_or_default();
+        let mut scenes: Vec<String> = index
+            .with_prefix(&folder)
+            .iter()
+            .filter(|i| i.path.ends_with(".scene_baked") && i.path != path && i.source != crate::assets::LOOSE)
+            .map(|i| i.path.clone())
+            .collect();
+        scenes.dedup();
+        let mut next_uid = 1_000_000;
+        for other in scenes.iter().take(400) {
+            let (Ok(original), Ok(modded)) = (read_archived(&index, other), read_modded(&index, other)) else { continue };
+            out.extend(crate::npc::placed_characters(other, &modded, &original, &mut next_uid));
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A game file as installed (for the far-away preview's models).
+#[tauri::command]
+pub async fn npc_file(app: AppHandle, path: String) -> Result<tauri::ipc::Response, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || read_modded(&index, &path.to_ascii_lowercase()).map(tauri::ipc::Response::new))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// A whole atlas picture (1024 x 1280) as RGBA, for picking a cell.
+#[tauri::command]
+pub async fn npc_atlas(app: AppHandle, atlas: String) -> Result<tauri::ipc::Response, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::npc::atlas_rgba(&read_modded(&index, &atlas)?).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FarLook {
+    mod_id: String,
+    name: String,
+    area: String,
+    character: String,
+    palette: String,
+    atlas: String,
+    current_cell: i32,
+    cell: i32,
+    /// A 128 x 128 RGBA picture painted into `cell`, if any.
+    image: Option<Vec<u8>>,
+}
+
+/// A mod (ZIP bytes) that changes a background character's far-away look: points its palette at another
+/// cell of the same atlas picture (an unpack patch on the palette) and/or paints a picture into the cell
+/// (a copy of the atlas picture). The NPC editor hands it to the library like the character maker does.
+#[tauri::command]
+pub async fn npc_far_mod(app: AppHandle, look: FarLook) -> Result<tauri::ipc::Response, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let id = look.mod_id.trim().to_ascii_lowercase();
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err("Give the mod a folder name made of letters, digits, - and _.".to_string());
+        }
+        let hx = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let mut actions = Vec::new();
+        let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+        if look.cell != look.current_cell {
+            let palette = crate::palette::read_original(&index.game_dir)?;
+            let (find, replace) = crate::npc::cell_patch(&palette, &look.palette, &look.atlas, look.cell)?;
+            actions.push(serde_json::json!({"typeId": "asset-replacement/patch", "payload": {
+                "path": crate::palette::GAME_PATH.to_ascii_lowercase(), "find": hx(&find), "replace": hx(&replace)}}));
+        }
+        if let Some(image) = &look.image {
+            let atlas = read_modded(&index, &look.atlas)?;
+            let cell = usize::try_from(look.cell).map_err(|_| "that cell isn't valid".to_string())?;
+            let painted = crate::npc::paint_cell(&atlas, cell, image)?;
+            let src = look.atlas.to_ascii_uppercase();
+            actions.push(serde_json::json!({"typeId": "asset-replacement/register", "payload": {"path": look.atlas.to_ascii_lowercase(), "srcPath": src}}));
+            files.push((src, painted));
+        }
+        if actions.is_empty() {
+            return Err("Choose another cell or a picture first.".into());
+        }
+        let manifest = serde_json::json!({
+            "name": (if look.name.trim().is_empty() { format!("{} far away ({})", look.character, look.area) } else { look.name.trim().to_string() }),
+            "version": "1.0.0",
+            "description": (format!("Changes how {} looks far away{}.", look.character, if look.image.is_some() { " (a new picture in its cell of the area's atlas)" } else { "" })),
+            "dependencies": [{"id": "asset-replacement", "minVersion": "1.2.0"}],
+            "actions": actions,
+        });
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buf);
+            let options = zip::write::SimpleFileOptions::default();
+            let mut put = |name: String, data: &[u8]| -> Result<(), String> {
+                zip.start_file(name, options).map_err(|e| e.to_string())?;
+                std::io::Write::write_all(&mut zip, data).map_err(|e| e.to_string())
+            };
+            put(format!("{id}/mod.json"), serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?.as_bytes())?;
+            for (name, data) in &files {
+                put(format!("{id}/{name}"), data)?;
+            }
+            zip.finish().map_err(|e| e.to_string())?;
+        }
+        Ok(tauri::ipc::Response::new(buf.into_inner()))
     })
     .await
     .map_err(|e| e.to_string())?

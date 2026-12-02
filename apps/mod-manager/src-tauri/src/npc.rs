@@ -290,13 +290,126 @@ pub fn atlas_cell(texture: &[u8], cell: usize) -> Result<Vec<u8>, String> {
     Ok(decode_bc1(&cell_blocks, CELL, CELL))
 }
 
-/// What the NPC editor shows for one agent type of an area.
+/// The whole atlas picture as RGBA.
+pub fn atlas_rgba(texture: &[u8]) -> Result<Vec<u8>, String> {
+    let size = ATLAS_W * ATLAS_H / 2;
+    if texture.len() < size {
+        return Err("the atlas picture is smaller than expected".into());
+    }
+    Ok(decode_bc1(&texture[texture.len() - size..], ATLAS_W, ATLAS_H))
+}
+
+/// Encodes one 4 x 4 RGBA block as BC1 (four colours: the block's darkest and brightest corners of its
+/// colour box and two between).
+fn encode_bc1_block(px: &[[u8; 4]; 16]) -> [u8; 8] {
+    let mut lo = [255u8; 3];
+    let mut hi = [0u8; 3];
+    for p in px {
+        for i in 0..3 {
+            lo[i] = lo[i].min(p[i]);
+            hi[i] = hi[i].max(p[i]);
+        }
+    }
+    let pack = |c: [u8; 3]| ((c[0] as u16 >> 3) << 11) | ((c[1] as u16 >> 2) << 5) | (c[2] as u16 >> 3);
+    let (mut c0, mut c1) = (pack(hi), pack(lo));
+    if c0 < c1 {
+        std::mem::swap(&mut c0, &mut c1);
+    }
+    let mut out = [0u8; 8];
+    out[0..2].copy_from_slice(&c0.to_le_bytes());
+    out[2..4].copy_from_slice(&c1.to_le_bytes());
+    if c0 == c1 {
+        return out; // every pixel uses colour 0
+    }
+    let unpack = |c: u16| [((c >> 11) & 31) as i32 * 255 / 31, ((c >> 5) & 63) as i32 * 255 / 63, (c & 31) as i32 * 255 / 31];
+    let (a, z) = (unpack(c0), unpack(c1));
+    let palette = [a, z, [0, 1, 2].map(|i| (2 * a[i] + z[i]) / 3), [0, 1, 2].map(|i| (a[i] + 2 * z[i]) / 3)];
+    let mut bits = 0u32;
+    for (k, p) in px.iter().enumerate() {
+        let best = (0..4)
+            .min_by_key(|&j| (0..3).map(|i| (p[i] as i32 - palette[j][i]).pow(2)).sum::<i32>())
+            .unwrap_or(0);
+        bits |= (best as u32) << (2 * k);
+    }
+    out[4..8].copy_from_slice(&bits.to_le_bytes());
+    out
+}
+
+/// The atlas picture with one cell replaced by a 128 x 128 RGBA image.
+pub fn paint_cell(texture: &[u8], cell: usize, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let size = ATLAS_W * ATLAS_H / 2;
+    if texture.len() < size {
+        return Err("the atlas picture is smaller than expected".into());
+    }
+    if rgba.len() != CELL * CELL * 4 {
+        return Err(format!("the picture for a cell must be {CELL} x {CELL} pixels"));
+    }
+    let columns = ATLAS_W / CELL;
+    if cell >= columns * (ATLAS_H / CELL) {
+        return Err(format!("the atlas picture has no cell {cell}"));
+    }
+    let mut out = texture.to_vec();
+    let base = out.len() - size;
+    let (cx, cy) = (cell % columns, cell / columns);
+    for by in 0..CELL / 4 {
+        for bx in 0..CELL / 4 {
+            let mut px = [[0u8; 4]; 16];
+            for k in 0..16 {
+                let (x, y) = (bx * 4 + k % 4, by * 4 + k / 4);
+                let o = (y * CELL + x) * 4;
+                px[k] = [rgba[o], rgba[o + 1], rgba[o + 2], rgba[o + 3]];
+            }
+            let at = base + ((cy * CELL / 4 + by) * (ATLAS_W / 4) + cx * CELL / 4 + bx) * 8;
+            out[at..at + 8].copy_from_slice(&encode_bc1_block(&px));
+        }
+    }
+    Ok(out)
+}
+
+/// The bytes of a palette collection's name and atlas list up to the cell index of its entry for `atlas`,
+/// and the same bytes with that index set to `cell`: an unpack patch that moves the collection's far-away
+/// look to another cell of the same picture.
+pub fn cell_patch(palette: &[u8], collection: &str, atlas: &str, cell: i32) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let mut name = ((collection.len() + 1) as u32).to_le_bytes().to_vec();
+    name.extend(collection.as_bytes());
+    name.push(0);
+    let start = find(palette, &name, 0).ok_or_else(|| format!("the palette has no {collection}"))?;
+    let mut r = Reader { d: palette, p: start + name.len() };
+    let bad = || format!("{collection}'s far-away pictures couldn't be read");
+    let n = r.count(64).ok_or_else(bad)?;
+    for _ in 0..n {
+        r.u32().ok_or_else(bad)?;
+        r.u32().ok_or_else(bad)?;
+        let path = if r.u8().ok_or_else(bad)? != 0 {
+            r.take(16).ok_or_else(bad)?;
+            Some(r.string().ok_or_else(bad)?)
+        } else {
+            None
+        };
+        let at = r.p;
+        r.u32().ok_or_else(bad)?;
+        if path.is_some_and(|p| p.eq_ignore_ascii_case(atlas)) {
+            let find_bytes = palette[start..at + 4].to_vec();
+            let mut replace = find_bytes.clone();
+            let k = replace.len() - 4;
+            replace[k..].copy_from_slice(&cell.to_le_bytes());
+            return Ok((find_bytes, replace));
+        }
+    }
+    Err(format!("{collection} doesn't use {atlas}"))
+}
+
+/// What the NPC editor shows for one agent type of an area./// What the NPC editor shows for one agent type of an area.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NpcView {
     pub uid: u32,
     /// Standing characters (rumour givers, puzzle and quest talkers) rather than walking ones.
     pub standing: bool,
+    /// A character placed by one of the area's other scenes (puzzles, quests), not by its population.
+    pub placed: bool,
+    /// How many bytes of `close_up_handle` come before the handle itself (the UID for population entries).
+    pub prefix: u32,
     /// Something in it differs from the game's own files (a mod is installed that changes it).
     pub modded: bool,
     /// The area's population scene, and the raw bytes of this entry's UID and close-up handle (hex), which an
@@ -346,6 +459,8 @@ pub fn describe(src: &Sources) -> Vec<NpcView> {
         out.push(NpcView {
             uid: a.uid,
             standing,
+            placed: false,
+            prefix: 4,
             modded,
             scene: src.scene_path.to_string(),
             close_up_handle: hex(&a.raw),
@@ -358,6 +473,56 @@ pub fn describe(src: &Sources) -> Vec<NpcView> {
                 .map(|c| c.atlases.iter().filter_map(|(p, i)| Some((p.clone()?.to_ascii_lowercase(), *i))).collect())
                 .unwrap_or_default(),
         });
+    }
+    out
+}
+
+/// Characters an area's other scenes place (puzzle and quest characters): every resource handle to a
+/// character prefab outside the far-away parts, once per scene and path. Their export patches the handle
+/// itself, so every use of that character in that scene changes.
+pub fn placed_characters(scene_path: &str, scene: &[u8], original: &[u8], next_uid: &mut u32) -> Vec<NpcView> {
+    const START: &[u8] = &[2, 0, 0, 0, 1];
+    let originals: Vec<Vec<u8>> = handles_in(original, START).into_iter().map(|(raw, _)| raw).collect();
+    let mut out: Vec<NpcView> = Vec::new();
+    for (raw, path) in handles_in(scene, START) {
+        let lower = path.to_ascii_lowercase();
+        if !lower.starts_with("chars/") || !lower.ends_with(".prefab_baked") || lower.starts_with("chars/population/bulk/") {
+            continue;
+        }
+        if out.iter().any(|v| v.lightweight.as_deref() == Some(path.as_str())) {
+            continue;
+        }
+        *next_uid += 1;
+        out.push(NpcView {
+            uid: *next_uid,
+            standing: true,
+            placed: true,
+            prefix: 0,
+            modded: !originals.contains(&raw),
+            scene: scene_path.to_string(),
+            close_up_handle: hex(&raw),
+            alias: Some(scene_path.rsplit('/').next().unwrap_or(scene_path).trim_end_matches(".scene_baked").to_string()),
+            lightweight: Some(path),
+            head: None,
+            body: None,
+            palette: None,
+            atlases: Vec::new(),
+        });
+    }
+    out
+}
+
+/// Every set resource handle in a file: its raw bytes and path.
+fn handles_in(d: &[u8], start: &[u8]) -> Vec<(Vec<u8>, String)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = find(d, start, from) {
+        from = at + 1;
+        let mut r = Reader { d, p: at };
+        if let Some(Handle { path: Some(path), .. }) = r.handle() {
+            out.push((d[at..r.p].to_vec(), path));
+            from = r.p;
+        }
     }
     out
 }

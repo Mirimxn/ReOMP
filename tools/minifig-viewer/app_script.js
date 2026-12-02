@@ -323,8 +323,9 @@ function addPart(name,model,opts={}){
 // parts whose colour sits in the material's base layer (diffuse_0), which the game maps with the second UV pair
 const baseLayer=(n)=>/PAULDRON|TORSOATTACHMENT|ADDITIONALMODEL|FACETEX/i.test(n);
 function meshesOf(model){return model.pieces.map(pc=>geom(pc.pos,pc.uv0,model.hasUV1?pc.uv1:pc.uv0,pc.idx));}
-// default UV sets: rigid models (.gsc, helmets) print on UV 2 and take their maps from UV 1; skinned ones the other way round
-function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;for(const [k] of MAPS){const m=surface.maps[k];const d=model.hasUV1?(k=='color'?(rigid?1:0):(rigid?0:1)):0;
+// default UV sets: rigid models (.gsc, helmets) print on UV 2 and take their maps from UV 1; skinned ones (body parts) use
+// UV 1 for everything (their maps on UV 2 showed the leg and torso details in the wrong place, unlike the game)
+function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;for(const [k] of MAPS){const m=surface.maps[k];const d=model.hasUV1?(k=='color'?(rigid?1:0):0):0;
   if(m.uv===m.uvDef)m.uv=d;m.uvDef=d;}}
 function renderParts(){if(CH)CH.hidden=hiddenSlots();const box=$('partList');box.textContent='';$('noParts').hidden=parts.length>0;
   for(const p of parts){const el=document.createElement('div');el.className='part';const key='p'+p.id;
@@ -707,7 +708,8 @@ async function updatePaletteChoice(){const show=!!self.MM&&isPopulation();for(co
   try{if(!PALETTE_NAMES)PALETTE_NAMES=await MM.paletteCharacters();}
   catch(e){sel.innerHTML='<option value="">(the game palette could not be read)</option>';console.error(e);return;}
   const guess=guessPalette(CH.C.baseName,PALETTE_NAMES),g=guess;const esc=(t)=>t.replace(/[&<>"]/g,(c)=>'&#'+c.charCodeAt(0)+';');
-  sel.innerHTML='<option value="">Keep the game\'s colours</option>'+PALETTE_NAMES.map(n=>'<option value="'+esc(n)+'"'+(n===g?' selected':'')+'>'+esc(n)+(n===guess?' (probably this one)':'')+'</option>').join('');}
+  sel.innerHTML='<option value="">Keep the game\'s colours</option>'+PALETTE_NAMES.map(n=>'<option value="'+esc(n)+'"'+(n===g?' selected':'')+'>'+esc(n)+(n===guess?' (probably this one)':'')+'</option>').join('');
+  lockNpcPalette();}
 const PALETTE_PARTS={head:['Skin'],body_front:['Upper Body'],body_back:['Upper Body'],arm_l:['Arms'],arm_r:['Arms'],hand_l:['Hands'],hand_r:['Hands'],
   leg_l:['Lower Body','Legs'],leg_r:['Lower Body','Legs'],hips:['Lower Body','Hips']};
 const PALETTE_DEP={id:'population-palette',minVersion:'1.0.0'};
@@ -815,13 +817,13 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     say('Exported '+src.id+'.zip with '+(out.length-1)+' files for mods/'+src.id+(added.length?' and '+added.length+' new entries in its mod.json':'')+'. Unzip it into the mods folder over the old one (close the game first).');return;}
   if(npc){   // NPC editor: a renamed copy (same name length) that only this area's population scene points at
     const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
-    const find=PF.unhex(npc.closeUpHandle);const fv=new DataView(find.buffer);
-    const L=fv.getUint32(4+5+16,true);const oldPath=PF.latin(find,4+5+16+4,4+5+16+4+L-1);
+    const find=PF.unhex(npc.closeUpHandle);const fv=new DataView(find.buffer);const at=npc.prefix??4;   // the UID before a population entry's handle
+    const L=fv.getUint32(at+5+16,true);const oldPath=PF.latin(find,at+5+16+4,at+5+16+4+L-1);
     const file=oldPath.split('/').pop();const stem=file.replace(/\.prefab_baked$/i,'');
     if(stem.toLowerCase()!=C.baseName.toLowerCase())throw new Error('the area points at '+file+', not at '+C.baseName);
     const newPath=oldPath.slice(0,oldPath.length-file.length)+pname+file.slice(stem.length);
     const n=(pre.data[20]<<8)|pre.data[21];const nid=pre.data.slice(22+n,22+n+16);
-    const rep=find.slice();rep.set(nid,4+5);rep.set(PF.enc(newPath),4+5+16+4);
+    const rep=find.slice();rep.set(nid,at+5);rep.set(PF.enc(newPath),at+5+16+4);
     const pal=paletteActions(plan);
     const manifest={name:name||(npc.alias+' ('+npc.area+')'),version:'1.0.0',description:desc||('Changes '+npc.alias+' close up in '+npc.area+'.'),
       dependencies:[{id:'asset-replacement',minVersion:'1.2.0'}].concat(pal.length?[PALETTE_DEP]:[]),
@@ -865,6 +867,11 @@ $('expMode').onchange=()=>{const m=$('expMode').value;$('expModeNote').hidden=m=
   for(const i of ['expFaction','expId','expIconBtn','expPreview'])if($(i))$(i).disabled=m!='new';$('expName').disabled=m=='update';$('expMod').disabled=m=='update';};
 // NPC editor: the manager opens this page with #npc={prefab, scene, area, uid, alias, closeUpHandle}
 const NPC=(()=>{try{const m=/[#&]npc=([^&]*)/.exec(location.hash);return m?JSON.parse(decodeURIComponent(m[1])):null;}catch(e){return null;}})();
+// a background character keeps its own palette: its colours change within it (other palettes don't apply to it)
+function lockNpcPalette(){if(typeof NPC=='undefined'||!NPC||!NPC.palette||!$('expPalette'))return;const sel=$('expPalette');
+  const esc=(t)=>t.replace(/[&<>"]/g,(c)=>'&#'+c.charCodeAt(0)+';');
+  sel.innerHTML='<option value="">Keep the game\'s colours</option><option value="'+esc(NPC.palette)+'" selected>'+esc(NPC.palette)+' (its own palette)</option>';
+  sel.title='A background character keeps its own palette ('+NPC.palette+'): its colours change within it.';}
 if(NPC){const o=document.createElement('option');o.value='npc';o.textContent='This background character in '+NPC.area;$('expMode').prepend(o);$('expMode').value='npc';$('expMode').onchange();
   if(!$('expMod').value)$('expMod').value=slug(NPC.alias+'-'+NPC.area);}
 async function saveFile(filename,data){
