@@ -1019,6 +1019,30 @@ fn read_modded(index: &crate::assets::AssetIndex, path: &str) -> Result<Vec<u8>,
     Ok(crate::npc::apply_installed_patches(&index.game_dir, path, bytes))
 }
 
+/// A texture as installed: palettes name atlas pictures without the `_dx11` the PC files carry.
+fn read_texture_modded(index: &crate::assets::AssetIndex, path: &str) -> Result<Vec<u8>, String> {
+    let path = path.to_ascii_lowercase();
+    match read_modded(index, &path) {
+        Ok(bytes) => Ok(bytes),
+        Err(first) => match path.strip_suffix(".texture").filter(|p| !p.ends_with("_dx11")) {
+            Some(stem) => read_modded(index, &format!("{stem}_dx11.texture")).map_err(|_| first),
+            None => Err(first),
+        },
+    }
+}
+
+/// The game path an atlas picture is stored at (with `_dx11` when the palette leaves it out).
+fn texture_game_path(index: &crate::assets::AssetIndex, path: &str) -> String {
+    let path = path.to_ascii_lowercase();
+    if index.with_prefix(&path).iter().any(|i| i.path == path) {
+        return path;
+    }
+    match path.strip_suffix(".texture") {
+        Some(stem) if !stem.ends_with("_dx11") => format!("{stem}_dx11.texture"),
+        _ => path,
+    }
+}
+
 /// The palette as the game sees it: population-palette's merged copy when it is installed.
 fn read_palette_modded(game_dir: &std::path::Path) -> Result<Vec<u8>, String> {
     let merged = game_dir.join("mods").join(crate::palette::PROVIDER).join(crate::palette::MERGED_SRC);
@@ -1133,7 +1157,7 @@ pub async fn npc_file(app: AppHandle, path: String) -> Result<tauri::ipc::Respon
 pub async fn npc_atlas(app: AppHandle, atlas: String) -> Result<tauri::ipc::Response, String> {
     let index = asset_index(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        crate::npc::atlas_rgba(&read_modded(&index, &atlas)?).map(tauri::ipc::Response::new)
+        crate::npc::atlas_rgba(&read_texture_modded(&index, &atlas)?).map(tauri::ipc::Response::new)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1185,7 +1209,7 @@ pub async fn npc_far_mod(app: AppHandle, look: FarLook) -> Result<tauri::ipc::Re
             // the manager paints every enabled mod's cells into one copy of the picture
             let src = format!("CELLS/{}.RGBA", look.cell);
             actions.push(serde_json::json!({"typeId": crate::npc::CELL_ACTION, "payload": {
-                "atlas": look.atlas.to_ascii_lowercase(), "cell": look.cell, "srcPath": src}}));
+                "atlas": texture_game_path(&index, &look.atlas), "cell": look.cell, "srcPath": src}}));
             files.push((src, image.clone()));
             dependencies.push(serde_json::json!({"id": crate::palette::PROVIDER, "minVersion": "1.4.0"}));
         }
@@ -1224,7 +1248,7 @@ pub async fn npc_far_mod(app: AppHandle, look: FarLook) -> Result<tauri::ipc::Re
 pub async fn npc_cell(app: AppHandle, atlas: String, cell: i32) -> Result<tauri::ipc::Response, String> {
     let index = asset_index(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let texture = read_modded(&index, &atlas)?;
+        let texture = read_texture_modded(&index, &atlas)?;
         let cell = usize::try_from(cell).map_err(|_| format!("cell {cell} isn't valid"))?;
         crate::npc::atlas_cell(&texture, cell).map(tauri::ipc::Response::new)
     })

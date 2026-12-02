@@ -441,6 +441,8 @@ type NpcEdit = {
   /// bytes before the handle in closeUpHandle (4: a population entry's UID; 0: a placed character)
   prefix: number;
   palette: string | null;
+  /// its far-away figure, shown in the corners of the character maker
+  far: { head: string | null; body: string | null; atlas: string; cell: number } | null;
 };
 
 function Characters({ targets, npc, onLeaveNpc }: { targets: TargetView[]; npc: NpcEdit | null; onLeaveNpc: () => void }) {
@@ -511,12 +513,24 @@ function Characters({ targets, npc, onLeaveNpc }: { targets: TargetView[]; npc: 
       )}
       {error && <p className="problem">{error}</p>}
       {opened && (
-        <iframe
-          key={`${opened}-${npc ? npc.scene + npc.uid : ""}`}
-          className="character-maker"
-          src={npc ? `character-maker.html#npc=${encodeURIComponent(JSON.stringify(npc))}` : "character-maker.html"}
-          title="Character maker"
-        />
+        <div className="maker-wrap">
+          <iframe
+            key={`${opened}-${npc ? npc.scene + npc.uid : ""}`}
+            className="character-maker"
+            src={npc ? `character-maker.html#npc=${encodeURIComponent(JSON.stringify(npc))}` : "character-maker.html"}
+            title="Character maker"
+          />
+          {npc?.far && (
+            <>
+              <div className="far-corner left" title="Far away, from the front (the game's far-away figure)">
+                <FarView {...npc.far} turn={30} />
+              </div>
+              <div className="far-corner right" title="Far away, from behind">
+                <FarView {...npc.far} turn={210} />
+              </div>
+            </>
+          )}
+        </div>
       )}
     </section>
   );
@@ -984,6 +998,7 @@ function NpcEditor({ targets, onEditCloseUp }: { targets: TargetView[]; onEditCl
                           closeUpHandle: n.closeUpHandle,
                           prefix: n.prefix,
                           palette: n.palette,
+                          far: n.atlases.length ? { head: n.head, body: n.body, atlas: n.atlases[0][0], cell: n.atlases[0][1] } : null,
                         })
                       }
                     >
