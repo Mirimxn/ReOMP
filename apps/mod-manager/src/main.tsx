@@ -424,7 +424,7 @@ function DraftPanel({
 
 /// Sends a message to the character maker page, if the Characters tab shows it.
 function toCharacterMaker(message: object) {
-  document.querySelector<HTMLIFrameElement>("iframe.character-maker")?.contentWindow?.postMessage(message, "*");
+  document.querySelector<HTMLIFrameElement>("iframe.character-maker, iframe.tool-page")?.contentWindow?.postMessage(message, "*");
 }
 
 /// The character maker (tools/minifig-viewer, built into public/character-maker.html).
@@ -541,6 +541,8 @@ type NpcView = {
   modded: boolean;
   scene: string;
   closeUpHandle: string;
+  /// a quest or puzzle character the scene builds in: its close up can be looked at, not exported for this area
+  builtIn: boolean;
   alias: string | null;
   lightweight: string | null;
   head: string | null;
@@ -570,12 +572,14 @@ function AtlasCell({ atlas, cell }: { atlas: string; cell: number }) {
       live = false;
     };
   }, [atlas, cell]);
+  // the reason shows under the cell, so a picture the manager cannot read is told apart from a grey one
   const picture = fileName(atlas).replace(/_dx11\.texture$/i, "");
   return (
     <figure className="atlas-cell" title={problem ?? `${picture}, cell ${cell}`}>
       <canvas ref={ref} width={128} height={128} />
       <figcaption>
         {picture} #{cell}
+        {problem && <span className="atlas-problem">{problem}</span>}
       </figcaption>
     </figure>
   );
@@ -673,7 +677,13 @@ function FarView({ head, body, atlas, cell, turn }: { head: string | null; body:
       const [b, h, tex] = await Promise.all([
         bulkModelOf(body),
         head ? bulkModelOf(head).catch(() => null) : Promise.resolve(null),
-        invoke<ArrayBuffer>("npc_cell", { atlas, cell }).then((x) => new Uint8Array(x)),
+        // without its picture the figure is still drawn, in plain grey
+        invoke<ArrayBuffer>("npc_cell", { atlas, cell })
+          .then((x) => new Uint8Array(x))
+          .catch((e) => {
+            if (live) setProblem("Far-away picture: " + String(e));
+            return null;
+          }),
       ]);
       const canvas = ref.current;
       if (!live || !canvas) return;
@@ -714,24 +724,22 @@ function FarView({ head, body, atlas, cell, turn }: { head: string | null; body:
               const ty = Math.min(127, Math.max(0, Math.floor(vv * 128)));
               const s = (ty * 128 + tx) * 4;
               const o = (py * W + px) * 4;
-              img.data[o] = tex[s];
-              img.data[o + 1] = tex[s + 1];
-              img.data[o + 2] = tex[s + 2];
+              img.data[o] = tex ? tex[s] : 176;
+              img.data[o + 1] = tex ? tex[s + 1] : 176;
+              img.data[o + 2] = tex ? tex[s + 2] : 176;
               img.data[o + 3] = 255;
             }
         }
       };
       draw(b, 0);
-      // the head sits on the body's top (taken from its middle, so raised arms don't count): minifigs, small
-      // figures and droids alike
+      // a head model's origin is its neck: it goes on the body's top (taken from its middle, so raised arms
+      // don't count) for minifigs, small figures and droids alike; long hair hangs below the origin
       if (h) {
         let half = 0;
         for (let j = 0; j < b.pos.length; j += 3) half = Math.max(half, Math.abs(b.pos[j]));
         let top = -Infinity;
         for (let j = 0; j < b.pos.length; j += 3) if (Math.abs(b.pos[j]) <= half * 0.5) top = Math.max(top, b.pos[j + 1]);
-        let bottom = Infinity;
-        for (let j = 1; j < h.pos.length; j += 3) bottom = Math.min(bottom, h.pos[j]);
-        draw(h, top - bottom);
+        draw(h, top);
       }
       canvas.getContext("2d")!.putImageData(img, 0, 0);
     })().catch((e) => live && setProblem(String(e)));
@@ -741,6 +749,7 @@ function FarView({ head, body, atlas, cell, turn }: { head: string | null; body:
   }, [head, body, atlas, cell, turn]);
   return (
     <canvas
+      data-problem={problem ? "1" : undefined}
       ref={ref}
       className="far-preview"
       width={96}
@@ -1004,7 +1013,11 @@ function NpcEditor({
                     {n.modded && <span className="badge">changed by a mod</span>}
                     <button
                       disabled={!n.lightweight}
-                      title="Open this character in the character maker; its export changes it in this area only"
+                      title={
+                        n.builtIn
+                          ? "The puzzle scene builds this character in, so there is nothing to point at a changed copy yet: you can look at it in the character maker, but its export cannot change it in this area"
+                          : "Open this character in the character maker; its export changes it in this area only"
+                      }
                       onClick={() =>
                         onEditCloseUp({
                           prefab: n.lightweight!,
@@ -1019,7 +1032,7 @@ function NpcEditor({
                         })
                       }
                     >
-                      Edit close up
+                      {n.builtIn ? "View close up" : "Edit close up"}
                     </button>
                   </dd>
                 </dl>
@@ -1213,12 +1226,14 @@ function GameFiles({ targets }: { targets: TargetView[] }) {
   );
 }
 
-type Tab = "mods" | "files" | "characters" | "npcs" | "cutscenes" | "spaceships" | "vehicles" | "levels";
+type Tab = "mods" | "files" | "characters" | "npcs" | "colours" | "meshes" | "cutscenes" | "spaceships" | "vehicles" | "levels";
 const TABS: [Tab, string][] = [
   ["mods", "Mods"],
   ["files", "Game files"],
   ["characters", "Characters"],
   ["npcs", "NPC editor"],
+  ["colours", "Colour editor"],
+  ["meshes", "Mesh import"],
   ["cutscenes", "Cutscene editor"],
   ["spaceships", "Spaceship editor"],
   ["vehicles", "Vehicle editor"],
@@ -1226,6 +1241,15 @@ const TABS: [Tab, string][] = [
 ];
 /// Tabs kept for editors that aren't built yet.
 const PLANNED = new Set<Tab>(["cutscenes", "spaceships", "vehicles", "levels"]);
+
+/// Tabs whose page takes files dropped on the window (the character maker and the tool pages).
+const DROP_TABS = new Set<Tab>(["characters", "colours", "meshes"]);
+
+/// A tool page from public/ (the GHG colour editor, the FBX to GSC mesh import), with the bridge in
+/// public/reomp-bridge.js for saving and for files dropped on the window.
+function ToolPage({ src, title }: { src: string; title: string }) {
+  return <iframe className="tool-page" src={src} title={title} />;
+}
 
 function Planned({ label }: { label: string }) {
   return (
@@ -1304,8 +1328,8 @@ function App() {
         setDragging(false);
         // On the Characters tab a drop is meant for the character maker, not a mod import:
         // pass the files and where they landed (in the page's own coordinates).
-        if (tabRef.current === "characters") {
-          const frame = document.querySelector<HTMLIFrameElement>("iframe.character-maker");
+        if (DROP_TABS.has(tabRef.current)) {
+          const frame = document.querySelector<HTMLIFrameElement>("iframe.character-maker, iframe.tool-page");
           const box = frame?.getBoundingClientRect();
           const scale = window.devicePixelRatio || 1;
           toCharacterMaker({
@@ -1325,7 +1349,7 @@ function App() {
   if (!library) return <main className="app">Loading…</main>;
 
   return (
-    <main className={`app${dragging && tab !== "characters" ? " dragging" : ""}`}>
+    <main className={`app${dragging && !DROP_TABS.has(tab) ? " dragging" : ""}`}>
       <header>
         <h1>ReOMP Mod Manager</h1>
         <nav className="tabs">
@@ -1370,6 +1394,8 @@ function App() {
           }}
         />
       )}
+      {tab === "colours" && <ToolPage src="colour-editor.html" title="GHG colour editor" />}
+      {tab === "meshes" && <ToolPage src="mesh-import.html" title="FBX to GSC mesh import" />}
       {PLANNED.has(tab) && <Planned label={TABS.find(([id]) => id === tab)![1]} />}
       <div hidden={tab !== "mods"}>
       <section>

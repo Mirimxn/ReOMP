@@ -836,6 +836,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     say('Exported '+src.id+'.zip with '+(out.length-1)+' files for mods/'+src.id+(added.length?' and '+added.length+' new entries in its mod.json':'')+'. Unzip it into the mods folder over the old one (close the game first).');return;}
   if(npc){   // NPC editor: a renamed copy (same name length) that only this area's population scene points at
     const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+    if(!npc.closeUpHandle)throw new Error(npc.alias+' is built into its puzzle scene, so an export cannot change it in this area yet. You can still look at it here.');
     const find=PF.unhex(npc.closeUpHandle);const fv=new DataView(find.buffer);const at=npc.prefix??4;   // the UID before a population entry's handle
     const L=fv.getUint32(at+5+16,true);const oldPath=PF.latin(find,at+5+16+4,at+5+16+4+L-1);
     const file=oldPath.split('/').pop();const stem=file.replace(/\.prefab_baked$/i,'');

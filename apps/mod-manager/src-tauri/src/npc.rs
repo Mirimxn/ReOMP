@@ -269,40 +269,154 @@ pub fn decode_bc1(data: &[u8], width: usize, height: usize) -> Vec<u8> {
     out
 }
 
-/// Atlas pictures: 1024 x 1280 BC1 with one mip level, stored at the end of the game texture.
+/// The usual atlas picture: 1024 x 1280 BC1 with one mip level, stored at the end of the game texture, an
+/// 8 x 10 grid of 128-pixel cells. Other atlases (other sizes, mip levels or BC3) are read through their header.
 pub const ATLAS_W: usize = 1024;
 pub const ATLAS_H: usize = 1280;
 pub const CELL: usize = 128;
+const COLUMNS: usize = 8;
 
-/// One 128 x 128 cell of an atlas picture, as RGBA.
-pub fn atlas_cell(texture: &[u8], cell: usize) -> Result<Vec<u8>, String> {
-    let size = ATLAS_W * ATLAS_H / 2;
-    if texture.len() < size {
-        return Err("the atlas picture is smaller than expected".into());
-    }
-    let columns = ATLAS_W / CELL;
-    if cell >= columns * (ATLAS_H / CELL) {
-        return Err(format!("the atlas picture has no cell {cell}"));
-    }
-    let data = &texture[texture.len() - size..];
-    // decode the cell's block rows only
-    let (cx, cy) = (cell % columns, cell / columns);
-    let blocks_per_row = ATLAS_W / 4;
-    let mut cell_blocks = Vec::with_capacity(CELL * CELL / 2);
-    for row in 0..CELL / 4 {
-        let start = ((cy * CELL / 4 + row) * blocks_per_row + cx * CELL / 4) * 8;
-        cell_blocks.extend_from_slice(&data[start..start + CELL / 4 * 8]);
-    }
-    Ok(decode_bc1(&cell_blocks, CELL, CELL))
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Bc {
+    Bc1,
+    Bc3,
 }
 
-/// The whole atlas picture as RGBA.
-pub fn atlas_rgba(texture: &[u8]) -> Result<Vec<u8>, String> {
-    let size = ATLAS_W * ATLAS_H / 2;
-    if texture.len() < size {
-        return Err("the atlas picture is smaller than expected".into());
+/// Size, format and where the full-size picture starts in a game texture.
+#[derive(Debug)]
+struct TextureInfo {
+    w: usize,
+    h: usize,
+    mips: usize,
+    bc: Bc,
+    data: usize,
+}
+
+fn mip_bytes(bc: Bc, w: usize, h: usize) -> usize {
+    w.div_ceil(4).max(1) * h.div_ceil(4).max(1) * if bc == Bc::Bc1 { 8 } else { 16 }
+}
+
+/// Reads the texture's "RTXT" block (big-endian width, height, mip count and format code); the picture data
+/// (every mip level, largest first) ends the file. A file without the block is taken as the usual atlas.
+fn texture_info(t: &[u8]) -> Result<TextureInfo, String> {
+    let be = |at: usize| t.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let first = be(0).map(|n| n + 4).unwrap_or(0);
+    let rtxt = (first..t.len().saturating_sub(4).min(first + 4096)).find(|&i| &t[i..i + 4] == b"RTXT");
+    let Some(rt) = rtxt else {
+        let size = ATLAS_W * ATLAS_H / 2;
+        if t.len() < size {
+            return Err("the atlas picture is smaller than expected".into());
+        }
+        return Ok(TextureInfo { w: ATLAS_W, h: ATLAS_H, mips: 1, bc: Bc::Bc1, data: t.len() - size });
+    };
+    let (w, h, mips, code) = (
+        be(rt + 8).unwrap_or(0),
+        be(rt + 12).unwrap_or(0),
+        be(rt + 20).unwrap_or(1).max(1),
+        be(rt + 28).unwrap_or(1),
+    );
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return Err(format!("the atlas picture has an unexpected size ({w} x {h})"));
     }
-    Ok(decode_bc1(&texture[texture.len() - size..], ATLAS_W, ATLAS_H))
+    let total = |bc: Bc| (0..mips).map(|m| mip_bytes(bc, (w >> m).max(1), (h >> m).max(1))).sum::<usize>();
+    let room = t.len() - rt;
+    // the format codes seen: 1 BC1, 3/6/0x1a BC3 (0x1f is BC7, which is not read here); the data size decides
+    // when the code and the size disagree
+    let mut bc = match code {
+        1 => Bc::Bc1,
+        3 | 6 | 0x1a => Bc::Bc3,
+        _ if total(Bc::Bc1) <= room && total(Bc::Bc3) > room => Bc::Bc1,
+        _ => return Err(format!("the atlas picture uses format {code:#x}, which the manager cannot read yet")),
+    };
+    if total(bc) > room {
+        bc = Bc::Bc1;
+    }
+    if total(bc) > room {
+        return Err("the atlas picture is smaller than its header says".into());
+    }
+    Ok(TextureInfo { w, h, mips, bc, data: t.len() - total(bc) })
+}
+
+/// Decodes the full-size picture of a texture to RGBA.
+fn decode_picture(t: &[u8], info: &TextureInfo) -> Vec<u8> {
+    let d = &t[info.data..];
+    match info.bc {
+        Bc::Bc1 => decode_bc1(d, info.w, info.h),
+        Bc::Bc3 => {
+            // colour from each block's second half (BC1 colours), alpha from the first half
+            let (bw, bh) = (info.w.div_ceil(4), info.h.div_ceil(4));
+            let mut colour = Vec::with_capacity(bw * bh * 8);
+            for b in 0..bw * bh {
+                colour.extend_from_slice(d.get(b * 16 + 8..b * 16 + 16).unwrap_or(&[0; 8]));
+            }
+            let mut out = decode_bc1(&colour, info.w, info.h);
+            for b in 0..bw * bh {
+                let Some(a) = d.get(b * 16..b * 16 + 8) else { break };
+                let (a0, a1) = (a[0] as u32, a[1] as u32);
+                let levels: [u32; 8] = if a0 > a1 {
+                    [a0, a1, (6 * a0 + a1) / 7, (5 * a0 + 2 * a1) / 7, (4 * a0 + 3 * a1) / 7, (3 * a0 + 4 * a1) / 7, (2 * a0 + 5 * a1) / 7, (a0 + 6 * a1) / 7]
+                } else {
+                    [a0, a1, (4 * a0 + a1) / 5, (3 * a0 + 2 * a1) / 5, (2 * a0 + 3 * a1) / 5, (a0 + 4 * a1) / 5, 0, 255]
+                };
+                let bits = a[2..8].iter().rev().fold(0u64, |acc, &x| (acc << 8) | x as u64);
+                for k in 0..16 {
+                    let (x, y) = ((b % bw) * 4 + k % 4, (b / bw) * 4 + k / 4);
+                    if x < info.w && y < info.h {
+                        out[(y * info.w + x) * 4 + 3] = levels[((bits >> (3 * k)) & 7) as usize] as u8;
+                    }
+                }
+            }
+            out
+        }
+    }
+}
+
+/// Nearest-pixel resize of an RGBA picture.
+fn resize(rgba: &[u8], w: usize, h: usize, to_w: usize, to_h: usize) -> Vec<u8> {
+    if (w, h) == (to_w, to_h) {
+        return rgba.to_vec();
+    }
+    let mut out = vec![0u8; to_w * to_h * 4];
+    for y in 0..to_h {
+        for x in 0..to_w {
+            let (sx, sy) = (x * w / to_w, y * h / to_h);
+            out[(y * to_w + x) * 4..(y * to_w + x) * 4 + 4].copy_from_slice(&rgba[(sy * w + sx) * 4..(sy * w + sx) * 4 + 4]);
+        }
+    }
+    out
+}
+
+/// One cell of an atlas picture, as 128 x 128 RGBA (the grid is 8 cells across, whatever the picture's size).
+pub fn atlas_cell(texture: &[u8], cell: usize) -> Result<Vec<u8>, String> {
+    let info = texture_info(texture)?;
+    let size = info.w / COLUMNS;
+    if size == 0 || cell >= COLUMNS * (info.h / size) {
+        return Err(format!("the atlas picture has no cell {cell}"));
+    }
+    let (cx, cy) = (cell % COLUMNS, cell / COLUMNS);
+    if info.bc == Bc::Bc1 && size % 4 == 0 {
+        // decode the cell's block rows only
+        let blocks_per_row = info.w.div_ceil(4);
+        let mut cell_blocks = Vec::with_capacity(size * size / 2);
+        for row in 0..size / 4 {
+            let start = info.data + ((cy * size / 4 + row) * blocks_per_row + cx * size / 4) * 8;
+            cell_blocks.extend_from_slice(texture.get(start..start + size / 4 * 8).ok_or("the atlas picture is cut short")?);
+        }
+        return Ok(resize(&decode_bc1(&cell_blocks, size, size), size, size, CELL, CELL));
+    }
+    let all = decode_picture(texture, &info);
+    let mut out = vec![0u8; size * size * 4];
+    for y in 0..size {
+        let from = ((cy * size + y) * info.w + cx * size) * 4;
+        out[y * size * 4..(y + 1) * size * 4].copy_from_slice(&all[from..from + size * 4]);
+    }
+    Ok(resize(&out, size, size, CELL, CELL))
+}
+
+/// The whole atlas picture as 1024 x 1280 RGBA (resized when the picture has another size).
+pub fn atlas_rgba(texture: &[u8]) -> Result<Vec<u8>, String> {
+    let info = texture_info(texture)?;
+    Ok(resize(&decode_picture(texture, &info), info.w, info.h, ATLAS_W, ATLAS_H))
 }
 
 /// Encodes one 4 x 4 RGBA block as BC1 (four colours: the block's darkest and brightest corners of its
@@ -344,8 +458,12 @@ fn encode_bc1_block(px: &[[u8; 4]; 16]) -> [u8; 8] {
 /// The atlas picture with one cell replaced by a 128 x 128 RGBA image.
 pub fn paint_cell(texture: &[u8], cell: usize, rgba: &[u8]) -> Result<Vec<u8>, String> {
     let size = ATLAS_W * ATLAS_H / 2;
-    if texture.len() < size {
-        return Err("the atlas picture is smaller than expected".into());
+    let info = texture_info(texture)?;
+    if (info.w, info.h, info.mips, info.bc) != (ATLAS_W, ATLAS_H, 1, Bc::Bc1) {
+        return Err(format!(
+            "this atlas picture ({} x {}, {} mip level(s), {:?}) cannot be painted yet; pick one of its cells instead",
+            info.w, info.h, info.mips, info.bc
+        ));
     }
     if rgba.len() != CELL * CELL * 4 {
         return Err(format!("the picture for a cell must be {CELL} x {CELL} pixels"));
@@ -456,6 +574,10 @@ pub struct NpcView {
     pub palette: Option<String>,
     /// Far-away pictures: atlas texture path and cell.
     pub atlases: Vec<(String, i32)>,
+    /// A character whose prefab the scene builds in (quest and puzzle characters such as
+    /// `chars/minifig/clonetrooper/clonetrooper_quest.prefab`): there is no handle to point elsewhere, so an
+    /// export cannot change it in this area alone yet.
+    pub built_in: bool,
 }
 
 pub struct Sources<'a> {
@@ -504,6 +626,7 @@ pub fn describe(src: &Sources) -> Vec<NpcView> {
             atlases: collection
                 .map(|c| c.atlases.iter().filter_map(|(p, i)| Some((p.clone()?.to_ascii_lowercase(), *i))).collect())
                 .unwrap_or_default(),
+            built_in: false,
         });
     }
     out
@@ -539,9 +662,72 @@ pub fn placed_characters(scene_path: &str, scene: &[u8], original: &[u8], next_u
             body: None,
             palette: None,
             atlases: Vec::new(),
+            built_in: false,
+        });
+    }
+    // characters built into the scene: the scene lists the prefabs it was made from by name
+    let originals = built_in_characters(original);
+    for path in built_in_characters(scene) {
+        let baked = format!("{path}_baked");
+        if out.iter().any(|v| v.lightweight.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(&baked))) {
+            continue;
+        }
+        *next_uid += 1;
+        let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".prefab").to_string();
+        let scene_name = scene_path.rsplit('/').next().unwrap_or(scene_path).trim_end_matches(".scene_baked");
+        out.push(NpcView {
+            uid: *next_uid,
+            standing: true,
+            placed: true,
+            prefix: 0,
+            modded: !originals.contains(&path),
+            scene: scene_path.to_string(),
+            close_up_handle: String::new(),
+            alias: Some(format!("{name} ({scene_name})")),
+            lightweight: Some(baked),
+            head: None,
+            body: None,
+            palette: None,
+            atlases: Vec::new(),
+            built_in: true,
         });
     }
     out
+}
+
+/// The character prefabs a scene was built from, named in its source list: `chars/<kind>/<character>/<file>.prefab`
+/// (one folder per character; its `character/` and `abilities/` parts and shared templates are left out). A
+/// character's base prefab is left out when a variant of it (`clonetrooper_quest` for `clonetrooper`) is there.
+fn built_in_characters(d: &[u8]) -> Vec<String> {
+    const SKIP: [&str; 8] =
+        ["items", "item_graphs", "weapons", "super_character", "super_character_texture", "templatecharacters", "population", "vehicles"];
+    let mut found: Vec<String> = Vec::new();
+    let mut from = 0;
+    while let Some(at) = find(d, b"chars/", from) {
+        from = at + 1;
+        if at > 0 && (d[at - 1].is_ascii_alphanumeric() || d[at - 1] == b'_') {
+            continue;
+        }
+        let end = d[at..].iter().position(|&c| c == 0).map(|n| at + n).unwrap_or(d.len()).min(at + 200);
+        let Ok(text) = std::str::from_utf8(&d[at..end]) else { continue };
+        let path = text.to_ascii_lowercase();
+        if !path.ends_with(".prefab") {
+            continue;
+        }
+        let parts: Vec<&str> = path.split('/').collect();
+        if parts.len() != 4 || SKIP.contains(&parts[1]) || parts.iter().any(|p| p.is_empty()) {
+            continue;
+        }
+        if !found.contains(&path) {
+            found.push(path);
+        }
+    }
+    let all = found.clone();
+    found.retain(|p| {
+        let stem = p.trim_end_matches(".prefab");
+        !all.iter().any(|o| o != p && o.trim_end_matches(".prefab").starts_with(&format!("{stem}_")))
+    });
+    found
 }
 
 /// Every set resource handle in a file: its raw bytes and path.
@@ -609,4 +795,32 @@ mod tests {
             "federal district"
         );
     }
+    #[test]
+    fn built_in_characters_are_the_character_prefabs_a_scene_names() {
+        let mut d = b"x\0chars/minifig/clonetrooper/clonetrooper.prefab\0chars/minifig/clonetrooper/clonetrooper_quest.prefab\0".to_vec();
+        d.extend(b"chars/minifig/clonetrooper/character/clonetrooper_character.prefab\0chars/items/blastersmall.prefab\0");
+        d.extend(b"chars/minifig/e3po/e3p0_quest.prefab\0chars/templatecharacters/classtemplates/questcharacter.prefab\0");
+        assert_eq!(
+            built_in_characters(&d),
+            vec!["chars/minifig/clonetrooper/clonetrooper_quest.prefab".to_string(), "chars/minifig/e3po/e3p0_quest.prefab".to_string()]
+        );
+    }
+
+    #[test]
+    fn atlas_header_gives_size_and_where_the_picture_starts() {
+        // a 64 x 80 BC1 picture with two mip levels after an "RTXT" block
+        let mut t = vec![0, 0, 0, 0];
+        t.extend(b"RTXT");
+        t.extend([0, 0, 0, 0]);
+        for v in [64u32, 80, 0, 2, 0, 1] {
+            t.extend(v.to_be_bytes());
+        }
+        let pictures = mip_bytes(Bc::Bc1, 64, 80) + mip_bytes(Bc::Bc1, 32, 40);
+        t.extend(vec![0u8; pictures]);
+        let info = texture_info(&t).unwrap();
+        assert_eq!((info.w, info.h, info.mips, info.bc, info.data), (64, 80, 2, Bc::Bc1, t.len() - pictures));
+        assert_eq!(atlas_cell(&t, 79).unwrap().len(), CELL * CELL * 4);
+        assert!(paint_cell(&t, 0, &vec![0; CELL * CELL * 4]).is_err());
+    }
+
 }

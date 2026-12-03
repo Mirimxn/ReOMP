@@ -69,6 +69,7 @@ fn main() {
             commands::palette_characters,
             commands::launch_game,
             commands::package_bytes,
+            commands::save_bytes,
             commands::use_manager_copies,
             commands::read_dropped,
             commands::mod_manifest,

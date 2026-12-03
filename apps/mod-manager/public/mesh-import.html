@@ -1,0 +1,1379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ReOMP GSC editor</title>
+<style>
+  :root { --bg:#14161a; --panel:#1c1f25; --line:#2c313a; --text:#e6e8eb; --dim:#8b929e; --acc:#4fa3ff; --warn:#f0b44c; --ok:#5cc98a; --bad:#ff6b6b; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, "Segoe UI", sans-serif; }
+  #app { display:grid; grid-template-columns: 360px 1fr; grid-template-rows: 1fr 150px; height:100vh; }
+  #side { grid-row: 1 / 3; background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+  #side header { padding:14px 16px 10px; border-bottom:1px solid var(--line); }
+  #side h1 { font-size:15px; margin:0 0 2px; letter-spacing:.2px; }
+  #side .sub { color:var(--dim); font-size:12px; }
+  .sec { padding:10px 16px; border-bottom:1px solid var(--line); }
+  .sec h2 { font-size:11px; text-transform:uppercase; letter-spacing:.8px; color:var(--dim); margin:0 0 8px; font-weight:600; display:flex; justify-content:space-between; align-items:center; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  button, select, input[type=number] { background:#262a32; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 9px; font:inherit; }
+  button { cursor:pointer; }
+  button:hover { border-color:#3d4450; }
+  button.primary { background:var(--acc); border-color:var(--acc); color:#06121f; font-weight:600; }
+  button.primary:disabled { opacity:.4; cursor:default; }
+  button.small { padding:2px 7px; font-size:12px; }
+  label.chk { display:flex; gap:6px; align-items:center; color:var(--text); cursor:pointer; }
+  .file { color:var(--dim); font-size:12px; word-break:break-all; margin-top:4px; }
+  .file b { color:var(--text); font-weight:500; }
+  #scroll { flex:1; overflow-y:auto; min-height:0; }
+  #scroll::-webkit-scrollbar { width:10px; } #scroll::-webkit-scrollbar-thumb { background:#3a404b; border-radius:5px; }
+  #lists { padding-bottom:8px; }
+  #assignbar { position:sticky; top:0; z-index:2; }
+  .item { display:grid; grid-template-columns: 18px 18px 1fr; gap:6px; align-items:center; padding:5px 16px; border-bottom:1px solid #22262d; cursor:pointer; }
+  .item:hover { background:#21252c; }
+  .item.sel { background:#1f2a38; }
+  .item .name { font-weight:500; }
+  .item .meta { color:var(--dim); font-size:11.5px; }
+  .item select { grid-column: 3; width:100%; margin-top:3px; padding:3px 6px; font-size:12px; }
+  .item select.set { border-color:var(--acc); color:#cfe5ff; }
+  .eye { width:16px; height:16px; opacity:.35; cursor:pointer; user-select:none; text-align:center; line-height:16px; }
+  .eye.on { opacity:1; }
+  .swatch { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:6px; vertical-align:0; }
+  .tag { display:inline-block; padding:0 5px; border-radius:4px; font-size:11px; background:#2a3140; color:#b9c6da; margin-left:4px; }
+  .tag.warn { background:#3a2f1a; color:var(--warn); }
+  #view { position:relative; min-height:0; }
+  canvas { width:100%; height:100%; display:block; }
+  #toolbar { position:absolute; top:10px; left:10px; right:10px; display:flex; gap:6px; flex-wrap:wrap; pointer-events:none; }
+  #toolbar > * { pointer-events:auto; }
+  .seg { display:flex; background:#1c1f25e6; border:1px solid var(--line); border-radius:7px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; background:transparent; padding:5px 10px; }
+  .seg button.on { background:#2d3a4d; color:#cfe5ff; }
+  #hint { position:absolute; bottom:10px; right:12px; color:var(--dim); font-size:11.5px; }
+  #empty { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--dim); pointer-events:none; }
+  #empty div { border:1.5px dashed #3a404b; border-radius:12px; padding:28px 36px; }
+  #empty b { color:var(--text); }
+  body.drag #empty div { border-color:var(--acc); color:var(--text); }
+  #log { background:#111317; border-top:1px solid var(--line); padding:8px 12px; overflow:auto; font:12px/1.5 ui-monospace, Consolas, monospace; color:#b8bec8; }
+  #log .w { color:var(--warn); } #log .e { color:var(--bad); } #log .o { color:var(--ok); }
+  #assignbar { display:none; gap:6px; align-items:center; padding:8px 16px; background:#1f2a38; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  #assignbar.show { display:flex; }
+  input[type=file] { display:none; }
+  .uvgrid { display:grid; grid-template-columns: auto 1fr; gap:6px 10px; align-items:center; }
+  .uvgrid em { color:var(--dim); font-style:normal; font-size:11.5px; margin-left:4px; }
+  .uvgrid select { width:100%; padding:3px 6px; font-size:12px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div id="scroll">
+    <header>
+      <h1>ReOMP GSC editor</h1>
+      <div class="sub">Import FBX meshes into GSC parts, keeping UV0, UV1 and UV2.</div>
+    </header>
+    <div class="sec">
+      <h2>Files</h2>
+      <div class="row">
+        <button id="openGsc">Open GSC…</button>
+        <button id="openFbx">Add FBX…</button>
+        <button id="reset" title="Unload the GSC and all FBX files" style="margin-left:auto">Reset</button>
+        <input type="file" id="gscIn" accept=".gsc,.GSC">
+        <input type="file" id="fbxIn" accept=".fbx,.FBX" multiple>
+      </div>
+      <div class="file" id="gscName">No GSC loaded</div>
+      <div class="file" id="fbxNames"></div>
+    </div>
+    <div class="sec">
+      <h2>FBX options</h2>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="optT" checked> Apply object transforms</label>
+        <label class="chk"><input type="checkbox" id="optFlip"> Flip V</label>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <label class="chk">Scale <input type="number" id="optScale" step="any" placeholder="auto" style="width:90px"></label>
+        <span class="sub">auto = FBX units → metres</span>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>UV slots</h2>
+      <div class="uvgrid">
+        <span>GSC UV0 <em>normals &amp; BRDF</em></span><select id="uvs0"></select>
+        <span>GSC UV1 <em>diffuse</em></span><select id="uvs1"></select>
+        <span>GSC UV2</span><select id="uvs2"></select>
+      </div>
+      <div class="sub" style="margin-top:6px">Tangents follow the map in UV0. An empty UV1 copies UV0; an empty UV2 is 0,0.</div>
+    </div>
+    <div id="assignbar">
+      <span id="selCount">0 parts selected</span>
+      <select id="bulkMesh"></select>
+      <button class="small" id="bulkApply">Assign</button>
+      <button class="small" id="bulkClear">Keep original</button>
+      <button class="small" id="bulkNone">Deselect</button>
+    </div>
+    <div id="lists"></div>
+    </div>
+    <div class="sec" style="border-bottom:0; border-top:1px solid var(--line)">
+      <div class="row" style="justify-content:space-between">
+        <span class="sub" id="assignSummary">Nothing assigned yet</span>
+        <button class="primary" id="save" disabled>Save new GSC</button>
+      </div>
+    </div>
+  </aside>
+  <main id="view">
+    <canvas id="gl"></canvas>
+    <div id="toolbar">
+      <div class="seg" id="modes">
+        <button data-m="0" class="on">Shaded</button>
+        <button data-m="1">Normals</button>
+        <button data-m="2" title="normals &amp; BRDF">UV0</button>
+        <button data-m="3" title="diffuse">UV1</button>
+        <button data-m="4">UV2</button>
+        <button data-m="5">Vertex colour</button>
+      </div>
+      <div class="seg" id="srcs">
+        <button data-s="new" class="on">Result</button>
+        <button data-s="old">Original</button>
+      </div>
+      <div class="seg">
+        <button id="wire">Wireframe</button>
+        <button id="fit">Fit view</button>
+      </div>
+    </div>
+    <div id="empty"><div><b>Drop a .GSC and .FBX files here</b><br>or use the buttons on the left</div></div>
+    <div id="hint">Drag: orbit · Right-drag / Shift-drag: pan · Wheel: zoom · Click a part in the list to highlight it</div>
+  </main>
+  <div id="log"></div>
+</div>
+
+<script src="reomp-bridge.js"></script>
+<script>
+/* ReOMP GSC editor core: FBX reader + GSC reader/writer (multi-UV).
+   GSC writing ported from Fragment/Hologram by connorh315 (MIT). */
+"use strict";
+const Core = (() => {
+  // ------------------------------------------------------------------ utils
+  function inflate(bytes) {
+    const ds = new DecompressionStream("deflate");
+    const stream = new Blob([bytes]).stream().pipeThrough(ds);
+    return new Response(stream).arrayBuffer().then(b => new Uint8Array(b));
+  }
+  const td = new TextDecoder("utf-8");
+  const latin = new TextDecoder("latin1");
+
+  // float <-> half, round-to-nearest-even like Python struct 'e'
+  const f32 = new Float32Array(1), u32v = new Uint32Array(f32.buffer);
+  function toHalf(v) {
+    if (v > 65504) v = 65504; else if (v < -65504) v = -65504;
+    f32[0] = v;
+    const x = u32v[0];
+    const sign = (x >>> 16) & 0x8000;
+    let exp = (x >>> 23) & 0xff, mant = x & 0x7fffff;
+    if (exp === 0xff) return sign | 0x7c00 | (mant ? 0x200 : 0);
+    // use double precision value for exact rounding
+    const a = Math.abs(v);
+    if (a === 0) return sign;
+    if (a < 6.103515625e-05) { // subnormal half
+      const q = a / 5.960464477539063e-08;
+      return sign | roundEven(q);
+    }
+    let e = Math.floor(Math.log2(a));
+    if (Math.pow(2, e) > a) e--; else if (Math.pow(2, e + 1) <= a) e++;
+    let m = a / Math.pow(2, e) - 1; // [0,1)
+    let mi = roundEven(m * 1024);
+    if (mi === 1024) { mi = 0; e++; }
+    if (e > 15) return sign | 0x7bff;
+    return sign | ((e + 15) << 10) | mi;
+  }
+  function roundEven(x) {
+    const f = Math.floor(x), d = x - f;
+    if (d > 0.5) return f + 1;
+    if (d < 0.5) return f;
+    return (f % 2 === 0) ? f : f + 1;
+  }
+  function fromHalf(h) {
+    const s = (h & 0x8000) ? -1 : 1, e = (h >> 10) & 0x1f, m = h & 0x3ff;
+    if (e === 0) return s * m * 5.960464477539063e-08;
+    if (e === 31) return m ? NaN : s * Infinity;
+    return s * Math.pow(2, e - 15) * (1 + m / 1024);
+  }
+
+  // ------------------------------------------------------------------ FBX tree
+  class Node {
+    constructor(name, props, children) { this.name = name; this.props = props || []; this.children = children || []; }
+    find(n) { return this.children.find(c => c.name === n) || null; }
+    findAll(n) { return this.children.filter(c => c.name === n); }
+    value(n, d) { const c = this.find(n); return (c && c.props.length) ? c.props[0] : d; }
+  }
+
+  async function parseBinaryFBX(buf) {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const version = dv.getUint32(23, true);
+    const wide = version >= 7500;
+    const pending = [];
+    function readProp(p) {
+      const t = String.fromCharCode(buf[p]); p++;
+      switch (t) {
+        case "Y": return [dv.getInt16(p, true), p + 2];
+        case "C": return [!!buf[p], p + 1];
+        case "I": return [dv.getInt32(p, true), p + 4];
+        case "F": return [dv.getFloat32(p, true), p + 4];
+        case "D": return [dv.getFloat64(p, true), p + 8];
+        case "L": return [dv.getBigInt64(p, true).toString(), p + 8];
+        case "S": case "R": {
+          const n = dv.getUint32(p, true); p += 4;
+          const raw = buf.subarray(p, p + n);
+          return [t === "S" ? td.decode(raw) : raw, p + n];
+        }
+        case "f": case "d": case "l": case "i": case "b": {
+          const count = dv.getUint32(p, true), enc = dv.getUint32(p + 4, true), clen = dv.getUint32(p + 8, true);
+          p += 12;
+          const raw = buf.slice(p, p + clen);
+          const holder = { t, count, data: null };
+          const done = bytes => {
+            const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            const out = new Array(count);
+            for (let i = 0; i < count; i++) {
+              if (t === "f") out[i] = v.getFloat32(i * 4, true);
+              else if (t === "d") out[i] = v.getFloat64(i * 8, true);
+              else if (t === "i") out[i] = v.getInt32(i * 4, true);
+              else if (t === "l") out[i] = Number(v.getBigInt64(i * 8, true));
+              else out[i] = !!bytes[i];
+            }
+            holder.data = out;
+          };
+          if (enc === 1) pending.push(inflate(raw).then(done)); else done(raw);
+          return [holder, p + clen];
+        }
+        default: throw new Error("Unknown FBX property type '" + t + "'");
+      }
+    }
+    function readNode(p) {
+      let end, nprops;
+      if (wide) { end = Number(dv.getBigUint64(p, true)); nprops = Number(dv.getBigUint64(p + 8, true)); p += 24; }
+      else { end = dv.getUint32(p, true); nprops = dv.getUint32(p + 4, true); p += 12; }
+      const nlen = buf[p]; p++;
+      if (end === 0) return [null, p];
+      const name = latin.decode(buf.subarray(p, p + nlen)); p += nlen;
+      const props = [];
+      for (let i = 0; i < nprops; i++) { const r = readProp(p); props.push(r[0]); p = r[1]; }
+      const children = [];
+      const sentinel = wide ? 25 : 13;
+      while (p < end) {
+        if (end - p === sentinel) { p = end; break; }
+        const r = readNode(p);
+        if (!r[0]) break;
+        children.push(r[0]); p = r[1];
+      }
+      return [new Node(name, props, children), end];
+    }
+    const root = new Node("root");
+    let p = 27;
+    while (p < buf.length - 13) {
+      const r = readNode(p);
+      if (!r[0]) break;
+      root.children.push(r[0]); p = r[1];
+    }
+    await Promise.all(pending);
+    (function fix(n) {
+      n.props = n.props.map(x => (x && x.t && "data" in x) ? x.data : x);
+      n.children.forEach(fix);
+    })(root);
+    return root;
+  }
+
+  function parseAsciiFBX(text) {
+    text = text.split(/\r?\n/).map(l => { const i = l.indexOf(";"); return i >= 0 ? l.slice(0, i) : l; }).join("\n");
+    const re = /"((?:[^"\\]|\\.)*)"|([{}:,*])|([^\s{}:,*"]+)/g;
+    const toks = [];
+    let m;
+    while ((m = re.exec(text))) {
+      if (m[1] !== undefined) toks.push(["str", m[1]]);
+      else if (m[2] !== undefined) toks.push(["sym", m[2]]);
+      else toks.push(["word", m[3]]);
+    }
+    const conv = t => {
+      if (t[0] === "str") return t[1];
+      const v = t[1];
+      if (/^[-+]?\d+$/.test(v)) return v.replace(/^\+/, "").length > 15 ? BigInt(v).toString() : parseInt(v, 10);
+      const f = parseFloat(v);
+      return isNaN(f) ? v : f;
+    };
+    let pos = 0;
+    const n = toks.length;
+    const isSym = (i, s) => i < n && toks[i][0] === "sym" && toks[i][1] === s;
+    function block() {
+      const nodes = [];
+      while (pos < n) {
+        const [k, v] = toks[pos];
+        if (k === "sym" && v === "}") { pos++; return nodes; }
+        if (k === "word" && isSym(pos + 1, ":")) {
+          const name = v; pos += 2;
+          let props = [], children = [];
+          while (pos < n) {
+            const [k2, v2] = toks[pos];
+            if (k2 === "sym" && v2 === "*") { pos += 2; continue; }
+            if (k2 === "sym" && v2 === "{") {
+              pos++;
+              children = block();
+              if (children.length === 1 && children[0].name === "a") { props.push(children[0].props); children = []; }
+              break;
+            }
+            if (k2 === "sym" && v2 === ",") { pos++; continue; }
+            if (k2 === "word" && isSym(pos + 1, ":")) break;
+            if (k2 === "sym" && v2 === "}") break;
+            props.push(conv(toks[pos])); pos++;
+          }
+          nodes.push(new Node(name, props, children));
+        } else pos++;
+      }
+      return nodes;
+    }
+    // ids in ASCII come as numbers; make them strings like binary
+    const root = new Node("root", [], block());
+    return root;
+  }
+
+  async function loadFBX(bytes) {
+    const head = latin.decode(bytes.subarray(0, 20));
+    if (head === "Kaydara FBX Binary  ") return parseBinaryFBX(bytes);
+    return parseAsciiFBX(td.decode(bytes));
+  }
+
+  // ------------------------------------------------------------------ FBX math
+  function props70(node) {
+    const out = {};
+    if (!node) return out;
+    const blk = node.find("Properties70") || node.find("Properties60");
+    if (!blk) return out;
+    for (const p of blk.children) if (p.props.length) out[p.props[0]] = blk.name === "Properties70" ? p.props.slice(4) : p.props.slice(3);
+    return out;
+  }
+  const I4 = () => [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+  function mul(a, b) {
+    const r = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[i][k] * b[k][j]; r[i][j] = s; }
+    return r;
+  }
+  const T = t => { const m = I4(); m[0][3] = t[0]; m[1][3] = t[1]; m[2][3] = t[2]; return m; };
+  const S = s => { const m = I4(); m[0][0] = s[0]; m[1][1] = s[1]; m[2][2] = s[2]; return m; };
+  function R(r, order) {
+    const [rx, ry, rz] = r.map(a => a * Math.PI / 180);
+    const cx = Math.cos(rx), sx = Math.sin(rx), cy = Math.cos(ry), sy = Math.sin(ry), cz = Math.cos(rz), sz = Math.sin(rz);
+    const ax = { X: [[1, 0, 0, 0], [0, cx, -sx, 0], [0, sx, cx, 0], [0, 0, 0, 1]],
+                 Y: [[cy, 0, sy, 0], [0, 1, 0, 0], [-sy, 0, cy, 0], [0, 0, 0, 1]],
+                 Z: [[cz, -sz, 0, 0], [sz, cz, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]] };
+    const seq = ["XYZ", "XZY", "YZX", "YXZ", "ZXY", "ZYX"][(order >= 0 && order < 6) ? order : 0];
+    let m = I4();
+    for (const a of seq) m = mul(ax[a], m);
+    return m;
+  }
+  function v3(p, name, d) { const v = p[name]; return (v && v.length >= 3) ? v.slice(0, 3).map(Number) : d; }
+  function localMatrix(model) {
+    const p = props70(model);
+    const order = p.RotationOrder ? Number(p.RotationOrder[0]) : 0;
+    const post = R(v3(p, "PostRotation", [0, 0, 0]), 0);
+    const postInv = post.map((row, i) => row.map((x, j) => (i < 3 && j < 3) ? post[j][i] : x));
+    const rp = v3(p, "RotationPivot", [0, 0, 0]), sp = v3(p, "ScalingPivot", [0, 0, 0]);
+    let m = T(v3(p, "Lcl Translation", [0, 0, 0]));
+    for (const x of [T(v3(p, "RotationOffset", [0, 0, 0])), T(rp), R(v3(p, "PreRotation", [0, 0, 0]), 0),
+                     R(v3(p, "Lcl Rotation", [0, 0, 0]), order), postInv, T(rp.map(a => -a)),
+                     T(v3(p, "ScalingOffset", [0, 0, 0])), T(sp), S(v3(p, "Lcl Scaling", [1, 1, 1])), T(sp.map(a => -a))])
+      m = mul(m, x);
+    return m;
+  }
+  function geomMatrix(model) {
+    const p = props70(model);
+    return mul(mul(T(v3(p, "GeometricTranslation", [0, 0, 0])), R(v3(p, "GeometricRotation", [0, 0, 0]), 0)),
+               S(v3(p, "GeometricScaling", [1, 1, 1])));
+  }
+  const xp = (m, v) => [0, 1, 2].map(i => m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2] + m[i][3]);
+  function det3(m) {
+    return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  }
+  function xn(m, n) {
+    const a = m.slice(0, 3).map(r => r.slice(0, 3));
+    const d = det3(m);
+    if (Math.abs(d) < 1e-20) return n;
+    const r = [0, 1, 2].map(i => {
+      let s = 0;
+      for (let k = 0; k < 3; k++) {
+        const c = a[(i + 1) % 3][(k + 1) % 3] * a[(i + 2) % 3][(k + 2) % 3] - a[(i + 1) % 3][(k + 2) % 3] * a[(i + 2) % 3][(k + 1) % 3];
+        s += c * n[k];
+      }
+      return s / d;
+    });
+    const l = Math.hypot(r[0], r[1], r[2]) || 1;
+    return r.map(x => x / l);
+  }
+
+  function layers(geom, name, dataKey, indexKey) {
+    const out = [];
+    for (const el of geom.findAll(name)) {
+      const data = el.value(dataKey);
+      if (!data) continue;
+      const mapping = el.value("MappingInformationType", "ByPolygonVertex");
+      const ref = el.value("ReferenceInformationType", "Direct");
+      const idx = (ref === "IndexToDirect" || ref === "Index") ? el.value(indexKey) : null;
+      out.push({ n: typeof el.props[0] === "number" ? el.props[0] : out.length, mapping, idx, data, name: String(el.value("Name", "")) });
+    }
+    out.sort((a, b) => a.n - b.n);
+    return out;
+  }
+  function layerGet(L, size, pv, ctrl, poly) {
+    let k;
+    switch (L.mapping) {
+      case "ByPolygonVertex": k = pv; break;
+      case "ByVertice": case "ByVertex": case "ByControlPoint": k = ctrl; break;
+      case "ByPolygon": k = poly; break;
+      case "AllSame": k = 0; break;
+      default: k = pv;
+    }
+    if (L.idx) { if (k >= L.idx.length) return null; k = L.idx[k]; }
+    const b = k * size;
+    if (b + size > L.data.length) return null;
+    return L.data.slice(b, b + size);
+  }
+  const cleanName = s => String(s).split("\u0000")[0].replace("Model::", "").replace("Geometry::", "").trim() || "Mesh";
+
+  /** Returns meshes: {name, pos, n, uv:[layers][], col:[2][], tris, uvLayers, uvNames, colLayers} */
+  function fbxMeshes(root, opt) {
+    opt = opt || {};
+    const applyT = opt.transform !== false;
+    let scale = opt.scale;
+    if (scale == null) {
+      const p = props70(root.find("GlobalSettings"));
+      scale = (p.UnitScaleFactor ? Number(p.UnitScaleFactor[0]) : 1) / 100;
+    }
+    const objects = root.find("Objects");
+    if (!objects) throw new Error("No Objects section - is this an FBX file?");
+    const geoms = new Map(), models = new Map();
+    for (const n of objects.children) {
+      if (!n.props.length) continue;
+      const id = String(n.props[0]);
+      if (n.name === "Geometry" && (n.props.length < 3 || n.props[2] === "Mesh")) geoms.set(id, n);
+      else if (n.name === "Model") models.set(id, n);
+    }
+    const parent = new Map(), gm = new Map();
+    const conns = root.find("Connections");
+    if (conns) for (const c of conns.children) {
+      if (c.props.length >= 3 && c.props[0] === "OO") {
+        const ch = String(c.props[1]), pa = String(c.props[2]);
+        if (geoms.has(ch) && models.has(pa)) gm.set(ch, pa);
+        else if (models.has(ch)) parent.set(ch, pa);
+      }
+    }
+    const meshes = [];
+    for (const [gid, g] of geoms) {
+      const verts = g.value("Vertices"), pvi = g.value("PolygonVertexIndex");
+      if (!verts || !pvi) continue;
+      let m = I4();
+      let name = g.props.length > 1 ? g.props[1] : "Mesh";
+      const mid = gm.get(gid);
+      if (mid) {
+        const model = models.get(mid);
+        if (model.props.length > 1) name = model.props[1];
+        if (applyT) {
+          m = geomMatrix(model);
+          let cur = mid; const seen = new Set();
+          while (models.has(cur) && !seen.has(cur)) { seen.add(cur); m = mul(localMatrix(models.get(cur)), m); cur = parent.get(cur); }
+        }
+      }
+      name = cleanName(name);
+      const nl = layers(g, "LayerElementNormal", "Normals", "NormalsIndex");
+      const uvl = layers(g, "LayerElementUV", "UV", "UVIndex");
+      const cl = layers(g, "LayerElementColor", "Colors", "ColorIndex");
+      const normals = nl[0] || null;
+      const pos = [], nrm = [], uvs = uvl.map(() => []), cols = [[], []], idx = [];
+      const cache = new Map();
+      let poly = [], polyI = 0;
+      for (let i = 0; i < pvi.length; i++) {
+        const raw = pvi[i], ctrl = raw >= 0 ? raw : ~raw;
+        let uv = uvl.map(L => layerGet(L, 2, i, ctrl, polyI));
+        if (opt.flipV) uv = uv.map(u => u ? [u[0], 1 - u[1]] : null);
+        const nn = normals ? layerGet(normals, 3, i, ctrl, polyI) : null;
+        const cc = [0, 1].map(k => k < cl.length ? layerGet(cl[k], 4, i, ctrl, polyI) : null);
+        const key = ctrl + "|" + uv.map(u => u ? u.map(x => Math.floor(x * 1e6 + 0.5)).join(",") : "-").join("|") + "|" +
+          (nn ? nn.map(x => Math.floor((x + 1) * 64)).join(",") : "-") + "|" +
+          cc.map(c => c ? c.map(x => Math.floor(x * 1e4 + 0.5)).join(",") : "-").join("|");
+        let vi = cache.get(key);
+        if (vi === undefined) {
+          vi = pos.length; cache.set(key, vi);
+          const p = xp(m, verts.slice(ctrl * 3, ctrl * 3 + 3));
+          pos.push(p.map(x => x * scale));
+          nrm.push(nn ? nn.slice() : null);
+          for (let k = 0; k < uvl.length; k++) uvs[k].push(uv[k]);
+          for (let k = 0; k < 2; k++) cols[k].push(cc[k] ? cc[k].slice() : null);
+        } else if (nn && nrm[vi]) {
+          nrm[vi] = [0, 1, 2].map(k => nrm[vi][k] + nn[k]);
+        }
+        poly.push(vi);
+        if (raw < 0) {
+          for (let k = 1; k < poly.length - 1; k++) idx.push([poly[0], poly[k], poly[k + 1]]);
+          poly = []; polyI++;
+        }
+      }
+      const nrm2 = nrm.map(x => x ? xn(m, x) : null);
+      const tris = det3(m) < 0 ? idx.map(([a, b, c]) => [a, c, b]) : idx;
+      meshes.push({ name, pos, n: nrm2, uv: uvs, col: cols, tris, uvLayers: uvl.length, uvNames: uvl.map(l => l.name), colLayers: cl.length });
+    }
+    if (!meshes.length) throw new Error("No meshes found in this FBX.");
+    return meshes;
+  }
+
+  /** Merge meshes for one part, fill gaps, compute normals/tangents.
+      uvMap[slot] = which FBX UV map (0-based, -1 = none) goes into GSC UV0 / UV1 / UV2. */
+  function finishMesh(ms, uvMap) {
+    uvMap = uvMap || [0, 1, 2];
+    const pos = [], n = [], uv = [[], [], []], col = [[], []], tris = [];
+    for (const m of ms) {
+      const base = pos.length;
+      pos.push(...m.pos); n.push(...m.n);
+      for (let k = 0; k < 3; k++) { const src = uvMap[k]; uv[k].push(...((src >= 0 && src < m.uv.length) ? m.uv[src] : m.pos.map(() => null))); }
+      for (let k = 0; k < 2; k++) col[k].push(...m.col[k]);
+      for (const [a, b, c] of m.tris) tris.push([a + base, b + base, c + base]);
+    }
+    const nv = pos.length;
+    if (nv > 65535) throw new Error(nv + " vertices - a GSC part can hold at most 65535. Split or decimate the mesh.");
+    if (n.some(x => !x)) {
+      const acc = pos.map(() => [0, 0, 0]);
+      for (const [a, b, c] of tris) {
+        const pa = pos[a], pb = pos[b], pc = pos[c];
+        const e1 = [0, 1, 2].map(i => pb[i] - pa[i]), e2 = [0, 1, 2].map(i => pc[i] - pa[i]);
+        const fn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        for (const v of [a, b, c]) for (let i = 0; i < 3; i++) acc[v][i] += fn[i];
+      }
+      for (let v = 0; v < nv; v++) if (!n[v]) {
+        const l = Math.hypot(...acc[v]);
+        n[v] = l ? acc[v].map(x => x / l) : [0, 1, 0];
+      }
+    }
+    uv[0] = uv[0].map(u => u || [0, 0]);
+    uv[1] = uv[1].map((u, i) => u || uv[0][i]);
+    uv[2] = uv[2].map(u => u || [0, 0]);
+    col[0] = col[0].map(c => c || [1, 1, 1, 1]);
+    col[1] = col[1].map((c, i) => c || col[0][i]);
+
+    const t1 = pos.map(() => [0, 0, 0]), t2 = pos.map(() => [0, 0, 0]);
+    for (const [a, b, c] of tris) {
+      const p0 = pos[a], p1 = pos[b], p2 = pos[c], w0 = uv[0][a], w1 = uv[0][b], w2 = uv[0][c];
+      const x1 = [0, 1, 2].map(i => p1[i] - p0[i]), x2 = [0, 1, 2].map(i => p2[i] - p0[i]);
+      const s1 = w1[0] - w0[0], s2 = w2[0] - w0[0], q1 = w1[1] - w0[1], q2 = w2[1] - w0[1];
+      const d = s1 * q2 - s2 * q1;
+      if (Math.abs(d) < 1e-12) continue;
+      const r = 1 / d;
+      const sd = [0, 1, 2].map(i => (q2 * x1[i] - q1 * x2[i]) * r), tdv = [0, 1, 2].map(i => (s1 * x2[i] - s2 * x1[i]) * r);
+      for (const v of [a, b, c]) for (let i = 0; i < 3; i++) { t1[v][i] += sd[i]; t2[v][i] += tdv[i]; }
+    }
+    const signs = [];
+    for (let v = 0; v < nv; v++) {
+      const nn = n[v], t = t1[v];
+      const cr = [nn[1] * t[2] - nn[2] * t[1], nn[2] * t[0] - nn[0] * t[2], nn[0] * t[1] - nn[1] * t[0]];
+      signs.push((cr[0] * t2[v][0] + cr[1] * t2[v][1] + cr[2] * t2[v][2]) < 0 ? -1 : 1);
+    }
+    const byPos = new Map();
+    pos.forEach((p, v) => { const k = p.map(x => Math.floor(x * 1e4 + 0.5)).join(","); if (!byPos.has(k)) byPos.set(k, []); byPos.get(k).push(v); });
+    const shared = pos.map((_, i) => i);
+    for (const vs of byPos.values()) for (let i = 0; i < vs.length; i++) {
+      const a = vs[i]; if (shared[a] !== a) continue;
+      for (let j = i + 1; j < vs.length; j++) {
+        const b = vs[j];
+        if (shared[b] === b && signs[a] === signs[b] && n[a][0] * n[b][0] + n[a][1] * n[b][1] + n[a][2] * n[b][2] > 0.995) shared[b] = a;
+      }
+    }
+    const groups = new Map();
+    for (let v = 0; v < nv; v++) {
+      if (!groups.has(shared[v])) groups.set(shared[v], [0, 0, 0]);
+      const g = groups.get(shared[v]); for (let i = 0; i < 3; i++) g[i] += t1[v][i];
+    }
+    const tan = [];
+    for (let v = 0; v < nv; v++) {
+      const nn = n[v]; let t = groups.get(shared[v]);
+      const dot = nn[0] * t[0] + nn[1] * t[1] + nn[2] * t[2];
+      t = [0, 1, 2].map(i => t[i] - nn[i] * dot);
+      let l = Math.hypot(...t);
+      if (l < 1e-9) {
+        const ref = Math.abs(nn[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+        t = [nn[1] * ref[2] - nn[2] * ref[1], nn[2] * ref[0] - nn[0] * ref[2], nn[0] * ref[1] - nn[1] * ref[0]];
+        l = Math.hypot(...t) || 1;
+      }
+      tan.push([t[0] / l, t[1] / l, t[2] / l, signs[v]]);
+    }
+    return { pos, n, uv, col, tan, idx: tris.flat() };
+  }
+
+  // ------------------------------------------------------------------ GSC
+  const VARIABLES = ["position", "normal", "colorSet0", "tangent", "colorSet1", "uvSet01", "diffuse", "uvSet2",
+    "albedo", "blendIndices0", "blendWeight0", "tangent2", "lightDirSet", "lightColSet", "blendPos2", "random"];
+  const STORAGE = { 2: "vec2float", 3: "vec3float", 4: "vec4float", 5: "vec2half", 6: "vec4half", 7: "vec4char", 8: "vec4mini", 9: "color4char" };
+  const SIZE = [0, 0, 8, 12, 16, 4, 8, 4, 4, 4];
+
+  class Buf {
+    constructor(bytes) { this.cap = new Uint8Array(Math.max(16, bytes.length * 2)); this.cap.set(bytes); this.len = bytes.length; this.pos = 0; }
+    get dv() { if (!this._dv || this._dvb !== this.cap.buffer) { this._dv = new DataView(this.cap.buffer); this._dvb = this.cap.buffer; } return this._dv; }
+    need(n) { if (this.pos + n > this.len) throw new Error("Unexpected end of file at 0x" + this.pos.toString(16)); }
+    seek(o) { this.pos += o; }
+    u32() { this.need(4); const v = this.dv.getUint32(this.pos, false); this.pos += 4; return v; }
+    i32() { this.need(4); const v = this.dv.getInt32(this.pos, false); this.pos += 4; return v; }
+    u16() { this.need(2); const v = this.dv.getUint16(this.pos, false); this.pos += 2; return v; }
+    byte() { this.need(1); return this.cap[this.pos++]; }
+    bytes(n) { this.need(n); const b = this.cap.slice(this.pos, this.pos + n); this.pos += n; return b; }
+    str(n) { const b = this.bytes(n); const z = b.indexOf(0); return latin.decode(z >= 0 ? b.subarray(0, z) : b); }
+    check(s, what) {
+      const at = this.pos, got = latin.decode(this.bytes(s.length));
+      if (got !== s) throw new Error(`Expected ${what} (${s}) at 0x${at.toString(16)}, found "${got}"`);
+    }
+    checkInt(v, what) { const at = this.pos, g = this.i32(); if (g !== v) throw new Error(`Expected ${what} 0x${v.toString(16)} at 0x${at.toString(16)}, found 0x${(g >>> 0).toString(16)}`); }
+    grow(n) {
+      if (n <= this.cap.length) return;
+      const c = new Uint8Array(Math.max(n, this.cap.length * 2)); c.set(this.cap.subarray(0, this.len)); this.cap = c;
+    }
+    write(b) { this.grow(this.pos + b.length); this.cap.set(b, this.pos); this.pos += b.length; if (this.pos > this.len) this.len = this.pos; }
+    wu32(v) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, false); this.write(b); }
+    remainder() { return this.cap.slice(this.pos, this.len); }
+    addRemainder(rest) { const p = this.pos; this.write(rest); this.len = this.pos; this.pos = p; }
+    data() { return this.cap.slice(0, this.len); }
+  }
+
+  function readHeader(f) {
+    const mainOff = f.u32(); f.seek(mainOff);
+    f.u32(); f.u32();
+    f.check("02UN", "NU20");
+    const nu20 = f.u32();
+    if (![0x4f, 0x50, 0x53, 0x57, 0x58, 0x5c].includes(nu20)) throw new Error("NU20 version 0x" + nu20.toString(16) + " is not supported");
+    f.check("OFNI", "INFO");
+    const ninfo = f.u32();
+    for (let i = 0; i < ninfo; i++) { const l = f.u16(); if (l > 256) throw new Error("Bad string length"); f.str(l); }
+    if (nu20 >= 0x57) f.seek(1);
+    f.check("LBTN", "NTBL");
+    f.checkInt(nu20, "NTBL version");
+    f.str(f.i32());
+    f.seek(0x14);
+    if (nu20 !== 0x5c) f.u32();
+    f.check("HSEM", "MESH");
+    const meshVer = f.u32();
+    if (meshVer !== 0xaf && meshVer !== 0xc9) throw new Error("MESH version 0x" + meshVer.toString(16) + " is not supported");
+    const be = ![0x57, 0x58, 0x5c].includes(nu20);
+    const game = nu20 === 0x5c ? "The Skywalker Saga" : (nu20 >= 0x57 ? "Marvel Super Heroes 2" : "LEGO Dimensions");
+    return { nu20, meshVer, be, game };
+  }
+
+  function skipRelPos(f) {
+    f.seek(4);
+    let num = 1, refs = 0;
+    while (f.i32() !== 0) { f.seek(4); num++; }
+    f.seek(4);
+    for (let i = 0; i < num; i++) {
+      f.seek(4);
+      const n3 = f.i32();
+      if (n3 === 0) {
+        f.seek(4); f.seek(f.i32()); refs++;
+        f.seek(4); const n5 = f.i32(); f.seek(4 * n5); if (n5 > 0) refs++;
+      } else { f.seek(4); refs++; f.seek(12 * n3); f.seek(12); }
+    }
+    return refs;
+  }
+  function skipTail(f, mv) {
+    if (mv === 0xaf) { f.seek(52); return 0; }
+    f.seek(4);
+    const n = f.i32(); if (n > 0) f.seek(n);
+    const n2 = f.i32();
+    const extra = n2 > 0 ? skipRelPos(f) : 0;
+    f.seek(44);
+    return extra;
+  }
+  const stride = defs => { const d = defs[defs.length - 1]; return d[2] + SIZE[d[1]]; };
+
+  function scan(f, mv) {
+    const partCount = f.i32();
+    const start = f.pos;
+    const refs = new Map();
+    let rid = mv === 0xc9 ? 4 : 5;
+    const parts = [];
+    for (let pid = 0; pid < partCount; pid++) {
+      const part = { idx: pid, vrefs: [], iref: null };
+      parts.push(part);
+      f.u32();
+      if (mv === 0xc9) { f.check("SMNR", "RNMS"); f.checkInt(0xc9, "RNMS version"); }
+      const nl = f.u32();
+      for (let l = 0; l < nl; l++) {
+        const marker = f.u32();
+        if (marker & 0xc0000000) {
+          const r = marker & 0xffff;
+          if (!refs.has(r) || refs.get(r).kind !== "v") throw new Error("Part " + pid + " points at unknown vertex list " + r);
+          part.vrefs.push(r); refs.get(r).parts.push(part); f.seek(8); continue;
+        }
+        f.u32();
+        const count = f.u32();
+        f.check("DXTV", "VTXD"); f.checkInt(0xa9, "VTXD version");
+        const nd = f.u32();
+        const defs = [];
+        for (let i = 0; i < nd; i++) defs.push([f.byte(), f.byte(), f.byte()]);
+        f.seek(6);
+        const vl = { kind: "v", defs, count, dataOff: f.pos, parts: [part] };
+        f.seek(stride(defs) * count); f.seek(4);
+        refs.set(rid, vl); part.vrefs.push(rid); rid++;
+      }
+      f.seek(4);
+      const marker = f.u32();
+      if (marker & 0xc0000000) {
+        const r = marker & 0xffff; f.seek(4);
+        if (!refs.has(r) || refs.get(r).kind !== "i") throw new Error("Part " + pid + " points at unknown index list " + r);
+        part.iref = r; refs.get(r).parts.push(part);
+      } else {
+        f.seek(4); const count = f.u32(); f.seek(4);
+        const il = { kind: "i", count, dataOff: f.pos, parts: [part] };
+        f.seek(count * 2);
+        refs.set(rid, il); part.iref = rid; rid++;
+      }
+      part.idxOff = f.u32(); part.idxCount = f.u32(); part.vtxOff = f.u32(); f.seek(2); part.vtxCount = f.u32();
+      rid += skipTail(f, mv) + 2;
+    }
+    return { start, parts, refs };
+  }
+
+  function uvSets(part, refs) {
+    let n = 0;
+    for (const r of part.vrefs) for (const [v, s] of refs.get(r).defs) {
+      if (v === 5) n = Math.max(n, (s === 4 || s === 6) ? 2 : 1);
+      else if (v === 7) n = Math.max(n, 3);
+    }
+    return n;
+  }
+
+  function describeList(vl) {
+    return vl.defs.map(([v, s]) => {
+      let name = VARIABLES[v] || ("unknown" + v);
+      if (name === "uvSet01") name = (s === 4 || s === 6) ? "UV0+UV1" : "UV0";
+      else if (name === "uvSet2") name = "UV2";
+      return name + "(" + (STORAGE[s] || s) + ")";
+    }).join(", ");
+  }
+
+  /** Decode a part's original geometry for the viewer. */
+  function decodePart(gsc, part) {
+    const { buf, be, refs } = gsc;
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    const le = !be;
+    const nv = part.vtxCount;
+    const out = { pos: new Float32Array(nv * 3), n: new Float32Array(nv * 3), uv: [new Float32Array(nv * 2), new Float32Array(nv * 2), new Float32Array(nv * 2)], col: new Float32Array(nv * 4).fill(1), idx: null };
+    let hasN = false;
+    const read = (p, s) => {
+      switch (s) {
+        case 2: return [dv.getFloat32(p, le), dv.getFloat32(p + 4, le), 0, 0];
+        case 3: return [dv.getFloat32(p, le), dv.getFloat32(p + 4, le), dv.getFloat32(p + 8, le), 1];
+        case 4: return [0, 4, 8, 12].map(o => dv.getFloat32(p + o, le));
+        case 5: return [fromHalf(dv.getUint16(p, le)), fromHalf(dv.getUint16(p + 2, le)), 0, 0];
+        case 6: return [0, 2, 4, 6].map(o => fromHalf(dv.getUint16(p + o, le)));
+        case 8: return [0, 1, 2, 3].map(o => buf[p + o] / 128 - 1);
+        case 9: return [buf[p + 2] / 255, buf[p + 1] / 255, buf[p] / 255, buf[p + 3] / 255];
+        default: return [0, 0, 0, 0];
+      }
+    };
+    for (const r of part.vrefs) {
+      const vl = refs.get(r), st = stride(vl.defs);
+      for (let i = 0; i < nv; i++) {
+        const vi = part.vtxOff + i;
+        if (vi >= vl.count) break;
+        const base = vl.dataOff + vi * st;
+        for (const [v, s, o] of vl.defs) {
+          const x = read(base + o, s);
+          if (v === 0) out.pos.set(x.slice(0, 3), i * 3);
+          else if (v === 1) { out.n.set(x.slice(0, 3), i * 3); hasN = true; }
+          else if (v === 2) out.col.set(x, i * 4);
+          else if (v === 5) { out.uv[0].set(x.slice(0, 2), i * 2); out.uv[1].set((s === 4 || s === 6) ? x.slice(2, 4) : x.slice(0, 2), i * 2); }
+          else if (v === 7) out.uv[2].set(x.slice(0, 2), i * 2);
+        }
+      }
+    }
+    const il = refs.get(part.iref);
+    const idx = new Uint32Array(part.idxCount);
+    for (let i = 0; i < part.idxCount; i++) {
+      const p = il.dataOff + (part.idxOff + i) * 2;
+      if (p + 2 > buf.length) break;
+      idx[i] = dv.getUint16(p, le);
+    }
+    for (let i = 0; i < idx.length; i++) if (idx[i] >= nv) idx[i] = 0;
+    out.idx = idx;
+    out.hasNormals = hasN;
+    return out;
+  }
+
+  function loadGSC(bytes) {
+    const f = new Buf(bytes);
+    const h = readHeader(f);
+    const s = scan(f, h.meshVer);
+    return Object.assign({ buf: bytes }, h, s);
+  }
+
+  function encodeVertex(vl, mesh, i, be, warn) {
+    const st = stride(vl.defs);
+    const out = new Uint8Array(st);
+    const dv = new DataView(out.buffer);
+    const le = !be;
+    for (const [v, s, o] of vl.defs) {
+      const name = VARIABLES[v] || ("unknown" + v);
+      let val;
+      if (name === "position") val = [...mesh.pos[i], 1];
+      else if (name === "normal") val = [...mesh.n[i], 1];
+      else if (name === "tangent" || name === "tangent2") val = mesh.tan[i];
+      else if (name === "colorSet0") val = mesh.col[0][i];
+      else if (name === "colorSet1") val = mesh.col[1][i];
+      else if (name === "uvSet01") { const a = mesh.uv[0][i], b = mesh.uv[1][i]; val = [a[0], a[1], b[0], b[1]]; }
+      else if (name === "uvSet2") { const a = mesh.uv[2][i]; val = [a[0], a[1], 0, 0]; }
+      else if (name === "blendIndices0") { warn("skin", "This part is skinned; all vertices are bound to bone 0 (mesh-only import)."); continue; }
+      else if (name === "blendWeight0") {
+        if (s === 7 || s === 8 || s === 9) { out[o] = 255; continue; }
+        val = [1, 0, 0, 0];
+      } else { warn(name, "Vertex field '" + name + "' is not known; writing zeros."); continue; }
+      switch (s) {
+        case 2: dv.setFloat32(o, val[0], le); dv.setFloat32(o + 4, val[1], le); break;
+        case 3: for (let k = 0; k < 3; k++) dv.setFloat32(o + 4 * k, val[k], le); break;
+        case 4: for (let k = 0; k < 4; k++) dv.setFloat32(o + 4 * k, val[k], le); break;
+        case 5: dv.setUint16(o, toHalf(val[0]), le); dv.setUint16(o + 2, toHalf(val[1]), le); break;
+        case 6: for (let k = 0; k < 4; k++) dv.setUint16(o + 2 * k, toHalf(val[k]), le); break;
+        case 7: out.set([255, 255, 255, 255], o); break;
+        case 8: for (let k = 0; k < 4; k++) out[o + k] = Math.floor(Math.max(0, Math.min(255, (val[k] + 1) * 128))); break;
+        case 9: {
+          const c = val.slice(0, 4).map(x => roundEven(Math.max(0, Math.min(1, x)) * 255));
+          out[o] = c[2]; out[o + 1] = c[1]; out[o + 2] = c[0]; out[o + 3] = c[3]; break;
+        }
+        default: throw new Error("Unknown vertex storage type " + s);
+      }
+    }
+    return out;
+  }
+
+  /** assignments: Map partIndex -> finished mesh. Returns {data, log}. */
+  function writeGSC(bytes, assignments) {
+    const f = new Buf(bytes);
+    const h = readHeader(f);
+    const { start, parts, refs } = scan(f, h.meshVer);
+    const mv = h.meshVer, be = h.be;
+    const log = [];
+    const warned = new Set();
+    const warn = (k, msg) => { if (!warned.has(k)) { warned.add(k); log.push("WARNING: " + msg); } };
+    for (const p of parts) { p.mesh = assignments.get(p.idx) || null; p.offs = new Set(); }
+    f.pos = start;
+    let rid = mv === 0xc9 ? 4 : 5;
+    for (const part of parts) {
+      f.u32();
+      if (mv === 0xc9) { f.check("SMNR", "RNMS"); f.checkInt(0xc9, "RNMS version"); }
+      const nl = f.u32();
+      for (let l = 0; l < nl; l++) {
+        const marker = f.u32();
+        if (marker & 0xc0000000) { f.seek(8); continue; }
+        const vl = refs.get(rid++);
+        f.u32();
+        const rep = vl.parts.filter(p => p.mesh);
+        const clear = rep.length === vl.parts.length;
+        const total = rep.reduce((a, p) => a + p.mesh.pos.length, 0);
+        f.wu32(clear ? total : total + vl.count);
+        f.check("DXTV", "VTXD"); f.checkInt(0xa9, "VTXD version");
+        f.seek(10 + 3 * vl.defs.length);
+        const vstart = f.pos;
+        f.seek(stride(vl.defs) * vl.count);
+        const rest = f.remainder();
+        if (clear) f.pos = vstart;
+        let off = clear ? 0 : vl.count;
+        for (const p of rep) {
+          p.newVtxOff = off; p.offs.add(off); p.newVtxCount = p.mesh.pos.length;
+          for (let i = 0; i < p.newVtxCount; i++) f.write(encodeVertex(vl, p.mesh, i, be, warn));
+          off += p.newVtxCount;
+        }
+        f.addRemainder(rest);
+        f.seek(4);
+      }
+      f.seek(4);
+      const marker = f.u32();
+      if (marker & 0xc0000000) f.seek(4);
+      else {
+        const il = refs.get(rid++);
+        f.seek(4);
+        const rep = il.parts.filter(p => p.mesh);
+        const clear = rep.length === il.parts.length;
+        const total = rep.reduce((a, p) => a + p.mesh.idx.length, 0);
+        f.wu32(clear ? total : total + il.count);
+        f.seek(4);
+        const istart = f.pos;
+        f.seek(2 * il.count);
+        const rest = f.remainder();
+        if (clear) f.pos = istart;
+        let off = clear ? 0 : il.count;
+        for (const p of rep) {
+          p.newIdxOff = off; p.newIdxCount = p.mesh.idx.length;
+          const b = new Uint8Array(p.newIdxCount * 2), dv = new DataView(b.buffer);
+          p.mesh.idx.forEach((x, k) => dv.setUint16(k * 2, x, !be));
+          f.write(b);
+          off += p.newIdxCount;
+        }
+        f.addRemainder(rest);
+      }
+      if (part.mesh) {
+        if (part.offs.size > 1) log.push("WARNING: part " + part.idx + " uses several vertex lists with different offsets.");
+        f.wu32(part.newIdxOff); f.wu32(part.newIdxCount); f.wu32(part.newVtxOff); f.seek(2); f.wu32(part.newVtxCount);
+      } else f.seek(18);
+      rid += skipTail(f, mv) + 2;
+    }
+    f.pos = 0;
+    const mainOff = f.u32(); f.seek(mainOff);
+    f.wu32(f.len - f.pos - 4);
+    const data = f.data();
+    // verify
+    const g = new Buf(data); readHeader(g);
+    const chk = scan(g, mv);
+    parts.forEach((p, i) => {
+      if (p.mesh && (chk.parts[i].vtxCount !== p.mesh.pos.length || chk.parts[i].idxCount !== p.mesh.idx.length))
+        throw new Error("Verification failed on part " + p.idx + " - nothing was written.");
+    });
+    return { data, log };
+  }
+
+  return { loadFBX, fbxMeshes, finishMesh, loadGSC, decodePart, writeGSC, uvSets, describeList };
+})();
+
+
+</script>
+<script>
+"use strict";
+// ======================================================================== state
+const S = {
+  gsc: null, gscName: "", gscBytes: null,
+  fbx: [],            // {file, root}
+  meshes: [],         // {id, name, file, raw}
+  assign: new Map(),  // part -> [meshId]
+  finished: new Map(),// part -> finished mesh (cache)
+  draw: new Map(),    // key -> drawable
+  hidden: new Set(),  // keys hidden
+  sel: new Set(),     // selected part idx (for bulk)
+  focus: null,        // highlighted key
+  mode: 0, src: "new", wire: false,
+  uvMap: [0, 1, 2],   // GSC slot -> FBX UV map index (-1 none)
+};
+const $ = id => document.getElementById(id);
+const log = (msg, cls) => { const d = document.createElement("div"); if (cls) d.className = cls; d.textContent = msg; $("log").appendChild(d); $("log").scrollTop = 1e9; };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const partColor = i => { const h = (i * 0.61803398875) % 1; return hsl(h, 0.45, 0.62); };
+function hsl(h, s, l) { const f = n => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return [f(0), f(8), f(4)]; }
+const css = c => `rgb(${c.map(x => Math.round(x * 255)).join(",")})`;
+
+// ======================================================================== WebGL
+const canvas = $("gl");
+const gl = canvas.getContext("webgl2", { antialias: true });
+if (!gl) log("Your browser has no WebGL2 - the 3D view is unavailable, importing still works.", "e");
+const VS = `#version 300 es
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec2 aU0;
+layout(location=3) in vec2 aU1; layout(location=4) in vec2 aU2; layout(location=5) in vec4 aC;
+uniform mat4 uMVP; out vec3 vN; out vec2 vU0; out vec2 vU1; out vec2 vU2; out vec4 vC;
+void main(){ gl_Position = uMVP * vec4(aP,1.0); vN=aN; vU0=aU0; vU1=aU1; vU2=aU2; vC=aC; }`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vN; in vec2 vU0; in vec2 vU1; in vec2 vU2; in vec4 vC;
+uniform int uMode; uniform vec3 uCol; uniform float uFocus; uniform vec3 uL1; uniform vec3 uL2; uniform int uWire;
+out vec4 o;
+vec3 checker(vec2 uv){ vec2 g = floor(uv*8.0); float c = mod(g.x+g.y,2.0); vec3 tint = vec3(fract(uv.x), fract(uv.y), 0.35);
+  vec3 base = mix(vec3(0.18), vec3(0.92), c); return mix(base, tint, 0.45); }
+void main(){
+  if (uWire==1){ o = vec4(0.05,0.06,0.08,0.55); return; }
+  vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+  float d = 0.25 + 0.55*abs(dot(n, uL1)) + 0.25*abs(dot(n,uL2));
+  vec3 c;
+  if (uMode==0) c = uCol*d;
+  else if (uMode==1) c = normalize(vN)*0.5+0.5;
+  else if (uMode==2) c = checker(vU0)*(0.55+0.45*d);
+  else if (uMode==3) c = checker(vU1)*(0.55+0.45*d);
+  else if (uMode==4) c = checker(vU2)*(0.55+0.45*d);
+  else c = vC.rgb*(0.6+0.4*d);
+  c = mix(c, vec3(0.31,0.64,1.0), uFocus*0.35);
+  o = vec4(pow(c, vec3(0.95)), 1.0);
+}`;
+let prog, U = {};
+if (gl) {
+  const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+  prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+  for (const n of ["uMVP", "uMode", "uCol", "uFocus", "uL1", "uL2", "uWire"]) U[n] = gl.getUniformLocation(prog, n);
+}
+function makeDrawable(g) {
+  // g: {pos Float32Array, n, uv[3], col, idx Uint32Array}
+  const d = { count: g.idx.length, bmin: [1e30, 1e30, 1e30], bmax: [-1e30, -1e30, -1e30] };
+  for (let i = 0; i < g.pos.length; i += 3) for (let k = 0; k < 3; k++) { d.bmin[k] = Math.min(d.bmin[k], g.pos[i + k]); d.bmax[k] = Math.max(d.bmax[k], g.pos[i + k]); }
+  if (!gl) return d;
+  d.vao = gl.createVertexArray(); gl.bindVertexArray(d.vao);
+  const attr = (loc, data, size) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0); };
+  attr(0, g.pos, 3); attr(1, g.n, 3); attr(2, g.uv[0], 2); attr(3, g.uv[1], 2); attr(4, g.uv[2], 2); attr(5, g.col, 4);
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.idx, gl.STATIC_DRAW);
+  // wireframe index
+  const w = new Uint32Array(g.idx.length * 2);
+  for (let i = 0; i + 2 < g.idx.length; i += 3) { const a = g.idx[i], b = g.idx[i + 1], c = g.idx[i + 2]; w.set([a, b, b, c, c, a], i * 2); }
+  d.wvao = gl.createVertexArray(); gl.bindVertexArray(d.wvao);
+  attr(0, g.pos, 3);
+  const wb = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, wb); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, w, gl.STATIC_DRAW);
+  d.wcount = w.length;
+  gl.bindVertexArray(null);
+  return d;
+}
+function freeDrawable(d) { if (gl && d && d.vao) { gl.deleteVertexArray(d.vao); gl.deleteVertexArray(d.wvao); } }
+function meshToArrays(m) {
+  // finished mesh (arrays of arrays) -> typed
+  const nv = m.pos.length;
+  const pos = new Float32Array(nv * 3), n = new Float32Array(nv * 3), col = new Float32Array(nv * 4), uv = [0, 1, 2].map(() => new Float32Array(nv * 2));
+  for (let i = 0; i < nv; i++) {
+    pos.set(m.pos[i], i * 3); n.set(m.n[i] || [0, 1, 0], i * 3); col.set(m.col[0][i] || [1, 1, 1, 1], i * 4);
+    for (let k = 0; k < 3; k++) uv[k].set(m.uv[k][i] || [0, 0], i * 2);
+  }
+  return { pos, n, uv, col, idx: Uint32Array.from(m.idx) };
+}
+
+// camera
+const cam = { yaw: 0.7, pitch: 0.35, dist: 5, target: [0, 0, 0] };
+function fit() {
+  const mn = [1e30, 1e30, 1e30], mx = [-1e30, -1e30, -1e30]; let any = false;
+  for (const [k, d] of visibleDrawables()) { any = true; for (let i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], d.bmin[i]); mx[i] = Math.max(mx[i], d.bmax[i]); } }
+  if (!any) return;
+  cam.target = mn.map((v, i) => (v + mx[i]) / 2);
+  const r = Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) / 2 || 1;
+  cam.dist = r * 2.6; draw();
+}
+function persp(fov, a, n, f) { const t = 1 / Math.tan(fov / 2); return [t / a, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]; }
+function m4mul(a, b) { const r = new Array(16).fill(0); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) r[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k]; return r; }
+function lookAt(e, t, u) {
+  const z = norm(sub(e, t)), x = norm(cross(u, z)), y = cross(z, x);
+  return [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1];
+}
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const l = Math.hypot(...a) || 1; return a.map(x => x / l); };
+function eye() { const cp = Math.cos(cam.pitch); return [cam.target[0] + cam.dist * cp * Math.sin(cam.yaw), cam.target[1] + cam.dist * Math.sin(cam.pitch), cam.target[2] + cam.dist * cp * Math.cos(cam.yaw)]; }
+
+function* visibleDrawables() {
+  if (S.gsc) for (const p of S.gsc.parts) {
+    const key = "p" + p.idx;
+    if (S.hidden.has(key)) continue;
+    const useNew = S.src === "new" && S.assign.has(p.idx);
+    const d = S.draw.get(useNew ? "n" + p.idx : "o" + p.idx);
+    if (d) yield [key, d, p.idx];
+  }
+  for (const m of S.meshes) {
+    const key = "f" + m.id;
+    if (!S.hidden.has(key) && S.draw.get(key)) yield [key, S.draw.get(key), -1 - m.id];
+  }
+}
+let raf = 0;
+function draw() { if (!raf) raf = requestAnimationFrame(render); }
+function render() {
+  raf = 0;
+  if (!gl) return;
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth * dpr | 0, h = canvas.clientHeight * dpr | 0;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0.085, 0.094, 0.11, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
+  gl.useProgram(prog);
+  const e = eye();
+  const mvp = m4mul(persp(0.8, w / Math.max(1, h), cam.dist * 0.01, cam.dist * 50), lookAt(e, cam.target, [0, 1, 0]));
+  gl.uniformMatrix4fv(U.uMVP, false, mvp);
+  const fwd = norm(sub(cam.target, e));
+  gl.uniform3fv(U.uL1, norm([-fwd[0] + 0.3, -fwd[1] + 0.6, -fwd[2]]));
+  gl.uniform3fv(U.uL2, [0, 1, 0]);
+  gl.uniform1i(U.uMode, S.mode);
+  for (const [key, d, ci] of visibleDrawables()) {
+    gl.uniform1i(U.uWire, 0);
+    gl.uniform3fv(U.uCol, ci >= 0 ? partColor(ci) : [0.95, 0.62, 0.3]);
+    gl.uniform1f(U.uFocus, S.focus === key ? 1 : 0);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
+    gl.bindVertexArray(d.vao); gl.drawElements(gl.TRIANGLES, d.count, gl.UNSIGNED_INT, 0);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    if (S.wire) { gl.uniform1i(U.uWire, 1); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(d.wvao); gl.drawElements(gl.LINES, d.wcount, gl.UNSIGNED_INT, 0); gl.disable(gl.BLEND); }
+  }
+  gl.bindVertexArray(null);
+}
+new ResizeObserver(draw).observe(canvas);
+// mouse
+let drag = null;
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey || e.button === 1 }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointerup", () => drag = null);
+canvas.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.pan) {
+    const ev = eye(), f = norm(sub(cam.target, ev)), r = norm(cross(f, [0, 1, 0])), u = cross(r, f);
+    const k = cam.dist * 0.0015;
+    cam.target = cam.target.map((t, i) => t - r[i] * dx * k + u[i] * dy * k);
+  } else { cam.yaw -= dx * 0.008; cam.pitch = Math.max(-1.55, Math.min(1.55, cam.pitch + dy * 0.008)); }
+  draw();
+});
+canvas.addEventListener("wheel", e => { e.preventDefault(); cam.dist *= Math.exp(e.deltaY * 0.0012); draw(); }, { passive: false });
+
+// ======================================================================== loading
+async function readFile(file) { return new Uint8Array(await file.arrayBuffer()); }
+async function openGsc(file) {
+  try {
+    const bytes = await readFile(file);
+    const gsc = Core.loadGSC(bytes);
+    for (const k of [...S.draw.keys()]) if (k[0] === "o" || k[0] === "n") { freeDrawable(S.draw.get(k)); S.draw.delete(k); }
+    S.gsc = gsc; S.gscBytes = bytes; S.gscName = file.name; S.assign.clear(); S.finished.clear(); S.sel.clear(); S.focus = null;
+    let bad = 0;
+    for (const p of gsc.parts) {
+      try { const g = Core.decodePart(gsc, p); if (!g.hasNormals) g.n = flatNormals(g); S.draw.set("o" + p.idx, makeDrawable(g)); }
+      catch (e) { bad++; }
+    }
+    log(`Opened ${file.name}: ${gsc.game}, ${gsc.parts.length} parts${bad ? `, ${bad} could not be previewed` : ""}.`, "o");
+    // FBX meshes go hidden by default once a GSC is shown
+    for (const m of S.meshes) S.hidden.add("f" + m.id);
+    autoAssign();
+    refresh(); fit();
+  } catch (e) { log("Could not open " + file.name + ": " + e.message, "e"); }
+}
+function flatNormals(g) {
+  const n = new Float32Array(g.pos.length);
+  for (let i = 0; i + 2 < g.idx.length; i += 3) {
+    const [a, b, c] = [g.idx[i], g.idx[i + 1], g.idx[i + 2]];
+    const P = k => [g.pos[k * 3], g.pos[k * 3 + 1], g.pos[k * 3 + 2]];
+    const f = cross(sub(P(b), P(a)), sub(P(c), P(a)));
+    for (const v of [a, b, c]) for (let k = 0; k < 3; k++) n[v * 3 + k] += f[k];
+  }
+  for (let v = 0; v < n.length; v += 3) { const l = Math.hypot(n[v], n[v + 1], n[v + 2]) || 1; n[v] /= l; n[v + 1] /= l; n[v + 2] /= l; }
+  return n;
+}
+let meshSeq = 0;
+async function addFbx(file) {
+  try {
+    const root = await Core.loadFBX(await readFile(file));
+    S.fbx.push({ file: file.name, root });
+    rebuildMeshes(true);
+    log(`Added ${file.name}: ${S.meshes.filter(m => m.file === file.name).map(m => `'${m.name}' (${m.raw.pos.length} v, ${m.raw.uvLayers} UV)`).join(", ")}`, "o");
+    if (S.gsc) autoAssign();
+    refresh(); if (!S.gsc) fit();
+  } catch (e) { log("Could not read " + file.name + ": " + e.message, "e"); }
+}
+function fbxOpts() { const s = parseFloat($("optScale").value); return { transform: $("optT").checked, flipV: $("optFlip").checked, scale: isFinite(s) ? s : null }; }
+function rebuildMeshes(keepIds) {
+  // re-run FBX conversion (options changed or new file); keep ids by (file,name,order)
+  const old = new Map(S.meshes.map(m => [m.file + "\u0001" + m.name + "\u0001" + m.order, m.id]));
+  const next = [];
+  for (const f of S.fbx) {
+    let ms;
+    try { ms = Core.fbxMeshes(f.root, fbxOpts()); } catch (e) { log(f.file + ": " + e.message, "e"); continue; }
+    ms.forEach((raw, order) => {
+      const k = f.file + "\u0001" + raw.name + "\u0001" + order;
+      const id = old.has(k) ? old.get(k) : meshSeq++;
+      if (!old.has(k) && S.gsc) S.hidden.add("f" + id);
+      next.push({ id, name: raw.name, file: f.file, order, raw });
+    });
+  }
+  for (const m of S.meshes) { freeDrawable(S.draw.get("f" + m.id)); S.draw.delete("f" + m.id); }
+  S.meshes = next;
+  for (const m of S.meshes) {
+    try { S.draw.set("f" + m.id, makeDrawable(meshToArrays(Core.finishMesh([m.raw], S.uvMap)))); } catch (e) { log(m.name + ": " + e.message, "e"); }
+  }
+  const ids = new Set(S.meshes.map(m => m.id));
+  for (const [p, a] of S.assign) { const k = a.filter(x => ids.has(x)); if (k.length) S.assign.set(p, k); else S.assign.delete(p); }
+  rebuildAssigned();
+}
+function autoAssign() {
+  if (!S.gsc) return;
+  const re = /(?:^|[^a-z0-9])part[\s_\-.]*(\d+)/i;
+  let n = 0;
+  for (const m of S.meshes) {
+    const nm = m.name.trim();
+    const mt = /^\d+$/.test(nm) ? [0, nm] : (re.exec(nm) || re.exec(" " + nm));
+    if (!mt) continue;
+    const p = +mt[1];
+    if (p < S.gsc.parts.length && !S.assign.has(p)) { S.assign.set(p, [m.id]); n++; }
+  }
+  if (n) log(`Auto-assigned ${n} mesh(es) by name (partN).`);
+  rebuildAssigned();
+}
+function rebuildAssigned() {
+  for (const k of [...S.draw.keys()]) if (k[0] === "n") { freeDrawable(S.draw.get(k)); S.draw.delete(k); }
+  S.finished.clear();
+  for (const [p, ids] of S.assign) {
+    const ms = ids.map(id => S.meshes.find(m => m.id === id)).filter(Boolean);
+    try { const fm = Core.finishMesh(ms.map(m => m.raw), S.uvMap); S.finished.set(p, fm); S.draw.set("n" + p, makeDrawable(meshToArrays(fm))); }
+    catch (e) { log(`Part ${p}: ${e.message}`, "e"); }
+  }
+}
+
+// ======================================================================== UI
+function meshLabel(id) { const m = S.meshes.find(x => x.id === id); return m ? (S.fbx.length > 1 ? `${m.name} (${m.file})` : m.name) : "?"; }
+function refresh() {
+  $("empty").style.display = (S.gsc || S.meshes.length) ? "none" : "";
+  $("gscName").innerHTML = S.gsc ? `<b>${esc(S.gscName)}</b> · ${esc(S.gsc.game)} · ${S.gsc.parts.length} parts` : "No GSC loaded";
+  $("fbxNames").innerHTML = S.fbx.map(f => `<b>${esc(f.file)}</b>`).join(" · ");
+  const L = $("lists"); L.innerHTML = "";
+  const opts = sel => `<option value="">Keep original</option>` + S.meshes.map(m => `<option value="${m.id}" ${sel === m.id ? "selected" : ""}>${esc(meshLabel(m.id))}</option>`).join("");
+  if (S.gsc) {
+    const h = document.createElement("div"); h.className = "sec"; h.style.borderBottom = "0"; h.style.paddingBottom = "4px";
+    h.innerHTML = `<h2><span>GSC parts</span><span><button class="small" id="allOn">Show all</button> <button class="small" id="selAll">Select all</button></span></h2>`;
+    L.appendChild(h);
+    for (const p of S.gsc.parts) {
+      const key = "p" + p.idx, a = S.assign.get(p.idx), uvn = Core.uvSets(p, S.gsc.refs);
+      const fm = S.finished.get(p.idx);
+      let uvTag = `<span class="tag">${uvn} UV</span>`;
+      if (a) {
+        const have = Math.max(...a.map(id => (S.meshes.find(m => m.id === id) || { raw: { uvLayers: 0 } }).raw.uvLayers));
+        if (have < uvn) uvTag += `<span class="tag warn" title="The FBX has fewer UV maps than this part stores; missing UV1 copies UV0, missing UV2 is 0,0">FBX ${have} UV</span>`;
+      }
+      const row = document.createElement("div");
+      row.className = "item" + (S.focus === key ? " sel" : "");
+      row.innerHTML = `<input type="checkbox" ${S.sel.has(p.idx) ? "checked" : ""} title="Select for bulk assign">
+        <span class="eye ${S.hidden.has(key) ? "" : "on"}" title="Show / hide">👁</span>
+        <div><span class="swatch" style="background:${css(partColor(p.idx))}"></span><span class="name">Part ${p.idx}</span>
+        <span class="meta"> · ${p.vtxCount} v · ${p.idxCount / 3 | 0} tris</span>${uvTag}
+        ${fm ? `<div class="meta" style="color:#9cc7ff">→ ${fm.pos.length} v · ${fm.idx.length / 3 | 0} tris</div>` : ""}</div>
+        <span></span><span></span>
+        <select class="${a ? "set" : ""}">${a && a.length > 1 ? `<option selected>Merged: ${esc(a.map(meshLabel).join(" + "))}</option>` : ""}${opts(a && a.length === 1 ? a[0] : null)}</select>`;
+      const [cb, eyeEl] = [row.querySelector("input"), row.querySelector(".eye")];
+      cb.onclick = e => { e.stopPropagation(); cb.checked ? S.sel.add(p.idx) : S.sel.delete(p.idx); bulkBar(); };
+      eyeEl.onclick = e => { e.stopPropagation(); S.hidden.has(key) ? S.hidden.delete(key) : S.hidden.add(key); refresh(); draw(); };
+      const sel = row.querySelector("select");
+      sel.onclick = e => e.stopPropagation();
+      sel.onchange = () => { const v = sel.value; if (v === "") S.assign.delete(p.idx); else if (!v.startsWith("Merged")) S.assign.set(p.idx, [+v]); rebuildAssigned(); refresh(); draw(); };
+      row.onclick = () => { S.focus = S.focus === key ? null : key; refresh(); draw(); };
+      L.appendChild(row);
+    }
+    $("allOn").onclick = () => { for (const p of S.gsc.parts) S.hidden.delete("p" + p.idx); refresh(); draw(); };
+    $("selAll").onclick = () => { if (S.sel.size === S.gsc.parts.length) S.sel.clear(); else S.gsc.parts.forEach(p => S.sel.add(p.idx)); refresh(); };
+  }
+  if (S.meshes.length) {
+    const h = document.createElement("div"); h.className = "sec"; h.style.borderBottom = "0"; h.style.paddingBottom = "4px";
+    h.innerHTML = `<h2><span>FBX meshes</span><span class="sub" style="text-transform:none;letter-spacing:0">shown in orange</span></h2>`;
+    L.appendChild(h);
+    for (const m of S.meshes) {
+      const key = "f" + m.id;
+      const used = [...S.assign].filter(([, ids]) => ids.includes(m.id)).map(([p]) => p);
+      const row = document.createElement("div");
+      row.className = "item" + (S.focus === key ? " sel" : "");
+      row.innerHTML = `<span></span><span class="eye ${S.hidden.has(key) ? "" : "on"}">👁</span>
+        <div><span class="name">${esc(m.name)}</span><span class="meta"> · ${m.raw.pos.length} v · ${m.raw.tris.length} tris</span>
+        <span class="tag">${m.raw.uvLayers} UV</span>${m.raw.colLayers ? `<span class="tag">colours</span>` : ""}
+        <div class="meta">${esc(m.file)}${m.raw.uvNames.some(Boolean) ? " · UV maps: " + esc(m.raw.uvNames.join(", ")) : ""}${used.length ? " · used in part " + used.join(", ") : ""}</div></div>`;
+      row.querySelector(".eye").onclick = e => { e.stopPropagation(); S.hidden.has(key) ? S.hidden.delete(key) : S.hidden.add(key); refresh(); draw(); };
+      row.onclick = () => { S.focus = S.focus === key ? null : key; refresh(); draw(); };
+      L.appendChild(row);
+    }
+  }
+  uvSlotUI();
+  bulkBar();
+  const n = S.assign.size;
+  $("assignSummary").textContent = n ? `${n} part(s) will be replaced` : "Nothing assigned yet";
+  $("save").disabled = !(S.gsc && n);
+}
+function uvSlotUI() {
+  const maxL = Math.max(0, ...S.meshes.map(m => m.raw.uvLayers));
+  const names = [];
+  for (let k = 0; k < Math.max(maxL, 3); k++) {
+    const ns = [...new Set(S.meshes.map(m => m.raw.uvNames[k]).filter(Boolean))];
+    names.push(ns.join(" / "));
+  }
+  for (let slot = 0; slot < 3; slot++) {
+    const sel = $("uvs" + slot);
+    const cur = S.uvMap[slot];
+    let html = "";
+    for (let k = 0; k < Math.max(maxL, 3); k++)
+      html += `<option value="${k}" ${cur === k ? "selected" : ""}>FBX UV map ${k + 1}${names[k] ? " - " + esc(names[k]) : (k >= maxL && S.meshes.length ? " (not in FBX)" : "")}</option>`;
+    html += `<option value="-1" ${cur === -1 ? "selected" : ""}>None</option>`;
+    sel.innerHTML = html;
+  }
+}
+for (let slot = 0; slot < 3; slot++) $("uvs" + slot).onchange = e => {
+  S.uvMap[slot] = +e.target.value;
+  log(`GSC UV${slot} now takes ${S.uvMap[slot] < 0 ? "nothing" : "FBX UV map " + (S.uvMap[slot] + 1)}.`);
+  rebuildMeshes(); refresh(); draw();
+};
+function bulkBar() {
+  $("assignbar").classList.toggle("show", S.sel.size > 0 && !!S.gsc);
+  $("selCount").textContent = `${S.sel.size} part(s) selected`;
+  $("bulkMesh").innerHTML = S.meshes.map(m => `<option value="${m.id}">${esc(meshLabel(m.id))}</option>`).join("") || `<option>(add an FBX first)</option>`;
+}
+$("bulkApply").onclick = () => {
+  const id = +$("bulkMesh").value; if (!S.meshes.some(m => m.id === id)) return;
+  for (const p of S.sel) S.assign.set(p, [id]);
+  log(`Assigned '${meshLabel(id)}' to part(s) ${[...S.sel].sort((a, b) => a - b).join(", ")}.`);
+  rebuildAssigned(); refresh(); draw();
+};
+$("bulkClear").onclick = () => { for (const p of S.sel) S.assign.delete(p); rebuildAssigned(); refresh(); draw(); };
+$("bulkNone").onclick = () => { S.sel.clear(); refresh(); };
+
+function resetApp() {
+  if ((S.gsc || S.meshes.length) && !resetArmed) {
+    resetArmed = true; $("reset").textContent = "Click again to reset"; $("reset").style.borderColor = "var(--bad)";
+    resetTimer = setTimeout(disarmReset, 3000); return;
+  }
+  disarmReset();
+  for (const d of S.draw.values()) freeDrawable(d);
+  S.draw.clear(); S.gsc = null; S.gscName = ""; S.gscBytes = null; S.fbx = []; S.meshes = [];
+  S.assign.clear(); S.finished.clear(); S.hidden.clear(); S.sel.clear(); S.focus = null; S.uvMap = [0, 1, 2];
+  $("optT").checked = true; $("optFlip").checked = false; $("optScale").value = "";
+  cam.yaw = 0.7; cam.pitch = 0.35; cam.dist = 5; cam.target = [0, 0, 0];
+  S.mode = 0; S.src = "new"; S.wire = false; $("wire").classList.remove("on");
+  document.querySelectorAll("#modes button").forEach(x => x.classList.toggle("on", x.dataset.m === "0"));
+  document.querySelectorAll("#srcs button").forEach(x => x.classList.toggle("on", x.dataset.s === "new"));
+  $("log").innerHTML = "";
+  refresh(); draw();
+  log("Reset - nothing loaded. Drop a .GSC and one or more .FBX files onto the window.");
+}
+let resetArmed = false, resetTimer = 0;
+function disarmReset() { clearTimeout(resetTimer); resetArmed = false; $("reset").textContent = "Reset"; $("reset").style.borderColor = ""; }
+$("reset").onclick = resetApp;
+$("openGsc").onclick = () => $("gscIn").click();
+$("openFbx").onclick = () => $("fbxIn").click();
+$("gscIn").onchange = e => { if (e.target.files[0]) openGsc(e.target.files[0]); e.target.value = ""; };
+$("fbxIn").onchange = async e => { for (const f of e.target.files) await addFbx(f); e.target.value = ""; };
+for (const id of ["optT", "optFlip", "optScale"]) $(id).onchange = () => { rebuildMeshes(); refresh(); draw(); };
+document.querySelectorAll("#modes button").forEach(b => b.onclick = () => { S.mode = +b.dataset.m; document.querySelectorAll("#modes button").forEach(x => x.classList.toggle("on", x === b)); draw(); });
+document.querySelectorAll("#srcs button").forEach(b => b.onclick = () => { S.src = b.dataset.s; document.querySelectorAll("#srcs button").forEach(x => x.classList.toggle("on", x === b)); draw(); });
+$("wire").onclick = () => { S.wire = !S.wire; $("wire").classList.toggle("on", S.wire); draw(); };
+$("fit").onclick = fit;
+
+// files dropped on the Mod Manager's window (its Mesh import tab)
+window.REOMP_OPEN = async files => {
+  const g = files.find(f => /\.gsc$/i.test(f.name));
+  if (g) await openGsc(g);
+  for (const f of files) if (/\.fbx$/i.test(f.name)) await addFbx(f);
+  for (const f of files) if (!/\.(gsc|fbx)$/i.test(f.name)) log("Ignored " + f.name + " (only .GSC and .FBX are used).", "w");
+};
+// drag & drop anywhere
+let dragDepth = 0;
+window.addEventListener("dragenter", e => { e.preventDefault(); dragDepth++; document.body.classList.add("drag"); });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("drag"); } });
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("drop", async e => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove("drag");
+  const files = [...e.dataTransfer.files];
+  const g = files.find(f => /\.gsc$/i.test(f.name));
+  if (g) await openGsc(g);
+  for (const f of files) if (/\.fbx$/i.test(f.name)) await addFbx(f);
+  for (const f of files) if (!/\.(gsc|fbx)$/i.test(f.name)) log("Ignored " + f.name + " (only .GSC and .FBX are used).", "w");
+});
+
+// save
+$("save").onclick = async () => {
+  try {
+    const t0 = performance.now();
+    const r = Core.writeGSC(S.gscBytes, S.finished);
+    r.log.forEach(l => log(l, "w"));
+    if (window.REOMP) {   // inside the Mod Manager: a save dialog
+      const parts = [...S.finished.keys()].sort((a, b) => a - b);
+      const where = await REOMP.save(S.gscName, r.data);
+      log(where ? `${where} Parts ${parts.join(", ")} replaced, checked OK. Your original file was not changed.` : "Not saved.", where ? "o" : "w");
+      return;
+    }
+    const blob = new Blob([r.data], { type: "application/octet-stream" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = S.gscName;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    const parts = [...S.finished.keys()].sort((a, b) => a - b);
+    log(`Saved ${S.gscName} (${r.data.length.toLocaleString()} bytes, parts ${parts.join(", ")} replaced, checked OK) in ${Math.round(performance.now() - t0)} ms. ` +
+        `It went to your Downloads folder - your original file was not changed.`, "o");
+  } catch (e) { log("Save failed: " + e.message, "e"); }
+};
+
+refresh();
+log("Ready. Drop a .GSC and one or more .FBX files onto the window.");
+</script>
+</body>
+</html>

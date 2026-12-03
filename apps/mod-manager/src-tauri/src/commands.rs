@@ -1135,9 +1135,26 @@ pub async fn npc_area(app: AppHandle, path: String) -> Result<Vec<crate::npc::Np
             .filter(|i| i.path.ends_with(".scene_baked") && i.path != path && i.source != crate::assets::LOOSE)
             .map(|i| i.path.clone())
             .collect();
+        // and the area's puzzles and events, kept in their own folders (levels/hub/events/puzzles_federaldistrict/
+        // for federal district)
+        let compact: String = crate::npc::area_name(&path).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if compact.len() >= 4 {
+            scenes.extend(
+                index
+                    .with_prefix("levels/hub/events/")
+                    .iter()
+                    .filter(|i| i.path.ends_with(".scene_baked") && i.source != crate::assets::LOOSE)
+                    .filter(|i| {
+                        let folder = i.path.rsplit_once('/').map(|(f, _)| f).unwrap_or("");
+                        folder.replace('_', "").contains(&compact)
+                    })
+                    .map(|i| i.path.clone()),
+            );
+        }
+        scenes.sort();
         scenes.dedup();
         let mut next_uid = 1_000_000;
-        for other in scenes.iter().take(400) {
+        for other in scenes.iter().take(600) {
             let (Ok(original), Ok(modded)) = (read_archived(&index, other), read_modded(&index, other)) else { continue };
             out.extend(crate::npc::placed_characters(other, &modded, &original, &mut next_uid));
         }
@@ -1435,6 +1452,35 @@ fn package_file_name(name: &str) -> String {
         .collect();
     let clean = clean.trim_matches(|c| c == '.' || c == '-').to_string();
     format!("{}.zip", if clean.is_empty() { "mod".to_string() } else { clean })
+}
+
+/// Saves bytes from one of the tool tabs (the colour editor's recoloured GHG, the mesh import's GSC, an FBX)
+/// where the player picks, under the name in the `file-name` header.
+#[tauri::command]
+pub async fn save_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Outcome, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected the file as the request body".into());
+    };
+    let bytes = bytes.clone();
+    let name = request.headers().get("file-name").and_then(|v| v.to_str().ok()).unwrap_or("file.bin").to_string();
+    // only the name itself, never a path
+    let name: String = name.rsplit(['/', '\\']).next().unwrap_or("file.bin").chars().filter(|c| !c.is_control()).collect();
+    let extension = name.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app.dialog().file().set_title("Save the file").set_file_name(&name);
+        if !extension.is_empty() {
+            dialog = dialog.add_filter(format!(".{extension} file"), &[extension.as_str()]);
+        }
+        let Some(picked) = dialog.blocking_save_file() else {
+            return Outcome::ok(Vec::new());
+        };
+        match picked.into_path().map_err(|e| e.to_string()).and_then(|out| std::fs::write(&out, &bytes).map(|_| out).map_err(|e| e.to_string())) {
+            Ok(out) => Outcome::ok(vec![format!("Saved {}.", out.display())]),
+            Err(e) => Outcome::rejected("Couldn't save the file:", Some(e)),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// A mod ZIP made by the character maker (the request body, file name in the
