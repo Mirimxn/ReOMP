@@ -1010,10 +1010,14 @@ fn read_archived(index: &crate::assets::AssetIndex, path: &str) -> Result<Vec<u8
 /// A game file as the game sees it with the installed mods: a copy a mod placed in the game folder if
 /// there is one, otherwise the archive's, with the installed mods' unpack patches applied.
 fn read_modded(index: &crate::assets::AssetIndex, path: &str) -> Result<Vec<u8>, String> {
-    let codecs = crate::assets::GameCodecs::for_game(&index.game_dir);
-    let loose = index.find(path, crate::assets::LOOSE);
-    let bytes = match loose {
-        Some(item) => index.read(item, &codecs)?,
+    // the game folder is read directly, not through the index, so files the manager placed or removed since
+    // the index was built count (the folder's names are upper case; Windows ignores case anyway)
+    let on_disk = [path.to_ascii_uppercase(), path.to_string()]
+        .into_iter()
+        .map(|p| index.game_dir.join(p))
+        .find(|p| p.is_file());
+    let bytes = match on_disk {
+        Some(file) => std::fs::read(&file).map_err(|e| format!("can't read {}: {e}", file.display()))?,
         None => read_archived(index, path)?,
     };
     Ok(crate::npc::apply_installed_patches(&index.game_dir, path, bytes))

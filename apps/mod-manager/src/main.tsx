@@ -726,7 +726,17 @@ function FarView({ head, body, atlas, cell, turn }: { head: string | null; body:
         }
       };
       draw(b, 0);
-      if (h) draw(h, 0.25);
+      // the head sits on the body's top (taken from its middle, so raised arms don't count): minifigs, small
+      // figures and droids alike
+      if (h) {
+        let half = 0;
+        for (let j = 0; j < b.pos.length; j += 3) half = Math.max(half, Math.abs(b.pos[j]));
+        let top = -Infinity;
+        for (let j = 0; j < b.pos.length; j += 3) if (Math.abs(b.pos[j]) <= half * 0.5) top = Math.max(top, b.pos[j + 1]);
+        let bottom = Infinity;
+        for (let j = 1; j < h.pos.length; j += 3) bottom = Math.min(bottom, h.pos[j]);
+        draw(h, top - bottom);
+      }
       canvas.getContext("2d")!.putImageData(img, 0, 0);
     })().catch((e) => live && setProblem(String(e)));
     return () => {
@@ -845,7 +855,16 @@ function FarLookEditor({ npc, area, onClose }: { npc: NpcView; area: string; onC
 
 /// NPC editor, stage 1 (plans/npc-editor.md): pick an area and see its background characters as the game
 /// defines them. Editing comes in the next stages.
-function NpcEditor({ targets, onEditCloseUp }: { targets: TargetView[]; onEditCloseUp: (n: NpcEdit) => void }) {
+function NpcEditor({
+  targets,
+  installed,
+  onEditCloseUp,
+}: {
+  targets: TargetView[];
+  /// changes whenever the set of active mods changes, so the area is read again as installed
+  installed: string;
+  onEditCloseUp: (n: NpcEdit) => void;
+}) {
   const available = targets.filter((t) => t.path);
   const [kind, setKind] = useState(available[0]?.kind ?? "steam");
   const [areas, setAreas] = useState<NpcArea[] | null>(null);
@@ -855,6 +874,7 @@ function NpcEditor({ targets, onEditCloseUp }: { targets: TargetView[]; onEditCl
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [looking, setLooking] = useState<NpcView | null>(null);
+  const [reads, setReads] = useState(0);
 
   const open = (k: string) => {
     setBusy(true);
@@ -864,6 +884,7 @@ function NpcEditor({ targets, onEditCloseUp }: { targets: TargetView[]; onEditCl
     invoke<AssetSummary>("assets_open", { kind: k })
       .then(() => invoke<NpcArea[]>("npc_areas"))
       .then(setAreas)
+      .then(() => setReads((n) => n + 1))
       .catch((e) => setError(String(e)))
       .finally(() => setBusy(false));
   };
@@ -880,7 +901,7 @@ function NpcEditor({ targets, onEditCloseUp }: { targets: TargetView[]; onEditCl
       .then(setNpcs)
       .catch((e) => setError(String(e)))
       .finally(() => setBusy(false));
-  }, [area]);
+  }, [area, reads, installed]);
 
   if (available.length === 0) {
     return (
@@ -1346,6 +1367,7 @@ function App() {
       {tab === "npcs" && (
         <NpcEditor
           targets={library.targets}
+          installed={library.mods.map((m) => `${m.id}@${m.enabled}:${m.selected}`).join(",")}
           onEditCloseUp={(n) => {
             setNpcEdit(n);
             setTab("characters");
