@@ -6,7 +6,13 @@ const SLOT_INFO=[
   ['leg_r','Right leg','#f2f2f0',/LEG.*RIGH?T|RIGH?T.*LEG/]];
 const HIDDEN_SLOTS={waist:'hips',neck:'head'};   // small studs take the colour of their neighbour
 // texture kinds a material can hold, and how a file name says which one it is
-const MAPS=[['color','Colour',null],['normal','Normal',/(_|\b)(NRM|NORM|NORMAL|NML)(_|\.|\b|$)/i],['brdf','BRDF',/(_|\b)(BRDF|BDRF|ROUGH|SPEC)(_|\.|\b|$)/i],['emission','Emission',/(_|\b)(EMI|EMIS|EMISSIVE|EMISSION|GLOW)(_|\.|\b|$)/i]];
+const MAPS=[['color','Colour',null],['normal','Normal',/(_|\b)(NRM|NORM|NORMAL|NML)(_|\.|\b|$)/i],['brdf','BRDF',/(_|\b)(BRDF|BDRF|ROUGH|SPEC)(_|\.|\b|$)/i],['emission','Emission',/(_|\b)(EMI|EMIS|EMISSIVE|EMISSION|GLOW)(_|\.|\b|$)/i],
+  // the decal (print) layer's own maps, used where the print covers the part (hats, helmets)
+  ['dnormal','Decal normal',/DECAL.*(NRM|NORM|NORMAL|NML)|(NRM|NORM|NORMAL|NML).*DECAL/i],['dbrdf','Decal BRDF',/DECAL.*(BRDF|BDRF|ROUGH|SPEC)|(BRDF|BDRF|ROUGH|SPEC).*DECAL/i]];
+// prefab material fields of each map; the colour's field depends on the base (diffuse_0 or diffuse_1)
+const MAP_FIELD={normal:'normal_0',brdf:'specular_0',dnormal:'normal_1',dbrdf:'specular_1'};
+const EXPORT_MAPS=['color','normal','brdf','dnormal','dbrdf'];
+const fieldOf=(k,ref)=>k=='color'?(ref?ref.field:'diffuse_1'):MAP_FIELD[k];
 const WEATHER=/(_|\b)(SAND|SNOW|MUD|WET)(_|\.|\b|$)/i;
 const $=(id)=>document.getElementById(id);
 const statusEl=$('status');let statusTimer=0;
@@ -18,15 +24,21 @@ const VS=`attribute vec3 p;attribute vec3 n;attribute vec2 t0;attribute vec2 t1;
 uniform mat4 mvp;uniform mat4 model;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
 void main(){vec4 w=model*vec4(p,1.);vw=w.xyz;vn=mat3(model)*n;vg0=vec4(mat3(model)*g0.xyz,g0.w);vg1=vec4(mat3(model)*g1.xyz,g1.w);vt0=t0;vt1=t1;gl_Position=mvp*vec4(p,1.);}`;
 const FS=`precision mediump float;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
-uniform sampler2D mC,mN,mB,mE;uniform vec4 use;uniform vec4 uvs;uniform vec4 flp;uniform vec3 eye;uniform float flatc;uniform vec4 tint;uniform float dxn;
+uniform sampler2D mC,mN,mB,mE,mDN,mDB,mP;uniform vec4 use;uniform vec4 uvs;uniform vec4 flp;uniform vec3 eye;uniform float flatc;uniform vec4 tint;uniform float dxn;
+uniform vec3 useD;uniform vec2 uvsD;uniform vec2 flpD;
 vec2 pick(float s,float f){vec2 u=s>0.5?vt1:vt0;return f>0.5?vec2(u.x,1.-u.y):u;}
 void main(){
   vec4 c=flatc>0.5?tint:texture2D(mC,pick(uvs.x,flp.x));vec3 base=pow(c.rgb,vec3(2.2));
   vec3 N=normalize(vn);float side=gl_FrontFacing?1.:-1.;N*=side;
   if(use.y>0.5){vec4 g=uvs.y>0.5?vg1:vg0;vec3 T=normalize(g.xyz-N*dot(N,g.xyz));vec3 B=cross(N,T)*(g.w<0.?-1.:1.);
     vec3 tn=texture2D(mN,pick(uvs.y,flp.y)).xyz*2.-1.;if(dxn>0.5)tn.y=-tn.y;N=normalize(T*tn.x+B*tn.y+N*max(tn.z,.05));}
+  // decal layer: where the print covers the part (its alpha), its own normal and BRDF maps take over
+  float dm=useD.z>0.5?texture2D(mP,pick(uvs.x,flp.x)).a:0.;
+  if(useD.x>0.5&&dm>0.){vec3 N0=normalize(vn)*side;vec4 g=uvsD.x>0.5?vg1:vg0;vec3 T=normalize(g.xyz-N0*dot(N0,g.xyz));vec3 B=cross(N0,T)*(g.w<0.?-1.:1.);
+    vec3 tn=texture2D(mDN,pick(uvsD.x,flpD.x)).xyz*2.-1.;if(dxn>0.5)tn.y=-tn.y;N=normalize(mix(N,normalize(T*tn.x+B*tn.y+N0*max(tn.z,.05)),dm));}
   float rough=.32,spec=1.;
   if(use.z>0.5){vec4 b=texture2D(mB,pick(uvs.z,flp.z));rough=clamp(b.g,.04,1.);spec=b.r;}
+  if(useD.y>0.5&&dm>0.){vec4 b=texture2D(mDB,pick(uvsD.y,flpD.y));rough=mix(rough,clamp(b.g,.04,1.),dm);spec=mix(spec,b.r,dm);}
   vec3 V=normalize(eye-vw);vec3 L1=normalize(vec3(-.55,.8,-.9)),L2=normalize(vec3(.7,.5,.8));float hemi=.5+.5*N.y;
   vec3 col=base*(mix(vec3(.28,.30,.34),vec3(.58),hemi)+.95*max(dot(N,L1),0.)+.40*max(dot(N,L2),0.));
   float shin=clamp(2./(rough*rough*rough*rough+1e-3)-2.,2.,512.);vec3 H=normalize(L1+V);
@@ -40,8 +52,8 @@ function initGL(){
   prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
   if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
   loc={};for(const a of ['p','n','t0','t1','g0','g1'])loc[a]=gl.getAttribLocation(prog,a);
-  uni={};for(const u of ['mvp','model','eye','flatc','tint','mC','mN','mB','mE','use','uvs','flp','dxn'])uni[u]=gl.getUniformLocation(prog,u);
-  gl.uniform1i(uni.mC,0);gl.uniform1i(uni.mN,1);gl.uniform1i(uni.mB,2);gl.uniform1i(uni.mE,3);
+  uni={};for(const u of ['mvp','model','eye','flatc','tint','mC','mN','mB','mE','mDN','mDB','mP','use','uvs','flp','dxn','useD','uvsD','flpD'])uni[u]=gl.getUniformLocation(prog,u);
+  gl.uniform1i(uni.mC,0);gl.uniform1i(uni.mN,1);gl.uniform1i(uni.mB,2);gl.uniform1i(uni.mE,3);gl.uniform1i(uni.mDN,4);gl.uniform1i(uni.mDB,5);gl.uniform1i(uni.mP,6);
   const one=(rgba)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(rgba));return t;};
   whiteTex=one([255,255,255,255]);flatNormalTex=one([128,128,255,255]);
   gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.frontFace(gl.CW);   // the mirrored view turns the winding round
@@ -72,10 +84,16 @@ function view(dir){cam.az=dir>0?Math.PI+0.18:0.18;cam.el=0.14;cam.dist=1.2;cam.t
 let disc=null;
 function hexRGB(h){const v=parseInt(h.slice(1),16);return [(v>>16&255)/255,(v>>8&255)/255,(v&255)/255];}
 function bindMaps(s){const use=[1,0,0,0],uvs=[0,0,0,0],flp=[0,0,0,0];
-  MAPS.forEach(([k],i)=>{const m=s.maps[k];gl.activeTexture(gl.TEXTURE0+i);
+  MAPS.slice(0,4).forEach(([k],i)=>{const m=s.maps[k];gl.activeTexture(gl.TEXTURE0+i);
     if(k=='color'){gl.bindTexture(gl.TEXTURE_2D,colorTex(s));}else if(m.img){gl.bindTexture(gl.TEXTURE_2D,mapTex(m));use[i]=1;}else gl.bindTexture(gl.TEXTURE_2D,k=='normal'?flatNormalTex:whiteTex);
     uvs[i]=m.uv;flp[i]=m.flip?1:0;});
-  gl.uniform4fv(uni.use,use);gl.uniform4fv(uni.uvs,uvs);gl.uniform4fv(uni.flp,flp);gl.uniform1f(uni.dxn,s.maps.normal.dx?1:0);}
+  // decal maps on units 4 and 5, the print itself (for where it covers) on 6
+  const dn=s.maps.dnormal,db=s.maps.dbrdf,pr=s.maps.color;const useD=[0,0,0];
+  gl.activeTexture(gl.TEXTURE4);if(dn.img){gl.bindTexture(gl.TEXTURE_2D,mapTex(dn));useD[0]=1;}else gl.bindTexture(gl.TEXTURE_2D,flatNormalTex);
+  gl.activeTexture(gl.TEXTURE5);if(db.img){gl.bindTexture(gl.TEXTURE_2D,mapTex(db));useD[1]=1;}else gl.bindTexture(gl.TEXTURE_2D,whiteTex);
+  gl.activeTexture(gl.TEXTURE6);if(pr.img&&(dn.img||db.img)){gl.bindTexture(gl.TEXTURE_2D,mapTex(pr));useD[2]=1;}else gl.bindTexture(gl.TEXTURE_2D,whiteTex);
+  gl.uniform4fv(uni.use,use);gl.uniform4fv(uni.uvs,uvs);gl.uniform4fv(uni.flp,flp);gl.uniform1f(uni.dxn,s.maps.normal.dx?1:0);
+  gl.uniform3fv(uni.useD,useD);gl.uniform2fv(uni.uvsD,[dn.uv,db.uv]);gl.uniform2fv(uni.flpD,[dn.flip?1:0,db.flip?1:0]);}
 function drawMesh(g,mvp,model,eye,surf,flatColor){if(!g)return;
   gl.uniformMatrix4fv(uni.mvp,false,mvp);gl.uniformMatrix4fv(uni.model,false,model);gl.uniform3fv(uni.eye,eye);
   if(surf){gl.uniform1f(uni.flatc,0);bindMaps(surf);}
@@ -325,7 +343,7 @@ const baseLayer=(n)=>/PAULDRON|TORSOATTACHMENT|ADDITIONALMODEL|FACETEX/i.test(n)
 function meshesOf(model){return model.pieces.map(pc=>geom(pc.pos,pc.uv0,model.hasUV1?pc.uv1:pc.uv0,pc.idx));}
 // default UV sets: rigid models (.gsc, helmets) print on UV 2 and take their maps from UV 1; skinned ones (body parts) use
 // UV 1 for everything (their maps on UV 2 showed the leg and torso details in the wrong place, unlike the game)
-function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;for(const [k] of MAPS){const m=surface.maps[k];const d=model.hasUV1?(k=='color'?(rigid?1:0):0):0;
+function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;for(const [k] of MAPS){const m=surface.maps[k];const d=model.hasUV1?((k=='color'||k=='dnormal'||k=='dbrdf')?(rigid?1:0):0):0;   // the decal's maps follow the print
   if(m.uv===m.uvDef)m.uv=d;m.uvDef=d;}}
 function renderParts(){if(CH)CH.hidden=hiddenSlots();const box=$('partList');box.textContent='';$('noParts').hidden=parts.length>0;
   for(const p of parts){const el=document.createElement('div');el.className='part';const key='p'+p.id;
@@ -361,7 +379,8 @@ let pending=null;
 function chooseFor(owner,kind){pending={ref:owner,kind};$('fileInput').click();}
 $('addFiles').onclick=()=>{pending=null;$('fileInput').click();};
 $('fileInput').onchange=async(e)=>{const files=[...e.target.files];e.target.value='';await handleFiles(files,pending);pending=null;};
-function kindOf(name){for(const [k,,re] of MAPS)if(re&&re.test(name))return k;return 'color';}
+function kindOf(name){for(const k of ['dnormal','dbrdf'])if(MAPS.find(m=>m[0]==k)[2].test(name))return k;
+  for(const [k,,re] of MAPS)if(re&&re.test(name))return k;return 'color';}
 function ownerOf(name){const n=name.toUpperCase().replace(/\.[A-Z]+$/,'');
   for(const p of parts){const toks=p.name.toUpperCase().replace(/\.[A-Z]+$/,'').split(/[_\-\s.]+/).filter(t=>t.length>=4&&!/\d/.test(t)&&!/^(DX11|ADDITIONALMODEL|SUPER|CHARACTER|MINIFIG|FACE|HAIR|SKINNEDSKIRT|FABRIC|CAPE)$/.test(t));
     if(toks.some(t=>n.includes(t)))return p;}
@@ -457,7 +476,7 @@ window.addEventListener('drop',(e)=>{e.preventDefault();dragDepth=0;$('drop').hi
 // The prefab carries the character's abilities, voice and behaviour; its parts and materials are what can change.
 const TEX_FOLDER={head:'head',body_front:'body',body_back:'body',arm_l:'arm',arm_r:'arm',hand_l:'hand',hand_r:'hand',hips:'hip',leg_l:'leg',leg_r:'leg'};
 const TEX_PART={head:'',body_front:'front',body_back:'back',arm_l:'left',arm_r:'rigt',hand_l:'left',hand_r:'rigt',hips:'',leg_l:'left',leg_r:'rigt'};   // 'rigt' has the length of 'left', so the two names can be swapped by hand in a file
-const KIND_TAG={color:'diff',normal:'nrm',brdf:'brdf'};
+const KIND_TAG={color:'diff',normal:'nrm',brdf:'brdf',dnormal:'decal_nrm',dbrdf:'decal_brdf'};
 const FACTIONS=[['','Same as the base character'],['0','Jedi'],['1','Sith'],['2','Hero'],['3','Bounty Hunter'],['4','Astromech Droid'],['5','Protocol Droid'],['6','Scoundrel'],['7','Villain'],['8','Scavenger'],['9','Civilian']];
 let CH=null;
 const extraFiles=new Map();   // .pc_shaders / .nxg_textures that go with a replacement model
@@ -469,7 +488,7 @@ const baseFile=(p)=>p.split('/').pop();
 function refsOf(C,r,ids){const out={};
   for(const ov of r.overrides){if(ids&&!ids.includes(ov.id))continue;
     for(const [f,s] of Object.entries(ov.slots)){if(!s.path)continue;
-      const k=f.startsWith('diffuse')?'color':f=='normal_0'?'normal':f=='specular_0'?'brdf':null;
+      const k=f.startsWith('diffuse')?'color':f=='normal_0'?'normal':f=='specular_0'?'brdf':f=='normal_1'?'dnormal':f=='specular_1'?'dbrdf':null;
       if(k&&!out[k])out[k]={field:f,path:s.path,id:C.d.slice(s.pos+5,s.pos+21)};}}
   return out;}
 function tintOf(C,r,ids){const ov=r.overrides.find(o=>(!ids||ids.includes(o.id))&&o.tintEn!=null&&C.d[o.tintEn]===1);return ov?hexOf(ov.colour):null;}
@@ -754,7 +773,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
-    for(const k of ['color','normal','brdf']){const ref=s.refs&&s.refs[k];const field=k=='color'?(ref?ref.field:'diffuse_1'):k=='normal'?'normal_0':'specular_0';
+    for(const k of EXPORT_MAPS){const ref=s.refs&&s.refs[k];const field=fieldOf(k,ref);
       const stem=[TEX_FOLDER[sid],P,TEX_PART[sid],KIND_TAG[k]].filter(Boolean).join('_');
       const t=await texFor(s.maps[k],TEX_FOLDER[sid],stem,ref);if(t!==undefined)(ch.tex=ch.tex||{})[field]=t;}
     if(ch.tint||ch.tex)plan.body[sid]=ch;}
@@ -766,16 +785,16 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     if(p.newModel){pc.model={path:p.newModel.path};
       if(!p.newModel.orig){const pk=await packModel(p,P,tag);pc.model={path:pk.path,id:pk.id};files.push(...pk.files);resources.push(...pk.files.map(f=>f[0]));if(pk.missing.length)alone.push(p.newModel.name+' ('+pk.missing.join(', ')+')');}pc.special=p.special||'[All Specials]';pc.tex={};
       const cf=(s.refs&&s.refs.color)?s.refs.color.field:'diffuse_1';
-      for(const k of ['color','normal','brdf']){const m=s.maps[k];let t=await texFor(m,folder,[folder,P,tag,KIND_TAG[k]].filter(Boolean).join('_'),null);if(t===undefined)t=null;
-        if(k=='color'){pc.tex.diffuse_0=cf=='diffuse_0'?t:null;pc.tex.diffuse_1=cf=='diffuse_1'?t:null;}else pc.tex[k=='normal'?'normal_0':'specular_0']=t;}
+      for(const k of EXPORT_MAPS){const m=s.maps[k];let t=await texFor(m,folder,[folder,P,tag,KIND_TAG[k]].filter(Boolean).join('_'),null);if(t===undefined)t=null;
+        if(k=='color'){pc.tex.diffuse_0=cf=='diffuse_0'?t:null;pc.tex.diffuse_1=cf=='diffuse_1'?t:null;}else pc.tex[MAP_FIELD[k]]=t;}
 }
     else if(p.mats&&p.mats[0].id!=null){pc.mats=[];   // one entry per material override
       for(const m of p.mats){const ms=m.surface,e={id:m.id};
-        for(const k of ['color','normal','brdf']){const ref=ms.refs&&ms.refs[k];const field=k=='color'?(ref?ref.field:'diffuse_1'):k=='normal'?'normal_0':'specular_0';
+        for(const k of EXPORT_MAPS){const ref=ms.refs&&ms.refs[k];const field=fieldOf(k,ref);
           const t=await texFor(ms.maps[k],folder,[folder,P,tag,'m'+m.id,KIND_TAG[k]].filter(Boolean).join('_'),ref);if(t!==undefined)(e.tex=e.tex||{})[field]=t;}
         if(ms.color.toLowerCase()!=(ms.origColor||'').toLowerCase())e.tint=linOf(ms.color);
         if(e.tex||e.tint)pc.mats.push(e);}}
-    else{for(const k of ['color','normal','brdf']){const ref=s.refs&&s.refs[k];const field=k=='color'?(ref?ref.field:'diffuse_1'):k=='normal'?'normal_0':'specular_0';
+    else{for(const k of EXPORT_MAPS){const ref=s.refs&&s.refs[k];const field=fieldOf(k,ref);
         const t=await texFor(s.maps[k],folder,[folder,P,tag,KIND_TAG[k]].filter(Boolean).join('_'),ref);if(t!==undefined)(pc.tex=pc.tex||{})[field]=t;}}
     if(!pc.mats&&(s.color.toLowerCase()!=(p.origColor||'').toLowerCase()||p.newModel))pc.tint=linOf(s.color);
     if(p.rigid&&p.origPlace&&['x','y','z'].some(a=>Math.abs(p.place[a]-p.origPlace[a])>1e-5))pc.place=[p.place.x,p.place.y,p.place.z];

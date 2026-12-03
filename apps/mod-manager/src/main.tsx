@@ -521,14 +521,10 @@ function Characters({ targets, npc, onLeaveNpc }: { targets: TargetView[]; npc: 
             title="Character maker"
           />
           {npc?.far && (
-            <>
-              <div className="far-corner left" title="Far away, from the front (the game's far-away figure)">
-                <FarView {...npc.far} turn={30} />
-              </div>
-              <div className="far-corner right" title="Far away, from behind">
-                <FarView {...npc.far} turn={210} />
-              </div>
-            </>
+            <div className="far-corner" title="Far away, from the front and from behind (the game's far-away figure)">
+              <FarView {...npc.far} turn={30} />
+              <FarView {...npc.far} turn={210} />
+            </div>
           )}
         </div>
       )}

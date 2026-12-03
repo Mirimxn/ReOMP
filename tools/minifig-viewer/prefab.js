@@ -132,7 +132,8 @@ const handleLen=(d,p)=>d[p+4]?5+16+4+dv(d).getUint32(p+21,true):5;
 const handlePath=(d,p)=>{if(!d[p+4])return null;const L=dv(d).getUint32(p+21,true);return latin(d,p+25,p+25+L-1).replace(/\0+$/,'');};
 const handleBytes=(path,id)=>{const b=enc(path+'\0');return cat([new Uint8Array([2,0,0,0,1]),id,u32le(b.length),b]);};
 const EMPTY_HANDLE=new Uint8Array([2,0,0,0,0]);
-const SLOT_FIELDS=['diffuse_0','diffuse_1','normal_0','specular_0'];
+// layer 0 is the mesh, layer 1 the decal (print): diffuse_1 its colour, normal_1 and specular_1 its normal and BRDF maps
+const SLOT_FIELDS=['diffuse_0','diffuse_1','normal_0','specular_0','normal_1','specular_1'];
 // body material ids of the standard minifig (super_minifig_dx11.ghg)
 const BODY_TEX_IDS={head:[1]};   // the head print sits on material 1 only
 const BODY_IDS={head:[1,2],body_front:[3],body_back:[4],arm_l:[5],arm_r:[6],hand_l:[7],hand_r:[8],leg_l:[9],leg_r:[10],hips:[11]};

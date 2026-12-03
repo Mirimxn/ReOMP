@@ -52,9 +52,8 @@
       .npc dt { opacity: 0.7; }
       .far-views { display: flex; gap: 0.25rem; }
       .maker-wrap { position: relative; }
-      .far-corner { position: absolute; bottom: 12px; z-index: 2; pointer-events: none; text-align: center; font-size: 0.7rem; }
-      .far-corner.left { left: 12px; }
-      .far-corner.right { right: 12px; }
+      /* the front view stacked on the rear one in the bottom right corner, clear of the character maker's menus */
+      .far-corner { position: absolute; bottom: 12px; right: 12px; z-index: 2; pointer-events: none; display: flex; flex-direction: column; gap: 6px; }
       .far-corner .far-preview { width: 96px; height: 144px; opacity: 0.95; box-shadow: 0 2px 8px #0008; }
       .far-preview { width: 72px; height: 108px; background: #555; border-radius: 4px; }
       .far-look { border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 8px; padding: 0.75rem; margin: 0.5rem 0 1rem; }
