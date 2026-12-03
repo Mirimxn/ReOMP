@@ -42,8 +42,12 @@ window.MM=(()=>{
       addStdBody(minifigBody(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)));
       finishScan();
       // NPC editor: open the background character it sent
-      if(typeof NPC!='undefined'&&NPC){const e=findGame(NPC.prefab);
-        if(e)await loadFromGame([e]);else say(NPC.prefab+' is not in the game files.',true);}
+      // (a quest variant can be only changes to its base character: then the base is opened)
+      if(typeof NPC!='undefined'&&NPC){const tries=[NPC.prefab,...(NPC.alternates||[])];let opened=null;
+        for(const path of tries){const e=findGame(path);if(!e)continue;await loadFromGame([e]);opened=path;
+          if(CH&&parts.some(p=>p.entity))break;}
+        if(!opened)say(tries.join(' or ')+' is not in the game files.',true);
+        else if(opened!==NPC.prefab)say('Opened '+opened.split('/').pop()+': '+NPC.prefab.split('/').pop()+' has no parts of its own.');}
     },
     async read(m){return new Uint8Array(await invoke('assets_read',{path:m.path,source:m.source}));},
     // The Mod Manager's window receives dropped files; on this tab it passes them here with

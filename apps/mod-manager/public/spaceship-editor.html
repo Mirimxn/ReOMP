@@ -1,5 +1,5 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
-<title>GHG Vertex Painter</title>
+<title>Spaceship editor</title>
 <style>
 /* Layout concept: a paint-shop bench. Left rail holds the paint chips (palette), the parts list and the save bar;
    the right side is one big viewport with the model on a measured floor grid. */
@@ -107,6 +107,10 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
 .prow .pv{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 .prow .sw{display:flex;gap:2px}
 .prow .sw i{width:11px;height:11px;border-radius:3px;border:1px solid var(--chip-edge);display:block}
+#gameSearch{width:100%;border:1px solid var(--line);background:var(--field);border-radius:7px;padding:7px 9px}
+.glist-row{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:6px 8px;font-family:var(--f-mono);font-size:12px;overflow-wrap:anywhere}
+.glist-row:hover{background:var(--bg)}
+.glist-row small{display:block;color:var(--muted);font-family:var(--f-body)}
 .chk{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--muted);font-size:12px}
 .chk input{accent-color:var(--accent)}
 
@@ -147,9 +151,15 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
   <aside class="panel" aria-label="Paint controls">
     <div class="panel-scroll">
       <div class="brand">
-        <h1>GHG Vertex Painter</h1>
+        <h1>Spaceship editor</h1>
         <p>Recolor the vertex paint baked into LEGO Star Wars: The Skywalker Saga models and save the file back.</p>
       </div>
+
+      <section id="gameSec" hidden>
+        <div class="sec-head"><h2>Game vehicles</h2><span class="note" id="gameCount" style="margin:0"></span></div>
+        <input type="search" id="gameSearch" placeholder="Search, for example gunship" spellcheck="false" aria-label="Search the game's vehicle models">
+        <div class="plist" id="gameList" style="margin-top:8px;max-height:240px"></div>
+      </section>
 
       <section id="fileSec" hidden>
         <div class="file">
@@ -215,8 +225,8 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
     <div class="hint" id="hint" hidden>Drag to orbit · right-drag or Shift-drag to pan · wheel to zoom · click a part to select it</div>
     <div class="drop" id="drop">
       <div class="card">
-        <h3>Drop a .GHG file to start</h3>
-        <p>Works on DX11 vehicle and character files such as <code>REPUBLIC_GUNSHIP_DX11.GHG</code>. The file is read inside this tab and never uploaded.</p>
+        <h3>Open a vehicle to start</h3>
+        <p>Pick one from Game vehicles on the left, or drop a .GHG file such as <code>REPUBLIC_GUNSHIP_DX11.GHG</code> here.</p>
         <div class="row"><button class="btn primary" id="chooseBtn" type="button">Choose file</button><span class="err" id="dropErr" role="alert"></span></div>
       </div>
     </div>
@@ -1167,6 +1177,33 @@ for (const [name, rgb] of PRESETS){
 }
 if (!gl) $('#dropErr').textContent = 'This browser has no WebGL2, so the 3D preview cannot start.';
 applyTheme(); resize();
+// inside the Mod Manager: the game's vehicle models (any .ghg under a vehicles/ or ships/ folder), searchable, opened straight from the archives
+(async () => {
+  if (!window.REOMP) return;
+  const sec = $('#gameSec'), list = $('#gameList'), search = $('#gameSearch'), count = $('#gameCount');
+  sec.hidden = false; count.textContent = 'Reading the game…';
+  let all = [];
+  try { all = (await REOMP.gameFiles(/(^|\/)(vehicles?|spaceships?|ships?|starships?)\/.*\.ghg$/i)).sort((a, b) => a.path.localeCompare(b.path)); }
+  catch (e){ count.textContent = ''; list.textContent = 'The game files could not be read: ' + ((e && e.message) || e) + '. Choose the game folder in the Mods tab, then open this tab again.'; return; }
+  const show = () => {
+    const q = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = all.filter(e => q.every(w => e.path.includes(w)));
+    count.textContent = fmt(hits.length) + ' of ' + fmt(all.length);
+    list.textContent = '';
+    for (const e of hits.slice(0, 300)){
+      const b = el('button', 'glist-row'); b.type = 'button';
+      const name = e.path.split('/').pop();
+      b.append(name, el('small', null, e.path.slice(0, -name.length) + ' · ' + e.from));
+      b.addEventListener('click', async () => {
+        try { const bytes = await REOMP.readGame(e); await loadFile(new File([bytes], name.toUpperCase())); }
+        catch (err){ showError('Could not read ' + name + ': ' + ((err && err.message) || err)); }
+      });
+      list.append(b);
+    }
+    if (hits.length > 300) list.append(el('div', 'note', 'Showing the first 300. Type more to narrow it down.'));
+  };
+  search.addEventListener('input', show); show();
+})();
 window.REOMP_OPEN = files => { const f = files.find(x => /\.ghg$/i.test(x.name)) || files[0]; if (f) loadFile(f); };   // dropped on the Mod Manager's window
 window.__ghgpaint = {buildFBX, exportFbx, S, buildPatched, makeZip, setChip, selectPart, loadFile, crc32, topo, targetVertices, paintVertices, undoPaint, setMode, setTarget, setBrush, castRay, paintHit};
 </script>

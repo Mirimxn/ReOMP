@@ -433,6 +433,8 @@ function toCharacterMaker(message: object) {
 /// What the character maker needs to export a background character for one area (NPC editor stage 2).
 type NpcEdit = {
   prefab: string;
+  /// prefabs to open instead when the first shows no parts
+  alternates: string[];
   scene: string;
   area: string;
   uid: number;
@@ -543,6 +545,7 @@ type NpcView = {
   closeUpHandle: string;
   /// a quest or puzzle character the scene builds in: its close up can be looked at, not exported for this area
   builtIn: boolean;
+  alternates: string[];
   alias: string | null;
   lightweight: string | null;
   head: string | null;
@@ -770,20 +773,28 @@ function FarLookEditor({ npc, area, onClose }: { npc: NpcView; area: string; onC
   );
   const [note, setNote] = useState<string | null>(null);
   const ref = useRef<HTMLCanvasElement>(null);
+  // the picture's size: cells are always 128 pixels, so a 512-wide picture has 4 columns
+  const [size, setSize] = useState<[number, number]>([1024, 1280]);
   useEffect(() => {
     invoke<ArrayBuffer>("npc_atlas", { atlas })
-      .then((rgba) => {
+      .then((bytes) => {
         const canvas = ref.current;
         if (!canvas) return;
-        canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(rgba), 1024, 1280), 0, 0);
+        const head = new DataView(bytes);
+        const [w, h] = [head.getUint32(0, true), head.getUint32(4, true)];
+        canvas.width = w;
+        canvas.height = h;
+        setSize([w, h]);
+        canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(bytes, 8), w, h), 0, 0);
       })
       .catch((e) => setNote(String(e)));
   }, [atlas]);
   const pick = (e: { currentTarget: HTMLCanvasElement; clientX: number; clientY: number }) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const x = Math.floor(((e.clientX - r.left) / r.width) * 8);
-    const y = Math.floor(((e.clientY - r.top) / r.height) * 10);
-    setCell(Math.max(0, Math.min(79, y * 8 + x)));
+    const [cols, rows] = [size[0] / 128, size[1] / 128];
+    const x = Math.floor(((e.clientX - r.left) / r.width) * cols);
+    const y = Math.floor(((e.clientY - r.top) / r.height) * rows);
+    setCell(Math.max(0, Math.min(cols * rows - 1, y * cols + x)));
   };
   const load = async (f: File) => {
     const bitmap = await createImageBitmap(f);
@@ -821,8 +832,9 @@ function FarLookEditor({ npc, area, onClose }: { npc: NpcView; area: string; onC
       setNote(String(e));
     }
   };
-  const col = cell % 8;
-  const row = Math.floor(cell / 8);
+  const [cols, rows] = [Math.max(1, size[0] / 128), Math.max(1, size[1] / 128)];
+  const col = cell % cols;
+  const row = Math.floor(cell / cols);
   return (
     <div className="far-look">
       <h3>Far-away look of {npc.alias}</h3>
@@ -834,7 +846,10 @@ function FarLookEditor({ npc, area, onClose }: { npc: NpcView; area: string; onC
       <div className="far-look-body">
         <div className="atlas-pick">
           <canvas ref={ref} width={1024} height={1280} onClick={pick} />
-          <span className="atlas-mark" style={{ left: `${col * 12.5}%`, top: `${row * 10}%` }} />
+          <span
+            className="atlas-mark"
+            style={{ left: `${(col * 100) / cols}%`, top: `${(row * 100) / rows}%`, width: `${100 / cols}%`, height: `${100 / rows}%` }}
+          />
         </div>
         <div className="far-look-side">
           <p>
@@ -1021,6 +1036,7 @@ function NpcEditor({
                       onClick={() =>
                         onEditCloseUp({
                           prefab: n.lightweight!,
+                          alternates: n.alternates,
                           scene: n.scene,
                           area: areas?.find((a) => a.path === area)?.name ?? n.scene,
                           uid: n.uid,
@@ -1226,13 +1242,12 @@ function GameFiles({ targets }: { targets: TargetView[] }) {
   );
 }
 
-type Tab = "mods" | "files" | "characters" | "npcs" | "colours" | "meshes" | "cutscenes" | "spaceships" | "vehicles" | "levels";
+type Tab = "mods" | "files" | "characters" | "npcs" | "meshes" | "cutscenes" | "spaceships" | "vehicles" | "levels";
 const TABS: [Tab, string][] = [
   ["mods", "Mods"],
   ["files", "Game files"],
   ["characters", "Characters"],
   ["npcs", "NPC editor"],
-  ["colours", "Colour editor"],
   ["meshes", "Mesh import"],
   ["cutscenes", "Cutscene editor"],
   ["spaceships", "Spaceship editor"],
@@ -1240,14 +1255,30 @@ const TABS: [Tab, string][] = [
   ["levels", "Level editor"],
 ];
 /// Tabs kept for editors that aren't built yet.
-const PLANNED = new Set<Tab>(["cutscenes", "spaceships", "vehicles", "levels"]);
+const PLANNED = new Set<Tab>(["cutscenes", "vehicles", "levels"]);
 
 /// Tabs whose page takes files dropped on the window (the character maker and the tool pages).
-const DROP_TABS = new Set<Tab>(["characters", "colours", "meshes"]);
+const DROP_TABS = new Set<Tab>(["characters", "spaceships", "meshes"]);
 
-/// A tool page from public/ (the GHG colour editor, the FBX to GSC mesh import), with the bridge in
-/// public/reomp-bridge.js for saving and for files dropped on the window.
-function ToolPage({ src, title }: { src: string; title: string }) {
+/// A tool page from public/ (the spaceship editor, the FBX to GSC mesh import), with the bridge in
+/// public/reomp-bridge.js for saving, files dropped on the window and the game's files. With `game`, the
+/// game's file index is opened first (as on the Characters tab), so the page can search and read it.
+function ToolPage({ src, title, targets, game }: { src: string; title: string; targets: TargetView[]; game?: boolean }) {
+  const kind = targets.find((t) => t.path)?.kind;
+  const [ready, setReady] = useState(!game);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!game) return;
+    if (!kind) {
+      setError("Choose the game folder in the Mods tab first.");
+      return;
+    }
+    invoke<AssetSummary>("assets_open", { kind })
+      .then(() => setReady(true))
+      .catch((e) => setError(String(e)));
+  }, [game, kind]);
+  if (error) return <p className="empty">{error}</p>;
+  if (!ready) return <p className="empty">Reading the game file list…</p>;
   return <iframe className="tool-page" src={src} title={title} />;
 }
 
@@ -1394,8 +1425,8 @@ function App() {
           }}
         />
       )}
-      {tab === "colours" && <ToolPage src="colour-editor.html" title="GHG colour editor" />}
-      {tab === "meshes" && <ToolPage src="mesh-import.html" title="FBX to GSC mesh import" />}
+      {tab === "spaceships" && <ToolPage src="spaceship-editor.html" title="Spaceship editor" targets={library.targets} game />}
+      {tab === "meshes" && <ToolPage src="mesh-import.html" title="FBX to GSC mesh import" targets={library.targets} />}
       {PLANNED.has(tab) && <Planned label={TABS.find(([id]) => id === tab)![1]} />}
       <div hidden={tab !== "mods"}>
       <section>

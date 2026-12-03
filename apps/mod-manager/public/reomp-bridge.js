@@ -16,7 +16,31 @@ window.REOMP = (() => {
     }
     if (files.length && window.REOMP_OPEN) window.REOMP_OPEN(files);
   });
+  const LOOSE = 4294967295;
+  let list = null;
   return {
+    // the game's files (the manager's index of its archives, and mod files it put in the game folder)
+    // whose path matches `re`: [{path, source, from}]
+    async gameFiles(re) {
+      if (!list) {
+        const text = new TextDecoder().decode(await invoke("assets_paths"));
+        const lines = text.split("\n");
+        const archives = lines[0] ? lines[0].split("\t") : [];
+        list = [];
+        for (let i = 1; i < lines.length; i++) {
+          const line = lines[i];
+          if (!line) continue;
+          const tab = line.indexOf("\t");
+          const src = line.slice(0, tab), path = line.slice(tab + 1);
+          const loose = src.startsWith("L:");
+          list.push({ path, source: loose ? LOOSE : Number(src), from: loose ? "mod " + src.slice(2) : archives[Number(src)] || "archive" });
+        }
+      }
+      return list.filter((e) => re.test(e.path));
+    },
+    async readGame(e) {
+      return new Uint8Array(await invoke("assets_read", { path: e.path, source: e.source }));
+    },
     // resolves to the message to show ("Saved C:\…\file.gsc.") or "" when the dialog was closed
     async save(name, bytes) {
       const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
