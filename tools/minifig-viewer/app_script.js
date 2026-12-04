@@ -493,10 +493,12 @@ function refsOf(C,r,ids){const out={};
   return out;}
 function tintOf(C,r,ids){const ov=r.overrides.find(o=>(!ids||ids.includes(o.id))&&o.tintEn!=null&&C.d[o.tintEn]===1);return ov?hexOf(ov.colour):null;}
 
+// a character built into a puzzle scene (NPC editor): read from the scene, under its own entity
+function sceneRootFor(name){return (typeof NPC!='undefined'&&NPC&&NPC.root&&NPC.scene&&name.toUpperCase()==NPC.scene.split('/').pop().toUpperCase())?NPC.root:null;}
 function loadCharacter(name,bytes){
-  const C=PF.readCharacter(bytes);C.d=bytes;
+  const C=PF.readCharacter(bytes,sceneRootFor(name));C.d=bytes;
   const hat=/custom_astromech_hat_([a-z])\.prefab/i.exec(new TextDecoder('latin1').decode(bytes));
-  if(C.isScene){
+  if(C.isScene&&!C.root){
     if(!CH)throw new Error('load the character .prefab_baked first, then its preview scene');
     if(C.baseName.toLowerCase()!=CH.C.baseName.toLowerCase())throw new Error('this preview scene is for '+C.baseName+', not '+CH.C.baseName);
     CH.scene={name,bytes,C,src:GAME.srcOf.get(name.toUpperCase())||null};renderCharacter();say('Preview scene added: the roster will show the new look.');return;}
@@ -754,8 +756,10 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(!update&&!/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(mod))return say('The mod folder name may use lower-case letters, digits, - and _.',true);
   const btnE=$('exportBtn');btnE.disabled=true;
   try{
-  if(npc&&normPath(C.selfPath)!=normPath(npc.prefab))return say('Open '+npc.prefab.split('/').pop()+' (the character the NPC editor sent) before exporting it for '+npc.area+'.',true);
-  const pname=npc?npcName(C.baseName,mod+'|'+npc.scene+'|'+npc.uid):replace?C.baseName:internalName(id,C.baseName);const files=[],resources=[],texList=[],alone=[];const cache=new Map();
+  const inScene=!!(npc&&C.root);   // a puzzle character: its scene itself is changed, under the character's entity
+  if(npc&&!inScene&&normPath(C.selfPath)!=normPath(npc.prefab))return say('Open '+npc.prefab.split('/').pop()+' (the character the NPC editor sent) before exporting it for '+npc.area+'.',true);
+  if(inScene&&normPath(C.selfPath)!=normPath(npc.scene))return say('Open '+npc.scene.split('/').pop()+' (the scene the NPC editor sent) before exporting it.',true);
+  const pname=inScene?C.baseName:npc?npcName(C.baseName,mod+'|'+npc.scene+'|'+npc.uid):replace?C.baseName:internalName(id,C.baseName);const files=[],resources=[],texList=[],alone=[];const cache=new Map();
   const tick=()=>new Promise(r=>setTimeout(r,0));
   async function texFor(m,folder,stem,ref){
     if(m.src){const key=m.src.name+'|'+m.src.size+'|'+m.flip;if(cache.has(key))return cache.get(key);
@@ -766,10 +770,23 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       let keep=null;if(src){const old=GAME.entries.get(('mods/'+src.id+'/'+rel).toLowerCase());if(old){const b=await readGame(old);const n=(b[20]<<8)|b[21];keep=b.slice(22+n,22+n+16);}}
       const t=await buildTexture(m,gp,keep);
       files.push([rel,t.data]);resources.push(rel);const r={path:`chars/super_character_texture/${folder}/${stem}.texture`.toLowerCase(),id:t.id};texList.push(r);cache.set(key,r);return r;}
-    if(m.game&&(!ref||m.game.path!=ref.path))return m.game;
+    if(m.game&&(!ref||m.game.path!=ref.path))return gameTex(m.game,folder,stem);
     if(m.cleared)return null;
     return undefined;}   // unchanged
-  const P=pname.toLowerCase();const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:replace&&!npc,body:{},parts:[],donors:donorPlan()};
+  // a picture taken from another game file. The game loads only the files in a prefab's load list, so it is added
+  // there; a population character's files are found by the base's resource ids instead, so its copy is packed as
+  // this character's own file (which then takes over the id of the file it replaces, like an encoded one)
+  async function gameTex(g,folder,stem){const key='game|'+g.path.toLowerCase()+'|'+stem;if(cache.has(key))return cache.get(key);
+    const e=findGame(g.path);if(!e){console.warn('not in the game files:',g.path);return g;}
+    const b=await readGame(e);let r;
+    if(isPopulation()){say('Copying '+g.path.split('/').pop()+'…');await tick();
+      const gp=`Chars/Super_Character_Texture/${folder.toUpperCase()}/${stem.toUpperCase()}_DX11.texture`;
+      const rel=`CHARS/SUPER_CHARACTER_TEXTURE/${folder.toUpperCase()}/${stem.toUpperCase()}_DX11.texture`;
+      const t=PF.retargetTexture(b,gp,null);files.push([rel,t.data]);resources.push(rel);
+      r={path:`chars/super_character_texture/${folder}/${stem}.texture`.toLowerCase(),id:t.id};}
+    else r={path:g.path.toLowerCase(),id:PF.headerId(b)};
+    texList.push(r);cache.set(key,r);return r;}
+  const P=pname.toLowerCase();const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan()};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
@@ -800,8 +817,8 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     if(p.rigid&&p.origPlace&&['x','y','z'].some(a=>Math.abs(p.place[a]-p.origPlace[a])>1e-5))pc.place=[p.place.x,p.place.y,p.place.z];
     plan.parts.push(pc);}
   say('Writing the prefab…');await tick();
-  const pre=PF.apply(CH.bytes,plan,{textures:texList});const dir=pre.selfPath.slice(0,pre.selfPath.lastIndexOf('/')+1).toUpperCase();
-  const prefabRel=dir+pname.toUpperCase()+'.PREFAB_BAKED';files.unshift([prefabRel,pre.data]);
+  const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root});const dir=pre.selfPath.slice(0,pre.selfPath.lastIndexOf('/')+1).toUpperCase();
+  const prefabRel=inScene?pre.selfPath.toUpperCase():dir+pname.toUpperCase()+'.PREFAB_BAKED';files.unshift([prefabRel,pre.data]);
   if(!replace)resources.unshift(prefabRel);
   let sceneRel=null;
   let scenePath=null;
@@ -834,9 +851,16 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       say('Updated '+src.id+': '+(out.length-1)+' changed file'+(out.length>2?'s':'')+(added.length?', '+added.length+' new':'')+'. '+how);return;}
     await saveFile(src.id+'.zip',PF.zip(out.map(([n,d])=>[src.id+'/'+n,d])));
     say('Exported '+src.id+'.zip with '+(out.length-1)+' files for mods/'+src.id+(added.length?' and '+added.length+' new entries in its mod.json':'')+'. Unzip it into the mods folder over the old one (close the game first).');return;}
+  if(inScene){   // NPC editor, puzzle character: the puzzle scene with this character changed replaces the game's
+    const manifest={name:name||(npc.alias+' ('+npc.area+')'),version:'1.0.0',description:desc||('Changes '+npc.alias+' in '+npc.scene.split('/').pop()+'.'),
+      dependencies:[{id:'asset-replacement',minVersion:'1.2.0'}],
+      actions:[{typeId:RES_ACTION,payload:{path:npc.scene.toLowerCase(),srcPath:prefabRel}},
+        ...resources.filter(r=>r!=prefabRel).map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}}))]};
+    files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
+    await saveFile(mod+'.zip',PF.zip(files.map(([n,d])=>[mod+'/'+n,d])));
+    say((self.MM?MM.done(mod):'Exported '+mod+'.zip')+': '+npc.alias+' ('+C.root+') changed in '+npc.scene.split('/').pop()+'. Other characters in that scene and other areas keep their look. Another mod that replaces the same scene would clash with it.');return;}
   if(npc){   // NPC editor: a renamed copy (same name length) that only this area's population scene points at
     const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
-    if(!npc.closeUpHandle)throw new Error(npc.alias+' is built into its puzzle scene, so an export cannot change it in this area yet. You can still look at it here.');
     const find=PF.unhex(npc.closeUpHandle);const fv=new DataView(find.buffer);const at=npc.prefix??4;   // the UID before a population entry's handle
     const L=fv.getUint32(at+5+16,true);const oldPath=PF.latin(find,at+5+16+4,at+5+16+4+L-1);
     const file=oldPath.split('/').pop();const stem=file.replace(/\.prefab_baked$/i,'');
@@ -983,7 +1007,7 @@ async function autoLoadCharacter(){if(!CH||!GAME.entries.size)return;const me=CH
     for(const p of parts)if(p.entity&&!p.model&&!p.newModel)add(findGame(p.origModel));
     for(const o of allOwners())if(o.surface.refs)for(const [k,r] of Object.entries(o.surface.refs)){if(o.surface.maps[k].img)continue;add(findGame(r.path));}
     if(CH.bodyModelPath&&!CH.bodyModel)add(findGame(CH.bodyModelPath));
-    if(!CH.scene)add(findGame(CH.C.selfPath.replace(/\.prefab_baked$/i,'_cheapminifig.scene_baked')));
+    if(!CH.scene&&!CH.C.root)add(findGame(CH.C.selfPath.replace(/\.prefab_baked$/i,'_cheapminifig.scene_baked')));
     if(!want.size)break;for(const k of want.keys())tried.add(k);total+=want.size;
     say('Loading '+total+' game files for '+CH.C.baseName+'…');
     const files=[];for(const e of want.values()){if(CH!==me)return;try{files.push(await gameFile(e));}catch(err){console.warn(e.path,err);}}

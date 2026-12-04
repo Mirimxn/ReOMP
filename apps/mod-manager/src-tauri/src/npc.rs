@@ -594,8 +594,8 @@ pub struct NpcView {
     /// Far-away pictures: atlas texture path and cell.
     pub atlases: Vec<(String, i32)>,
     /// A character whose prefab the scene builds in (quest and puzzle characters such as
-    /// `chars/minifig/clonetrooper/clonetrooper_quest.prefab`): there is no handle to point elsewhere, so an
-    /// export cannot change it in this area alone yet.
+    /// `chars/minifig/clonetrooper/clonetrooper_quest.prefab`): there is no handle to point elsewhere, so the
+    /// character maker reads it from the scene and its export replaces that scene.
     pub built_in: bool,
     /// Prefabs to open in the character maker when the first shows no parts (a quest variant that only
     /// changes its base character: `clonetrooper_quest` falls back to `clonetrooper`).

@@ -43,7 +43,14 @@ window.MM=(()=>{
       finishScan();
       // NPC editor: open the background character it sent
       // (a quest variant can be only changes to its base character: then the base is opened)
-      if(typeof NPC!='undefined'&&NPC){const tries=[NPC.prefab,...(NPC.alternates||[])];let opened=null;
+      // a puzzle character is opened from its scene, under its own entity
+      if(typeof NPC!='undefined'&&NPC&&NPC.builtIn&&NPC.scene){const e=findGame(NPC.scene);
+        if(!e)say(NPC.scene+' is not in the game files.',true);
+        else{const bytes=await readGame(e);const roots=sceneCharacters(bytes);const root=pickRoot(roots,NPC.prefab);
+          if(!root)say('No character was found in '+NPC.scene.split('/').pop()+'.',true);
+          else{NPC.root=root;await loadFromGame([e]);
+            say('Opened '+root+' from '+NPC.scene.split('/').pop()+(roots.length>1?' (the scene also has '+roots.filter(r=>r!==root).join(', ')+')':'')+'. Its export changes this character in that scene only.');}}}
+      else if(typeof NPC!='undefined'&&NPC){const tries=[NPC.prefab,...(NPC.alternates||[])];let opened=null;
         for(const path of tries){const e=findGame(path);if(!e)continue;await loadFromGame([e]);opened=path;
           if(CH&&parts.some(p=>p.entity))break;}
         if(!opened)say(tries.join(' or ')+' is not in the game files.',true);
@@ -88,3 +95,13 @@ window.MM=(()=>{
     done(mod){return dest=='library'?'Added '+mod+' to your mods':this.cancelled?'Not saved ('+mod+'.zip)':'Saved '+mod+'.zip';},
   };
 })();
+
+// the characters placed in a scene: the entities whose own model is a minifig-shaped body
+function sceneCharacters(bytes){const C=PF.readCharacter(bytes);
+  return [...new Set(C.renders.filter(r=>r.entity&&/super_(minifig|minifig_customiser|small)_dx11/i.test(r.model.path)&&/\.ghg$/i.test(r.model.path)).map(r=>r.entity))];}
+// the one named most like the prefab it was made from (clonetrooper_quest → AI/CloneTrooper_Quest_new)
+function pickRoot(roots,prefab){const stem=prefab.split('/').pop().replace(/\.prefab(_baked)?$/i,'').toLowerCase();
+  const toks=stem.split(/[_\W]+/).filter(Boolean);let best=null,score=-1;
+  for(const r of roots){const n=r.split('/').pop().toLowerCase();const s=toks.filter(t=>n.includes(t)).length*10-Math.abs(n.length-stem.length)/10;
+    if(s>score){score=s;best=r;}}
+  return best;}

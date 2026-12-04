@@ -435,6 +435,8 @@ type NpcEdit = {
   prefab: string;
   /// prefabs to open instead when the first shows no parts
   alternates: string[];
+  /// a puzzle character: the character maker opens it from its scene and its export changes that scene
+  builtIn: boolean;
   scene: string;
   area: string;
   uid: number;
@@ -1030,13 +1032,14 @@ function NpcEditor({
                       disabled={!n.lightweight}
                       title={
                         n.builtIn
-                          ? "The puzzle scene builds this character in, so there is nothing to point at a changed copy yet: you can look at it in the character maker, but its export cannot change it in this area"
+                          ? "Open this character from its puzzle scene in the character maker; its export changes it in that scene only"
                           : "Open this character in the character maker; its export changes it in this area only"
                       }
                       onClick={() =>
                         onEditCloseUp({
                           prefab: n.lightweight!,
                           alternates: n.alternates,
+                          builtIn: n.builtIn,
                           scene: n.scene,
                           area: areas?.find((a) => a.path === area)?.name ?? n.scene,
                           uid: n.uid,
@@ -1048,7 +1051,7 @@ function NpcEditor({
                         })
                       }
                     >
-                      {n.builtIn ? "View close up" : "Edit close up"}
+                      Edit close up
                     </button>
                   </dd>
                 </dl>

@@ -141,15 +141,20 @@ function selfPath(d){const n=dv(d).getUint16(20,false);let e=22+n;while(e>22&&d[
 function srgb(c){c=Math.max(0,Math.min(1,c));return Math.round(255*(c<=0.0031308?12.92*c:1.055*Math.pow(c,1/2.4)-0.055));}
 function lin(v){v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
 
-function readCharacter(d){
+// root: read the character placed in a scene under that entity (a puzzle's "AI/CloneTrooper_Quest_new"), with
+// entity names relative to it like in the character's own prefab; r.full keeps the scene's own path
+function readCharacter(d,root){
   const S=Schema(d);const {O,olo}=objtable(d,S);const D=new Dec(d,S);const v=dv(d);const hdrEnd=v.getUint32(0,false)+4;
   const sp=selfPath(d);const file=sp.split('/').pop();const isScene=/\.scene_baked$/i.test(file);
   const baseName=file.replace(/_cheapminifig\.scene_baked$/i,'').replace(/\.(prefab|scene)_baked$/i,'');
   const renders=[];
   // every drawn model of the character: the body, its attachments (nested ones too) and extra models on the root; not items, abilities, damage stages or locators
-  for(const x of O){if(x.class!='nttRenderTTExportObject')continue;if(/^(Items|Abilities|Locators)|Damage|IngameAnimation/i.test(x.path))continue;
+  for(const x of O){if(x.class!='nttRenderTTExportObject')continue;
+    if(root!=null&&x.path!==root&&!x.path.startsWith(root+'/'))continue;
+    const rel=root!=null?(x.path===root?'':x.path.slice(root.length+1)):x.path;
+    if(/^(Items|Abilities|Locators)|Damage|IngameAnimation/i.test(rel))continue;
     const T=D.traceOf(x);if(D.bad)continue;
-    const r={entity:x.path,key:x.path||'#'+x.i,obj:x,model:null,special:null,overrides:[]};let cur=null,inOv=false;
+    const r={entity:rel,full:x.path,key:rel||'#'+x.i,obj:x,model:null,special:null,overrides:[]};let cur=null,inOv=false;
     for(const [n,k,p] of T){
       if(n=='Model Resource'&&r.model==null)r.model={pos:p,path:handlePath(d,p)};
       else if(n=='Special Name'&&r.special==null){const L=v.getUint32(p,true);r.special={pos:p,len:4+L,value:latin(d,p+4,p+4+Math.max(0,L-1))};}
@@ -172,6 +177,7 @@ function readCharacter(d){
   // joint lifts: an attachment's AttachmentOffsetComponent moves a joint of the body (Neck raises the head, SpineBase everything above the hips)
   const offsets=[];
   for(const x of O){if(x.class!='AttachmentOffsetComponent'||/^(Items|Abilities)/.test(x.path))continue;
+    if(root!=null&&x.path!==root&&!x.path.startsWith(root+'/'))continue;
     const T=D.traceOf(x);if(D.bad)continue;const j=T.find(t=>t[0]=='Joint'),of=T.find(t=>t[0]=='Offset');if(!j||!of)continue;
     const L=v.getUint32(j[2],true);const joint=latin(d,j[2]+4,j[2]+4+Math.max(0,L-1)).replace(/\0+$/,'');
     offsets.push({entity:x.path,joint,pos:of[2],off:[0,1,2].map(i=>v.getFloat32(of[2]+4*i,true))});}
@@ -180,7 +186,7 @@ function readCharacter(d){
   let roster=null;for(const o of findAll(d,'Characters\0',hdrEnd)){if(v.getUint32(o-4,true)!==11)continue;const L=v.getUint32(o+27,true);
     if(L>1&&L<80){roster={pos:o,lenPos:o+27,name:latin(d,o+31,o+31+L-1)};break;}}
   const body=renders.find(r=>r.entity==''&&/super_(minifig|minifig_customiser|small)_dx11/i.test(r.model.path))||null;   // minifig-shaped bodies (standard, customiser, small); others (droids…) are shown as parts
-  return {d,S,O,D,olo,selfPath:sp,file,isScene,baseName,renders,roster,hdrEnd,neck,offsets,
+  return {d,S,O,D,olo,selfPath:sp,file,isScene,baseName,root:root??null,renders,roster,hdrEnd,neck,offsets,
     body,attachments:renders.filter(r=>r!==body)};}
 // the apiEntity object of a full entity path ("Parent/Child")
 function entityOf(O,full){return O.find(y=>y.class=='apiEntity'&&(y.path?y.path+'/':'')+y.entity==full);}
@@ -279,7 +285,7 @@ const handleAt=(d,p)=>d.slice(p,p+handleLen(d,p));
 
 // ---------- applying edits to a prefab or scene
 function apply(d0,plan,ctx){
-  const C=readCharacter(d0);const d=d0.slice();const v=dv(d);const edits=[];const log=[];
+  const C=readCharacter(d0,ctx&&ctx.root);const d=d0.slice();const v=dv(d);const edits=[];const log=[];
   const same=[];   // same-size writes
   const swaps=[];   // [old path, old id, new path, new id] of each handle that now names another file
   const noteSwap=(p,path,id)=>{if(path!=null&&id&&d0[p+4]){const L=dv(d0).getUint32(p+21,true);swaps.push([latin(d0,p+25,p+25+L-1),d0.slice(p+5,p+21),path,id]);}};
@@ -294,13 +300,13 @@ function apply(d0,plan,ctx){
   // attachments
   const modelSwaps=[];
   for(const pc of plan.parts||[]){const r=C.renders.find(a=>a.key==pc.entity);if(!r){log.push('no '+pc.entity+' in '+C.file);continue;}
-    const ent=r.entity?entityOf(C.O,r.entity):null;
+    const full=r.full??r.entity;const ent=r.entity?entityOf(C.O,full):null;
     // in the roster preview scene a switched-off entity keeps the preview loading for ever: keep it, but make it see-through and move it out of view
     if(pc.enabled===false&&C.isScene){for(const ov of r.overrides)if(ov.alphaEn!=null){d[ov.alphaEn]=1;v.setFloat32(ov.alpha,0,true);}
       if(r.transform){const p=r.transform.pos;v.setFloat32(p+4*9,r.transform.local[1]-50,true);v.setFloat32(p+4*21,r.transform.world[1]-50,true);}
       log.push(r.key+' hidden in the preview');continue;}
     if(pc.enabled===false&&!ent){if(d[r.obj.o+17]<=1)d[r.obj.o+17]=0;continue;}
-    if(pc.enabled===false){for(const x of C.O){const inside=x===ent||x.path==r.entity||x.path.startsWith(r.entity+'/');
+    if(pc.enabled===false){for(const x of C.O){const inside=x===ent||x.path==full||x.path.startsWith(full+'/');
         if(inside&&(x.class=='apiEntity'||C.D.isComp(x.ci))&&(d[x.o+17]===0||d[x.o+17]===1))d[x.o+17]=0;}continue;}
     if(pc.model){const old=r.model.path;const rg=ent||r.obj;
       for(const p of findAll(d0,enc(old+'\0'),rg.o,rg.end)){const st=p-4-16-1-4;if(d0[st]==2&&d0[st+1]==0&&d0[st+4]==1&&v.getUint32(p-4,true)>=old.length+1)
