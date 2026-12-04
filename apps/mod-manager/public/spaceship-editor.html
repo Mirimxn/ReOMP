@@ -1,0 +1,1211 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Spaceship editor</title>
+<style>
+/* Layout concept: a paint-shop bench. Left rail holds the paint chips (palette), the parts list and the save bar;
+   the right side is one big viewport with the model on a measured floor grid. */
+:root{
+  --bg:#e8ecf0; --panel:#f6f8fa; --field:#ffffff; --ink:#12181f; --muted:#56626e; --line:#d2d9e0;
+  --accent:#c9301c; --accent-ink:#ffffff; --canvas:#dde3e9; --grid:#b7c1cb; --focus:#1b6fd8;
+  --ok:#1d7a46; --warn:#9a5200; --chip-edge:rgba(0,0,0,.28);
+  --f-display:'Barlow Condensed','Arial Narrow',Arial,sans-serif;
+  --f-body:'Barlow',system-ui,-apple-system,'Segoe UI',sans-serif;
+  --f-mono:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0c1014; --panel:#151a20; --field:#1c232b; --ink:#e6ebf0; --muted:#8995a2; --line:#27303a;
+    --accent:#ff6a4d; --accent-ink:#1c0a05; --canvas:#0a0d10; --grid:#26303a; --focus:#6aa7ff;
+    --ok:#4cc38a; --warn:#f0a44b; --chip-edge:rgba(255,255,255,.35); color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0c1014; --panel:#151a20; --field:#1c232b; --ink:#e6ebf0; --muted:#8995a2; --line:#27303a;
+  --accent:#ff6a4d; --accent-ink:#1c0a05; --canvas:#0a0d10; --grid:#26303a; --focus:#6aa7ff;
+  --ok:#4cc38a; --warn:#f0a44b; --chip-edge:rgba(255,255,255,.35); color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  background:var(--bg); color:var(--ink); font-family:var(--f-body); font-size:14px; line-height:1.4;
+  padding-block:12px;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));
+  padding-right:max(16px, env(safe-area-inset-right, 0px));
+}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+.app{display:grid;grid-template-columns:minmax(300px,356px) minmax(0,1fr);gap:12px;height:100%}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.panel-scroll{flex:1;overflow-y:auto;min-height:0;padding:14px 14px 4px;display:flex;flex-direction:column;gap:18px}
+.stage{position:relative;background:var(--canvas);border:1px solid var(--line);border-radius:10px;overflow:hidden;min-height:340px;min-width:0}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#gl:active{cursor:grabbing}
+#gl[data-mode="paint"]{cursor:crosshair}
+
+.brand h1{font-family:var(--f-display);font-weight:700;font-size:26px;line-height:1;letter-spacing:.01em;margin:0}
+.brand p{margin:6px 0 0;color:var(--muted);max-width:34ch}
+
+h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:0}
+.sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px}
+.linkbtn{background:none;border:0;padding:2px 0;color:var(--muted);text-decoration:underline;text-underline-offset:3px;font-size:12px}
+.linkbtn:hover{color:var(--ink)}
+.linkbtn[disabled]{opacity:.4;cursor:default;text-decoration:none}
+
+.file{display:flex;flex-direction:column;gap:6px;padding:10px 12px;background:var(--field);border:1px solid var(--line);border-radius:8px}
+.file .name{font-family:var(--f-mono);font-size:12px;overflow-wrap:anywhere}
+.file .stats{display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--muted);font-size:12px}
+.file .stats b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:0 14px;border:1px solid var(--line);border-radius:7px;background:var(--field);font-weight:500}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn[disabled]{opacity:.45;cursor:default;filter:none}
+
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--field)}
+.seg button{border:0;background:none;padding:7px 8px;font-weight:500;color:var(--muted)}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--panel)}
+.seg button[disabled]{opacity:.45;cursor:default}
+
+.seg3{grid-template-columns:1fr 1fr 1fr}
+.tool-opts{display:flex;flex-direction:column;gap:2px;margin-top:10px}
+.brush{display:flex;align-items:center;gap:8px;margin-top:6px}
+.brush input[type=color]{width:44px;height:30px;padding:0;border:1px solid var(--chip-edge);border-radius:6px;background:none;cursor:pointer}
+.brush .hexf{width:92px;border:1px solid var(--line);background:var(--field);border-radius:6px;padding:5px 7px;font-family:var(--f-mono);font-size:12px}
+.brush .lbl{color:var(--muted);font-size:12px}
+.presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0 8px}
+.presets .lbl{color:var(--muted);font-size:12px;margin-right:2px}
+.preset{width:24px;height:24px;border-radius:6px;border:1px solid var(--chip-edge);padding:0}
+.preset:hover{transform:translateY(-1px)}
+
+.pal{display:flex;flex-direction:column;gap:6px}
+.chip{display:grid;grid-template-columns:30px 14px 36px minmax(0,1fr) auto 22px;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--field)}
+.chip[data-active="true"]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.chip .orig,.chip .newc{height:26px;border-radius:5px;border:1px solid var(--chip-edge);padding:0}
+.chip .arrow{color:var(--muted);text-align:center;font-size:12px}
+.chip .newc{position:relative;overflow:hidden;width:36px}
+.chip .newc input{position:absolute;inset:-6px;width:calc(100% + 12px);height:calc(100% + 12px);border:0;padding:0;background:none;cursor:pointer;opacity:0}
+.chip .hexf{width:100%;min-width:0;border:1px solid transparent;background:transparent;border-radius:5px;padding:3px 4px;font-family:var(--f-mono);font-size:12px}
+.chip .hexf:hover{border-color:var(--line)}
+.chip .hexf:focus{border-color:var(--focus);outline:none}
+.chip .cnt{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chip .rst{width:22px;height:22px;border:0;background:none;color:var(--muted);border-radius:5px;padding:0;line-height:1}
+.chip .rst:hover{color:var(--ink);background:var(--bg)}
+.chip .rst[hidden]{display:block;visibility:hidden}
+.note{color:var(--muted);font-size:12px;margin:8px 0 0}
+
+.sel{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 10px;border:1px dashed var(--line);border-radius:8px;margin-bottom:8px;font-size:12px;color:var(--muted)}
+.sel b{color:var(--ink);font-family:var(--f-mono);font-weight:500}
+.plist{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;background:var(--field);max-height:300px;overflow-y:auto}
+.prow{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:8px;padding:4px 8px;border-bottom:1px solid var(--line)}
+.prow:last-child{border-bottom:0}
+.prow[data-sel="true"]{background:color-mix(in srgb,var(--accent) 14%,var(--field))}
+.prow input{margin:0;width:16px;height:16px;accent-color:var(--accent)}
+.prow .pick{display:flex;align-items:baseline;gap:8px;text-align:left;border:0;background:none;padding:4px 0;min-width:0}
+.prow .pn{font-family:var(--f-mono);font-size:12px}
+.prow .pv{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.prow .sw{display:flex;gap:2px}
+.prow .sw i{width:11px;height:11px;border-radius:3px;border:1px solid var(--chip-edge);display:block}
+#gameSearch{width:100%;border:1px solid var(--line);background:var(--field);border-radius:7px;padding:7px 9px}
+.glist-row{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:6px 8px;font-family:var(--f-mono);font-size:12px;overflow-wrap:anywhere}
+.glist-row:hover{background:var(--bg)}
+.glist-row small{display:block;color:var(--muted);font-family:var(--f-body)}
+.chk{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--muted);font-size:12px}
+.chk input{accent-color:var(--accent)}
+
+.savebar{border-top:1px solid var(--line);padding:12px 14px 14px;display:flex;flex-direction:column;gap:8px;background:var(--panel)}
+.savebar .msg{min-height:2.6em;font-size:12px;color:var(--muted)}
+.savebar .msg.ok{color:var(--ok)} .savebar .msg.err{color:var(--warn)}
+
+.tools{position:absolute;top:10px;right:10px;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:calc(100% - 20px)}
+.tools .btn{min-height:30px;padding:0 10px;background:color-mix(in srgb,var(--panel) 88%,transparent);backdrop-filter:blur(4px);font-size:13px}
+.tools .btn[aria-pressed="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.hint{position:absolute;left:12px;bottom:10px;color:var(--muted);font-size:12px;pointer-events:none;max-width:calc(100% - 24px)}
+.drop{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px}
+.drop[hidden]{display:none}
+.drop .card{width:min(440px,100%);padding:26px;border:1.5px dashed var(--muted);border-radius:14px;background:color-mix(in srgb,var(--panel) 92%,transparent);display:flex;flex-direction:column;gap:12px}
+.drop.over .card{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--panel))}
+.drop h3{font-family:var(--f-display);font-weight:700;font-size:28px;line-height:1.05;margin:0;text-wrap:balance}
+.drop p{margin:0;color:var(--muted)}
+.drop .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.drop code{font-family:var(--f-mono);font-size:12px;color:var(--ink)}
+.drop .err{color:var(--warn);font-size:13px}
+.busy{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--canvas) 80%,transparent);font-family:var(--f-display);font-size:22px;font-weight:600;letter-spacing:.04em}
+.busy[hidden]{display:none}
+
+@media (max-width:860px){
+  html,body{height:auto}
+  .app{display:flex;flex-direction:column;height:auto}
+  .stage{order:-1;height:62vh;min-height:340px;flex:none}
+  .panel{overflow:visible}
+  .panel-scroll{overflow:visible}
+  .plist{max-height:260px}
+  .chip{grid-template-columns:30px 12px 36px minmax(0,1fr) 22px}
+  .chip .cnt{display:none}
+}
+@media (prefers-reduced-motion:no-preference){ .preset{transition:transform .12s} }
+</style>
+
+<div class="app">
+  <aside class="panel" aria-label="Paint controls">
+    <div class="panel-scroll">
+      <div class="brand">
+        <h1>Spaceship editor</h1>
+        <p>Recolor the vertex paint baked into LEGO Star Wars: The Skywalker Saga models and save the file back.</p>
+      </div>
+
+      <section id="gameSec" hidden>
+        <div class="sec-head"><h2>Game vehicles</h2><span class="note" id="gameCount" style="margin:0"></span></div>
+        <input type="search" id="gameSearch" placeholder="Search, for example gunship" spellcheck="false" aria-label="Search the game's vehicle models">
+        <div class="plist" id="gameList" style="margin-top:8px;max-height:240px"></div>
+      </section>
+
+      <section id="fileSec" hidden>
+        <div class="file">
+          <div class="name" id="fName"></div>
+          <div class="stats" id="fStats"></div>
+          <div><button class="btn" id="openAnother" type="button">Open another file</button></div>
+        </div>
+      </section>
+
+      <section id="toolSec" hidden>
+        <div class="sec-head"><h2>Click tool</h2><button class="linkbtn" id="undoBtn" type="button" disabled>Undo (Ctrl+Z)</button></div>
+        <div class="seg" role="group" aria-label="What clicking the model does">
+          <button type="button" id="modeSelect" aria-pressed="true">Select part</button>
+          <button type="button" id="modePaint" aria-pressed="false">Paint</button>
+        </div>
+        <div class="tool-opts" id="paintOpts" hidden>
+          <div class="seg seg3" role="group" aria-label="What one click paints">
+            <button type="button" id="tgtVertex" aria-pressed="false">Vertex</button>
+            <button type="button" id="tgtConn" aria-pressed="true">Connected</button>
+            <button type="button" id="tgtPiece" aria-pressed="false">Piece</button>
+          </div>
+          <p class="note" id="tgtNote"></p>
+          <div class="brush"><span class="lbl">Brush</span><input type="color" id="brushPick" aria-label="Brush color"><input type="text" class="hexf" id="brushHex" maxlength="7" spellcheck="false" aria-label="Brush hex value"></div>
+          <div class="presets" id="brushPresets"><span class="lbl">Quick</span></div>
+          <div><button class="linkbtn" id="clearManual" type="button">Clear all manual paint</button></div>
+        </div>
+      </section>
+
+      <section id="paintSec" hidden>
+        <div class="sec-head"><h2>Paint chips</h2><button class="linkbtn" id="resetAll" type="button">Reset all</button></div>
+        <div class="seg" role="group" aria-label="Where a color change applies">
+          <button type="button" id="scopeAll" aria-pressed="true">All parts</button>
+          <button type="button" id="scopePart" aria-pressed="false" disabled>Selected part</button>
+        </div>
+        <div class="presets" id="presets"><span class="lbl">Set active chip to</span></div>
+        <div class="pal" id="pal"></div>
+        <p class="note" id="palNote"></p>
+      </section>
+
+      <section id="partsSec" hidden>
+        <div class="sec-head"><h2>Parts</h2><button class="linkbtn" id="showAll" type="button">Show all colored</button></div>
+        <div class="sel" id="selCard"></div>
+        <div class="plist" id="plist"></div>
+        <label class="chk"><input type="checkbox" id="showPlain"><span id="showPlainLbl">Also show parts without vertex colors</span></label>
+      </section>
+    </div>
+    <div class="savebar" id="saveBar" hidden>
+      <button class="btn primary" id="saveBtn" type="button">Save recolored GHG</button>
+      <button class="btn" id="fbxBtn" type="button">Export shown parts as FBX (with colors)</button>
+      <div class="msg" id="saveMsg" role="status"></div>
+    </div>
+  </aside>
+
+  <main class="stage" id="stage">
+    <canvas id="gl" aria-label="3D model preview"></canvas>
+    <div class="tools" id="tools" hidden>
+      <button class="btn" type="button" data-view="iso">Angle</button>
+      <button class="btn" type="button" data-view="front">Front</button>
+      <button class="btn" type="button" data-view="side">Side</button>
+      <button class="btn" type="button" data-view="top">Top</button>
+      <button class="btn" type="button" id="litBtn" aria-pressed="true">Shaded</button>
+    </div>
+    <div class="hint" id="hint" hidden>Drag to orbit · right-drag or Shift-drag to pan · wheel to zoom · click a part to select it</div>
+    <div class="drop" id="drop">
+      <div class="card">
+        <h3>Open a vehicle to start</h3>
+        <p>Pick one from Game vehicles on the left, or drop a .GHG file such as <code>REPUBLIC_GUNSHIP_DX11.GHG</code> here.</p>
+        <div class="row"><button class="btn primary" id="chooseBtn" type="button">Choose file</button><span class="err" id="dropErr" role="alert"></span></div>
+      </div>
+    </div>
+    <div class="busy" id="busy" hidden>Reading model…</div>
+  </main>
+</div>
+<input type="file" id="file" accept=".ghg,.GHG,application/octet-stream" hidden>
+
+<script src="reomp-bridge.js"></script>
+<script>
+'use strict';
+/* ====================================================================
+   GHG reader — port of the TT Games DX11 MESH reader (mesh block version 0xC9).
+   All numbers in the chunk headers are big-endian; vertex and index data are little-endian.
+   ==================================================================== */
+const TYPE_SIZE = {2:8, 3:12, 4:16, 5:4, 6:8, 7:4, 8:4, 9:4};
+const VAR_POSITION = 0, VAR_NORMAL = 1, VAR_COLOR0 = 2;
+
+function parseGHG(buf){
+  const u8 = new Uint8Array(buf), dv = new DataView(buf);
+  let o = -1;
+  for (let i = 0; i + 8 < u8.length; i++){
+    if (u8[i]===72 && u8[i+1]===83 && u8[i+2]===69 && u8[i+3]===77){ o = i; break; }   // "HSEM"
+  }
+  if (o < 0) throw new Error('No mesh block found. This does not look like a model GHG.');
+  const version = dv.getInt32(o + 4);
+  if (version !== 0xC9) throw new Error('Mesh block version 0x' + version.toString(16).toUpperCase() + ' (' + version + '). This tool reads version 0xC9 (201), used by the Skywalker Saga DX11 files.');
+  let pos = o + 8, rc = 5;
+  const vlists = {}, ilists = {}, parts = [];
+  const i32 = (p = pos) => dv.getInt32(p, false);
+
+  function readVList(n){
+    const vl = {defs:[], count:n, fields:{}};
+    pos += 8;
+    const nd = i32(); pos += 4;
+    let off = 0;
+    for (let k = 0; k < nd; k++){
+      const v = u8[pos], t = u8[pos+1];
+      if (!(t in TYPE_SIZE)) throw new Error('Unknown vertex type ' + t + ' at 0x' + pos.toString(16));
+      vl.defs.push([v, t]);
+      if (!(v in vl.fields)) vl.fields[v] = {off, type:t};
+      off += TYPE_SIZE[t];
+      pos += 3;
+    }
+    pos += 6;
+    vl.stride = off; vl.dataOff = pos;
+    pos += vl.stride * n;
+    return vl;
+  }
+  function vlistRef(){
+    if (u8[pos] === 0xC0){ const r = dv.getInt16(pos + 2, false); pos += 12; return r + 1; }
+    pos += 8;
+    const n = i32(); pos += 4;
+    const vl = readVList(n);
+    pos += 4;
+    vlists[rc] = vl; return rc++;
+  }
+  function ilistRef(){
+    if (u8[pos] === 0xC0){ const r = dv.getInt16(pos + 2, false); pos += 8; return r + 1; }
+    pos += 8;
+    const cnt = i32(); pos += 4;
+    const sz = i32(); pos += 4;
+    const arr = new Uint32Array(cnt);
+    if (sz === 2) for (let k = 0; k < cnt; k++) arr[k] = dv.getUint16(pos + 2*k, true);
+    else          for (let k = 0; k < cnt; k++) arr[k] = dv.getUint32(pos + 4*k, true);
+    pos += cnt * sz;
+    ilists[rc] = arr; return rc++;
+  }
+  function relPosList(){
+    let num1 = 1, num2 = 0;
+    pos += 4;
+    while (i32() !== 0){ pos += 8; num1++; }
+    pos += 8;
+    for (let k = 0; k < num1; k++){
+      const a = i32(); pos += 4;
+      if (a === 0){ pos += 4; const sz = i32(); pos += 4; pos += sz; num2 += 1; pos += 20; num2 += 1; }
+      else { num2 += 2; pos += 12 * a; pos += 21; }
+    }
+    return num2;
+  }
+  function readPart(){
+    const p = {};
+    pos += 12;
+    const nvl = i32(); pos += 4;
+    p.vrefs = [];
+    for (let k = 0; k < nvl; k++) p.vrefs.push(vlistRef());
+    pos += 4;
+    p.iref = ilistRef();
+    p.offIdx = i32(); pos += 4;
+    p.nIdx   = i32(); pos += 4;
+    p.offVtx = i32(); pos += 4;
+    if (dv.getInt16(pos, false) !== 0) throw new Error('Unexpected part layout at 0x' + pos.toString(16));
+    pos += 2;
+    p.nVtx = i32(); pos += 4;
+    pos += 4;
+    const n2 = i32(); pos += 4;
+    if (n2 > 0){ pos += n2; rc++; }
+    const n3 = i32(); pos += 4;
+    if (n3 !== 0) rc += relPosList(); else pos += 4;
+    pos += 36; pos += 4;
+    rc += 2;
+    return p;
+  }
+  const nParts = i32(); pos += 4;
+  for (let k = 0; k < nParts; k++) parts.push(readPart());
+  for (const p of parts){
+    p.lists = p.vrefs.map(r => vlists[r]);
+    p.il = ilists[p.iref];
+    if (!p.il || p.lists.some(l => !l)) throw new Error('A part points at missing vertex data.');
+    if (p.nIdx % 3) throw new Error('Part index count is not a multiple of 3.');
+    for (const l of p.lists) if (p.offVtx + p.nVtx > l.count) throw new Error('A part reads past the end of its vertex list.');
+  }
+  return {version, parts, vlists, ilists, vlistCount:Object.keys(vlists).length};
+}
+
+function halfToFloat(h){
+  const s = (h & 0x8000) ? -1 : 1, e = (h >> 10) & 31, f = h & 1023;
+  if (e === 0) return s * 6.103515625e-5 * (f / 1024);
+  if (e === 31) return f ? NaN : s * Infinity;
+  return s * Math.pow(2, e - 15) * (1 + f / 1024);
+}
+
+/* Turn one parsed part into plain arrays: positions, normals, indices and the vertex-color byte offsets. */
+function buildPart(buf, mesh, p, i){
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), n = p.nVtx;
+  const find = v => { for (const l of p.lists) if (v in l.fields) return l; return null; };
+  const pl = find(VAR_POSITION), nl = find(VAR_NORMAL), cl = find(VAR_COLOR0);
+  const part = {i, n, nIdx:p.nIdx, tris:p.nIdx / 3};
+  const pos = new Float32Array(n * 3);
+  if (pl){
+    const f = pl.fields[VAR_POSITION];
+    for (let v = 0; v < n; v++){
+      const b = pl.dataOff + (p.offVtx + v) * pl.stride + f.off;
+      if (f.type === 3 || f.type === 4){ pos[3*v] = dv.getFloat32(b, true); pos[3*v+1] = dv.getFloat32(b+4, true); pos[3*v+2] = dv.getFloat32(b+8, true); }
+      else if (f.type === 6){ pos[3*v] = halfToFloat(dv.getUint16(b, true)); pos[3*v+1] = halfToFloat(dv.getUint16(b+2, true)); pos[3*v+2] = halfToFloat(dv.getUint16(b+4, true)); }
+    }
+  }
+  const idx = new Uint32Array(p.nIdx);
+  for (let k = 0; k < p.nIdx; k++) idx[k] = p.il[p.offIdx + k];
+  let nrm = null;
+  if (nl){
+    nrm = new Float32Array(n * 3);
+    const f = nl.fields[VAR_NORMAL];
+    for (let v = 0; v < n; v++){
+      const b = nl.dataOff + (p.offVtx + v) * nl.stride + f.off;
+      let x, y, z;
+      if (f.type === 8){ x = (u8[b]-127)/127; y = (u8[b+1]-127)/127; z = (u8[b+2]-127)/127; }
+      else if (f.type === 3){ x = dv.getFloat32(b,true); y = dv.getFloat32(b+4,true); z = dv.getFloat32(b+8,true); }
+      else if (f.type === 6){ x = halfToFloat(dv.getUint16(b,true)); y = halfToFloat(dv.getUint16(b+2,true)); z = halfToFloat(dv.getUint16(b+4,true)); }
+      else { x = 0; y = 1; z = 0; }
+      const L = Math.hypot(x, y, z);
+      if (L < 1e-4){ nrm = null; break; }
+      nrm[3*v] = x / L; nrm[3*v+1] = y / L; nrm[3*v+2] = z / L;
+    }
+  }
+  if (!nrm) nrm = smoothNormals(pos, idx);
+  part.pos = pos; part.nrm = nrm; part.idx = idx;
+  // bounds
+  const mn = [Infinity,Infinity,Infinity], mx = [-Infinity,-Infinity,-Infinity];
+  for (let v = 0; v < n; v++) for (let a = 0; a < 3; a++){ const c = pos[3*v+a]; if (c < mn[a]) mn[a] = c; if (c > mx[a]) mx[a] = c; }
+  part.min = mn; part.max = mx;
+  // vertex colors: file order is B,G,R,A
+  part.hasColor = !!(cl && cl.fields[VAR_COLOR0].type === 9);
+  if (part.hasColor){
+    const f = cl.fields[VAR_COLOR0];
+    part.colBase = cl.dataOff + p.offVtx * cl.stride + f.off;
+    part.colStride = cl.stride;
+    const keys = new Uint32Array(n);
+    for (let v = 0; v < n; v++){
+      const b = part.colBase + v * cl.stride;
+      keys[v] = (u8[b+2] << 16) | (u8[b+1] << 8) | u8[b];
+    }
+    part.keys = keys;
+  }
+  return part;
+}
+function smoothNormals(pos, idx){
+  const n = pos.length / 3, out = new Float32Array(n * 3);
+  for (let t = 0; t < idx.length; t += 3){
+    const a = idx[t]*3, b = idx[t+1]*3, c = idx[t+2]*3;
+    const ux = pos[b]-pos[a], uy = pos[b+1]-pos[a+1], uz = pos[b+2]-pos[a+2];
+    const vx = pos[c]-pos[a], vy = pos[c+1]-pos[a+1], vz = pos[c+2]-pos[a+2];
+    const nx = uy*vz-uz*vy, ny = uz*vx-ux*vz, nz = ux*vy-uy*vx;
+    for (const q of [a,b,c]){ out[q] += nx; out[q+1] += ny; out[q+2] += nz; }
+  }
+  for (let v = 0; v < n; v++){
+    const L = Math.hypot(out[3*v], out[3*v+1], out[3*v+2]) || 1;
+    out[3*v] /= L; out[3*v+1] /= L; out[3*v+2] /= L;
+  }
+  return out;
+}
+
+/* ====================================================================
+   Zip writer (store only). The viewer only lets a page save certain file types, so the patched GHG leaves as a .zip.
+   ==================================================================== */
+const CRC_TABLE = (()=>{ const t = new Uint32Array(256); for (let n = 0; n < 256; n++){ let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8){ let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_TABLE[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(name, data){
+  const nm = new TextEncoder().encode(name), crc = crc32(data), size = data.length;
+  const d = new Date(), time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  const lh = new DataView(new ArrayBuffer(30));
+  lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+  lh.setUint16(10, time, true); lh.setUint16(12, date, true); lh.setUint32(14, crc, true);
+  lh.setUint32(18, size, true); lh.setUint32(22, size, true); lh.setUint16(26, nm.length, true); lh.setUint16(28, 0, true);
+  const cd = new DataView(new ArrayBuffer(46));
+  cd.setUint32(0, 0x02014b50, true); cd.setUint16(4, 20, true); cd.setUint16(6, 20, true); cd.setUint16(8, 0x0800, true); cd.setUint16(10, 0, true);
+  cd.setUint16(12, time, true); cd.setUint16(14, date, true); cd.setUint32(16, crc, true);
+  cd.setUint32(20, size, true); cd.setUint32(24, size, true); cd.setUint16(28, nm.length, true);
+  const cdOff = 30 + nm.length + size, cdSize = 46 + nm.length;
+  const eo = new DataView(new ArrayBuffer(22));
+  eo.setUint32(0, 0x06054b50, true); eo.setUint16(8, 1, true); eo.setUint16(10, 1, true); eo.setUint32(12, cdSize, true); eo.setUint32(16, cdOff, true);
+  const out = new Uint8Array(cdOff + cdSize + 22);
+  out.set(new Uint8Array(lh.buffer), 0); out.set(nm, 30); out.set(data, 30 + nm.length);
+  out.set(new Uint8Array(cd.buffer), cdOff); out.set(nm, cdOff + 46); out.set(new Uint8Array(eo.buffer), cdOff + cdSize);
+  return out;
+}
+
+/* ====================================================================
+   Tiny WebGL2 renderer
+   ==================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+const fmt = n => n.toLocaleString('en-US');
+const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+const parseHex = s => { const m = /^#?([0-9a-f]{6})$/i.exec(String(s).trim()); if (!m) return null; const n = parseInt(m[1], 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const css = c => 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+const keyToRgb = k => [k >> 16 & 255, k >> 8 & 255, k & 255];
+
+const canvas = $('#gl');
+const gl = canvas.getContext('webgl2', {antialias:true, alpha:false});
+function mkProgram(vs, fs, binds){
+  const p = gl.createProgram();
+  for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]){
+    const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  for (const k in binds) gl.bindAttribLocation(p, binds[k], k);
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+let progMesh, progLine, uMesh, uLine;
+if (gl){
+  progMesh = mkProgram(`#version 300 es
+in vec3 aPos; in vec3 aNrm; in vec4 aCol;
+uniform mat4 uVP; uniform mat4 uView;
+out vec3 vN; out vec4 vC; out vec3 vV;
+void main(){ vec4 vp = uView * vec4(aPos, 1.0); vV = vp.xyz; vN = mat3(uView) * aNrm; vC = aCol; gl_Position = uVP * vec4(aPos, 1.0); }`,
+`#version 300 es
+precision highp float;
+in vec3 vN; in vec4 vC; in vec3 vV;
+uniform vec4 uHi; uniform float uLit; out vec4 o;
+void main(){
+  vec3 n = normalize(vN); vec3 v = normalize(-vV);
+  if (dot(n, v) < 0.0) n = -n;
+  float key = max(dot(n, normalize(vec3(-0.35, 0.65, 0.7))), 0.0);
+  float fill = max(dot(n, normalize(vec3(0.6, -0.2, 0.5))), 0.0);
+  float head = max(dot(n, v), 0.0);
+  float l = 0.30 + 0.42 * key + 0.14 * fill + 0.22 * head;
+  vec3 c = mix(vC.rgb, vC.rgb * l * 1.12, uLit);
+  c = mix(c, uHi.rgb, uHi.a);
+  o = vec4(c, 1.0);
+}`, {aPos:0, aNrm:1, aCol:2});
+  progLine = mkProgram(`#version 300 es
+in vec3 aPos; uniform mat4 uVP; void main(){ gl_Position = uVP * vec4(aPos, 1.0); }`,
+`#version 300 es
+precision mediump float; uniform vec4 uColor; out vec4 o; void main(){ o = uColor; }`, {aPos:0});
+  uMesh = {vp:gl.getUniformLocation(progMesh,'uVP'), view:gl.getUniformLocation(progMesh,'uView'), hi:gl.getUniformLocation(progMesh,'uHi'), lit:gl.getUniformLocation(progMesh,'uLit')};
+  uLine = {vp:gl.getUniformLocation(progLine,'uVP'), color:gl.getUniformLocation(progLine,'uColor')};
+}
+
+/* mat4 helpers (column-major) */
+function mMul(a, b){ const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++){ let s = 0; for (let k = 0; k < 4; k++) s += a[k*4+r] * b[c*4+k]; o[c*4+r] = s; } return o; }
+function mPersp(fovy, asp, n, f){ const t = 1 / Math.tan(fovy / 2), o = new Float32Array(16); o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o; }
+function sub(a, b){ return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+function cross(a, b){ return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+function norm(a){ const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; }
+function dot(a, b){ return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+function mLook(e, c, up){
+  const f = norm(sub(c, e)), s = norm(cross(f, up)), u = cross(s, f), o = new Float32Array(16);
+  o[0] = s[0]; o[4] = s[1]; o[8] = s[2]; o[1] = u[0]; o[5] = u[1]; o[9] = u[2]; o[2] = -f[0]; o[6] = -f[1]; o[10] = -f[2];
+  o[12] = -dot(s, e); o[13] = -dot(u, e); o[14] = dot(f, e); o[15] = 1; return o;
+}
+
+/* ====================================================================
+   App state
+   ==================================================================== */
+const S = {
+  buf:null, name:'', parts:[], pal:[], glob:[], ov:new Map(), scope:'all', sel:-1, active:0,
+  mode:'select', target:'conn', brush:[200,16,16], undo:[],
+  lit:true, mesh:null, grid:null, center:[0,0,0], radius:1,
+  cam:{theta:0.7, phi:1.2, r:5, target:[0,0,0]}, fov:0.75
+};
+const FOCAL = {fovy:0.75};
+const PRESETS = [['Red',[200,16,16]], ['Orange',[235,110,0]], ['Yellow',[250,200,12]], ['Green',[26,140,66]], ['Blue',[18,78,200]], ['Black',[20,20,20]], ['White',[244,244,244]]];
+
+function effective(partI, pi){
+  const o = S.ov.get(partI);
+  if (o && o[pi]) return o[pi];
+  return S.glob[pi] || S.pal[pi].rgb;
+}
+const sameRgb = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+
+/* ---------- theme colours for the canvas ---------- */
+function themeVar(n){ return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function themeRgb(n, fallback){ const c = parseHex(themeVar(n)); return c ? c.map(v => v / 255) : fallback; }
+function applyTheme(){
+  if (!gl) return;
+  const bg = themeRgb('--canvas', [.87,.89,.91]); gl.clearColor(bg[0], bg[1], bg[2], 1);
+  invalidate();
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
+new MutationObserver(applyTheme).observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
+
+/* ---------- GPU resources ---------- */
+function freeGpu(){
+  for (const p of S.parts){ if (p.vao){ gl.deleteVertexArray(p.vao); gl.deleteBuffer(p.bPos); gl.deleteBuffer(p.bNrm); gl.deleteBuffer(p.bCol); gl.deleteBuffer(p.bIdx); } }
+  if (S.grid){ gl.deleteVertexArray(S.grid.vao); gl.deleteBuffer(S.grid.buf); S.grid = null; }
+}
+function uploadPart(p){
+  p.vao = gl.createVertexArray(); gl.bindVertexArray(p.vao);
+  const mk = (data, loc, size, type, normalized, usage) => {
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, usage || gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, type, normalized, 0, 0); return b;
+  };
+  p.bPos = mk(p.pos, 0, 3, gl.FLOAT, false);
+  p.bNrm = mk(p.nrm, 1, 3, gl.FLOAT, false);
+  p.bCol = mk(p.col, 2, 4, gl.UNSIGNED_BYTE, true, gl.DYNAMIC_DRAW);
+  p.bIdx = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, p.bIdx); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, p.idx, gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+}
+function repaint(p){
+  if (!p.hasColor) return;
+  const lut = new Uint8Array(S.pal.length * 3);
+  for (let k = 0; k < S.pal.length; k++){ const c = effective(p.i, k); lut[3*k] = c[0]; lut[3*k+1] = c[1]; lut[3*k+2] = c[2]; }
+  const col = p.col, pal = p.pal;
+  for (let v = 0; v < p.n; v++){ const q = pal[v] * 3, d = v * 4; col[d] = lut[q]; col[d+1] = lut[q+1]; col[d+2] = lut[q+2]; }
+  if (p.vm){ const vc = p.vc, vm = p.vm; for (let v = 0; v < p.n; v++) if (vm[v]){ const d = v * 4, q = v * 3; col[d] = vc[q]; col[d+1] = vc[q+1]; col[d+2] = vc[q+2]; } }
+  gl.bindBuffer(gl.ARRAY_BUFFER, p.bCol); gl.bufferSubData(gl.ARRAY_BUFFER, 0, col);
+  invalidate();
+}
+
+/* ---------- camera + drawing ---------- */
+function camBasis(){
+  const c = S.cam, sp = Math.sin(c.phi);
+  const eye = [c.target[0] + c.r * sp * Math.sin(c.theta), c.target[1] + c.r * Math.cos(c.phi), c.target[2] + c.r * sp * Math.cos(c.theta)];
+  const f = norm(sub(c.target, eye)), s = norm(cross(f, [0,1,0])), u = cross(s, f);
+  return {eye, f, s, u};
+}
+let queued = false;
+function invalidate(){ if (queued || !gl) return; queued = true; requestAnimationFrame(() => { queued = false; draw(); }); }
+function draw(){
+  if (!gl) return;
+  const w = canvas.width, h = canvas.height; if (!w || !h) return;
+  gl.viewport(0, 0, w, h);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if (!S.parts.length) return;
+  gl.enable(gl.DEPTH_TEST);
+  const {eye} = camBasis();
+  const near = Math.max(S.cam.r * 0.02, 0.01), far = S.cam.r + S.radius * 8;
+  const view = mLook(eye, S.cam.target, [0,1,0]), vp = mMul(mPersp(FOCAL.fovy, w / h, near, far), view);
+  if (S.grid){
+    gl.useProgram(progLine); gl.uniformMatrix4fv(uLine.vp, false, vp);
+    const g = themeRgb('--grid', [.7,.75,.8]); gl.uniform4f(uLine.color, g[0], g[1], g[2], 1);
+    gl.bindVertexArray(S.grid.vao); gl.drawArrays(gl.LINES, 0, S.grid.count);
+  }
+  gl.useProgram(progMesh); gl.uniformMatrix4fv(uMesh.vp, false, vp); gl.uniformMatrix4fv(uMesh.view, false, view); gl.uniform1f(uMesh.lit, S.lit ? 1 : 0);
+  const ac = themeRgb('--accent', [.8,.2,.1]);
+  for (const p of S.parts){
+    if (!p.visible) continue;
+    if (p.i === S.sel) gl.uniform4f(uMesh.hi, ac[0], ac[1], ac[2], 0.30); else gl.uniform4f(uMesh.hi, 0, 0, 0, 0);
+    gl.bindVertexArray(p.vao); gl.drawElements(gl.TRIANGLES, p.nIdx, gl.UNSIGNED_INT, 0);
+  }
+  gl.bindVertexArray(null);
+}
+function resize(){
+  const st = $('#stage'), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(1, Math.round(st.clientWidth * dpr)), h = Math.max(1, Math.round(st.clientHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
+  invalidate();
+}
+new ResizeObserver(resize).observe($('#stage'));
+
+function fitCamera(){
+  const mn = [Infinity,Infinity,Infinity], mx = [-Infinity,-Infinity,-Infinity];
+  for (const p of S.parts){ if (!p.visible) continue; for (let a = 0; a < 3; a++){ mn[a] = Math.min(mn[a], p.min[a]); mx[a] = Math.max(mx[a], p.max[a]); } }
+  if (!isFinite(mn[0])){ for (const p of S.parts) for (let a = 0; a < 3; a++){ mn[a] = Math.min(mn[a], p.min[a]); mx[a] = Math.max(mx[a], p.max[a]); } }
+  S.center = [(mn[0]+mx[0])/2, (mn[1]+mx[1])/2, (mn[2]+mx[2])/2];
+  S.radius = Math.max(0.01, Math.hypot(mx[0]-mn[0], mx[1]-mn[1], mx[2]-mn[2]) / 2);
+  S.bounds = {mn, mx};
+  setView('iso');
+  buildGrid();
+}
+function setView(name){
+  const c = S.cam; c.target = S.center.slice();
+  c.r = S.radius / Math.sin(FOCAL.fovy / 2) * 1.05;
+  if (name === 'iso'){ c.theta = 0.75; c.phi = 1.15; }
+  if (name === 'front'){ c.theta = 0; c.phi = Math.PI / 2; }
+  if (name === 'side'){ c.theta = Math.PI / 2; c.phi = Math.PI / 2; }
+  if (name === 'top'){ c.theta = 0; c.phi = 0.02; }
+  invalidate();
+}
+function buildGrid(){
+  if (!gl || !S.bounds) return;
+  const {mn, mx} = S.bounds, step = 0.5, y = mn[1] - 0.02;
+  const x0 = Math.floor((mn[0] - 0.5) / step) * step, x1 = Math.ceil((mx[0] + 0.5) / step) * step;
+  const z0 = Math.floor((mn[2] - 0.5) / step) * step, z1 = Math.ceil((mx[2] + 0.5) / step) * step;
+  const v = [];
+  for (let x = x0; x <= x1 + 1e-6; x += step) v.push(x, y, z0, x, y, z1);
+  for (let z = z0; z <= z1 + 1e-6; z += step) v.push(x0, y, z, x1, y, z);
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.bindVertexArray(null);
+  S.grid = {vao, buf, count:v.length / 3};
+}
+
+/* ---------- pointer controls ---------- */
+const ptrs = new Map(); let downInfo = null, pinch = null;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  if (ptrs.size === 1) downInfo = {x:e.clientX, y:e.clientY, moved:false, pan:e.button === 2 || e.shiftKey};
+  else { downInfo && (downInfo.moved = true); const [a, b] = [...ptrs.values()]; pinch = {d:Math.hypot(a.x-b.x, a.y-b.y), cx:(a.x+b.x)/2, cy:(a.y+b.y)/2}; }
+});
+canvas.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (ptrs.size === 1){
+    if (downInfo && Math.hypot(e.clientX - downInfo.x, e.clientY - downInfo.y) > 4) downInfo.moved = true;
+    if (downInfo && downInfo.pan) panCam(dx, dy); else { S.cam.theta -= dx * 0.008; S.cam.phi = Math.min(Math.PI - 0.02, Math.max(0.02, S.cam.phi - dy * 0.008)); }
+    invalidate();
+  } else if (ptrs.size === 2 && pinch){
+    const [a, b] = [...ptrs.values()], d = Math.hypot(a.x-b.x, a.y-b.y), cx = (a.x+b.x)/2, cy = (a.y+b.y)/2;
+    S.cam.r = Math.min(S.radius * 40, Math.max(S.radius * 0.1, S.cam.r * pinch.d / Math.max(d, 1)));
+    panCam(cx - pinch.cx, cy - pinch.cy); pinch = {d, cx, cy}; invalidate();
+  }
+});
+function endPtr(e){
+  const had = ptrs.has(e.pointerId); ptrs.delete(e.pointerId);
+  if (had && ptrs.size === 0 && downInfo && !downInfo.moved && e.type === 'pointerup') pickAt(e.clientX, e.clientY);
+  if (ptrs.size < 2) pinch = null;
+  if (ptrs.size === 0) downInfo = null;
+}
+canvas.addEventListener('pointerup', endPtr); canvas.addEventListener('pointercancel', endPtr);
+canvas.addEventListener('wheel', e => { e.preventDefault(); S.cam.r = Math.min(S.radius * 40, Math.max(S.radius * 0.1, S.cam.r * Math.exp(e.deltaY * 0.0012))); invalidate(); }, {passive:false});
+function panCam(dx, dy){
+  const {s, u} = camBasis(), k = 2 * S.cam.r * Math.tan(FOCAL.fovy / 2) / canvas.clientHeight;
+  for (let a = 0; a < 3; a++) S.cam.target[a] += (-s[a] * dx + u[a] * dy) * k;
+}
+
+/* ---------- picking (CPU ray cast) ---------- */
+function rayBox(o, d, mn, mx){
+  let t0 = 0, t1 = Infinity;
+  for (let a = 0; a < 3; a++){
+    if (Math.abs(d[a]) < 1e-9){ if (o[a] < mn[a] || o[a] > mx[a]) return false; continue; }
+    let a0 = (mn[a] - o[a]) / d[a], a1 = (mx[a] - o[a]) / d[a]; if (a0 > a1) [a0, a1] = [a1, a0];
+    t0 = Math.max(t0, a0); t1 = Math.min(t1, a1); if (t0 > t1) return false;
+  }
+  return true;
+}
+function castRay(cx, cy){
+  if (!S.parts.length) return null;
+  const r = canvas.getBoundingClientRect(), nx = ((cx - r.left) / r.width) * 2 - 1, ny = -(((cy - r.top) / r.height) * 2 - 1);
+  const {eye, f, s, u} = camBasis(), th = Math.tan(FOCAL.fovy / 2), asp = r.width / r.height;
+  const dir = norm([f[0] + s[0]*nx*th*asp + u[0]*ny*th, f[1] + s[1]*nx*th*asp + u[1]*ny*th, f[2] + s[2]*nx*th*asp + u[2]*ny*th]);
+  let best = Infinity, hit = null;
+  for (const p of S.parts){
+    if (!p.visible || !rayBox(eye, dir, p.min, p.max)) continue;
+    const P = p.pos, I = p.idx;
+    for (let t = 0; t < I.length; t += 3){
+      const a = I[t]*3, b = I[t+1]*3, c = I[t+2]*3;
+      const e1x = P[b]-P[a], e1y = P[b+1]-P[a+1], e1z = P[b+2]-P[a+2], e2x = P[c]-P[a], e2y = P[c+1]-P[a+1], e2z = P[c+2]-P[a+2];
+      const px = dir[1]*e2z - dir[2]*e2y, py = dir[2]*e2x - dir[0]*e2z, pz = dir[0]*e2y - dir[1]*e2x;
+      const det = e1x*px + e1y*py + e1z*pz; if (Math.abs(det) < 1e-12) continue;
+      const inv = 1 / det, tx = eye[0]-P[a], ty = eye[1]-P[a+1], tz = eye[2]-P[a+2];
+      const uu = (tx*px + ty*py + tz*pz) * inv; if (uu < 0 || uu > 1) continue;
+      const qx = ty*e1z - tz*e1y, qy = tz*e1x - tx*e1z, qz = tx*e1y - ty*e1x;
+      const vv = (dir[0]*qx + dir[1]*qy + dir[2]*qz) * inv; if (vv < 0 || uu + vv > 1) continue;
+      const tt = (e2x*qx + e2y*qy + e2z*qz) * inv;
+      if (tt > 0 && tt < best){ best = tt; hit = {p, tri:t / 3, u:uu, v:vv}; }
+    }
+  }
+  return hit;
+}
+function pickAt(cx, cy){
+  const h = castRay(cx, cy);
+  if (S.mode === 'paint') paintHit(h); else selectPart(h ? h.p.i : -1);
+}
+
+/* ====================================================================
+   Binary FBX 7.4 writer (one mesh per part, current vertex colors as a color layer)
+   ==================================================================== */
+class BW {
+  constructor(){ this.b = new Uint8Array(1 << 20); this.dv = new DataView(this.b.buffer); this.n = 0; }
+  need(k){ if (this.n + k <= this.b.length) return; let m = this.b.length; while (m < this.n + k) m *= 2; const nb = new Uint8Array(m); nb.set(this.b); this.b = nb; this.dv = new DataView(nb.buffer); }
+  u8(v){ this.need(1); this.b[this.n++] = v; }
+  u32(v){ this.need(4); this.dv.setUint32(this.n, v, true); this.n += 4; }
+  i32(v){ this.need(4); this.dv.setInt32(this.n, v, true); this.n += 4; }
+  i64(v){ this.need(8); this.dv.setBigInt64(this.n, BigInt(v), true); this.n += 8; }
+  f64(v){ this.need(8); this.dv.setFloat64(this.n, v, true); this.n += 8; }
+  bytes(a){ this.need(a.length); this.b.set(a, this.n); this.n += a.length; }
+  str(t){ this.bytes(new TextEncoder().encode(t)); }
+}
+const fbx = {
+  I:v => ({t:'I', v}), L:v => ({t:'L', v}), D:v => ({t:'D', v}), S:v => ({t:'S', v}),
+  d:v => ({t:'d', v}), i:v => ({t:'i', v})
+};
+function fbxNode(w, name, props, children){
+  const start = w.n; w.u32(0); w.u32(props.length); const lenAt = w.n; w.u32(0);
+  const nm = new TextEncoder().encode(name); w.u8(nm.length); w.bytes(nm);
+  const pStart = w.n;
+  for (const p of props){
+    w.u8(p.t.charCodeAt(0));
+    if (p.t === 'I') w.i32(p.v);
+    else if (p.t === 'L') w.i64(p.v);
+    else if (p.t === 'D') w.f64(p.v);
+    else if (p.t === 'S'){ const e = new TextEncoder().encode(p.v); w.u32(e.length); w.bytes(e); }
+    else if (p.t === 'd'){ w.u32(p.v.length); w.u32(0); w.u32(p.v.length * 8); for (let k = 0; k < p.v.length; k++) w.f64(p.v[k]); }
+    else if (p.t === 'i'){ w.u32(p.v.length); w.u32(0); w.u32(p.v.length * 4); for (let k = 0; k < p.v.length; k++) w.i32(p.v[k]); }
+  }
+  w.dv.setUint32(lenAt, w.n - pStart, true);
+  if (children && children.length){ for (const c of children) c(w); w.need(13); for (let k = 0; k < 13; k++) w.u8(0); }
+  w.dv.setUint32(start, w.n, true);
+}
+const N = (name, props, children) => w => fbxNode(w, name, props || [], children);
+const P70 = (...rows) => N('Properties70', [], rows.map(r => N('P', r.map(x => typeof x === 'number' ? fbx.I(x) : fbx.S(x)))));
+function buildFBX(parts, srcName){
+  const w = new BW();
+  w.str('Kaydara FBX Binary  '); w.u8(0); w.u8(0x1a); w.u8(0); w.u32(7400);
+  const objs = [], conns = [];
+  let id = 100000;
+  for (const p of parts){
+    const gid = id++, mid = id++, nm = 'part_' + pad4(p.i);
+    const n = p.n, verts = new Float64Array(n * 3), nrm = new Float64Array(n * 3), col = new Float64Array(n * 4);
+    for (let k = 0; k < n * 3; k++){ verts[k] = p.pos[k]; nrm[k] = p.nrm[k]; }
+    for (let v = 0; v < n; v++){ col[4*v] = p.col[4*v] / 255; col[4*v+1] = p.col[4*v+1] / 255; col[4*v+2] = p.col[4*v+2] / 255; col[4*v+3] = 1; }
+    const idx = new Int32Array(p.idx.length);
+    for (let k = 0; k < idx.length; k += 3){ idx[k] = p.idx[k]; idx[k+1] = p.idx[k+1]; idx[k+2] = -p.idx[k+2] - 1; }
+    objs.push(N('Geometry', [fbx.L(gid), fbx.S(nm + '\u0000\u0001Geometry'), fbx.S('Mesh')], [
+      N('Properties70'), N('GeometryVersion', [fbx.I(124)]),
+      N('Vertices', [fbx.d(verts)]), N('PolygonVertexIndex', [fbx.i(idx)]),
+      N('LayerElementNormal', [fbx.I(0)], [N('Version', [fbx.I(101)]), N('Name', [fbx.S('')]), N('MappingInformationType', [fbx.S('ByVertice')]), N('ReferenceInformationType', [fbx.S('Direct')]), N('Normals', [fbx.d(nrm)])]),
+      N('LayerElementColor', [fbx.I(0)], [N('Version', [fbx.I(101)]), N('Name', [fbx.S('Col')]), N('MappingInformationType', [fbx.S('ByVertice')]), N('ReferenceInformationType', [fbx.S('Direct')]), N('Colors', [fbx.d(col)])]),
+      N('Layer', [fbx.I(0)], [N('Version', [fbx.I(100)]),
+        N('LayerElement', [], [N('Type', [fbx.S('LayerElementNormal')]), N('TypedIndex', [fbx.I(0)])]),
+        N('LayerElement', [], [N('Type', [fbx.S('LayerElementColor')]), N('TypedIndex', [fbx.I(0)])])])
+    ]));
+    objs.push(N('Model', [fbx.L(mid), fbx.S(nm + '\u0000\u0001Model'), fbx.S('Mesh')], [
+      N('Version', [fbx.I(232)]), N('Properties70'),
+      N('Shading', [fbx.I(1)]), N('Culling', [fbx.S('CullingOff')])
+    ]));
+    conns.push([mid, 0], [gid, mid]);
+  }
+  fbxNode(w, 'FBXHeaderExtension', [], [N('FBXHeaderVersion', [fbx.I(1003)]), N('FBXVersion', [fbx.I(7400)]),
+    N('Creator', [fbx.S('GHG Vertex Painter (' + srcName + ')')])]);
+  fbxNode(w, 'GlobalSettings', [], [N('Version', [fbx.I(1000)]), P70(['UpAxis', 'int', 'Integer', '', 1], ['UpAxisSign', 'int', 'Integer', '', 1], ['FrontAxis', 'int', 'Integer', '', 2], ['FrontAxisSign', 'int', 'Integer', '', 1], ['CoordAxis', 'int', 'Integer', '', 0], ['CoordAxisSign', 'int', 'Integer', '', 1])]);
+  fbxNode(w, 'Definitions', [], [N('Version', [fbx.I(100)]), N('Count', [fbx.I(objs.length + 1)])]);
+  fbxNode(w, 'Objects', [], objs);
+  fbxNode(w, 'Connections', [], conns.map(([c, pr]) => N('C', [fbx.S('OO'), fbx.L(c), fbx.L(pr)])));
+  w.need(13); for (let k = 0; k < 13; k++) w.u8(0);
+  return w.b.slice(0, w.n);
+}
+async function exportFbx(){
+  const msg = $('#saveMsg'), btn = $('#fbxBtn');
+  const parts = S.parts.filter(p => p.visible);
+  if (!parts.length){ msg.className = 'msg err'; msg.textContent = 'No parts are shown. Tick at least one part first.'; return; }
+  btn.disabled = true; msg.className = 'msg'; msg.textContent = 'Building FBX…';
+  await new Promise(r => setTimeout(r, 20));
+  try {
+    const data = buildFBX(parts, S.name), base = S.name.replace(/\.[^.]*$/, '');
+    if (window.REOMP){   // inside the Mod Manager: a save dialog
+      const where = await REOMP.save(base + '.fbx', data);
+      msg.className = where ? 'msg ok' : 'msg'; msg.textContent = where ? where + ' (' + parts.length + ' parts).' : 'Not saved.';
+      return;
+    }
+    let dl = null;
+    try { dl = (window.claude && window.claude.use) ? await window.claude.use('downloads') : null; } catch (e){ dl = null; }
+    if (dl){
+      await dl.save({filename: base + '_fbx.zip', data: new Blob([makeZip(base + '.fbx', data)])});
+      msg.className = 'msg ok'; msg.textContent = 'Saved a zip with ' + base + '.fbx inside (' + parts.length + ' parts). Unzip it, then File > Import > FBX in Blender.';
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], {type:'application/octet-stream'})); a.download = base + '.fbx'; document.body.append(a); a.click(); a.remove();
+      msg.className = 'msg ok'; msg.textContent = 'Saved ' + base + '.fbx (' + parts.length + ' parts).';
+    }
+  } catch (e){
+    msg.className = 'msg err'; msg.textContent = (e && e.code === 'declined') ? 'Export cancelled.' : 'Could not export: ' + ((e && e.message) || 'the viewer refused the download') + '.';
+  } finally { btn.disabled = false; }
+}
+
+/* ====================================================================
+   Manual painting: single vertex, connected same-color region, or a whole piece
+   ==================================================================== */
+// Vertices that share a position (UV/normal seams) are welded so "connected" follows the real surface.
+function topo(p){
+  if (p.topo) return p.topo;
+  const n = p.n, P = p.pos, q = Math.max(S.radius * 1e-5, 1e-7), map = new Map(), canon = new Int32Array(n), members = [];
+  for (let v = 0; v < n; v++){
+    const key = Math.round(P[3*v] / q) + ',' + Math.round(P[3*v+1] / q) + ',' + Math.round(P[3*v+2] / q);
+    let c = map.get(key); if (c === undefined){ c = members.length; map.set(key, c); members.push([]); }
+    canon[v] = c; members[c].push(v);
+  }
+  const adj = members.map(() => []), I = p.idx;
+  for (let t = 0; t < I.length; t += 3){
+    const a = canon[I[t]], b = canon[I[t+1]], c = canon[I[t+2]];
+    if (a !== b){ adj[a].push(b); adj[b].push(a); }
+    if (b !== c){ adj[b].push(c); adj[c].push(b); }
+    if (c !== a){ adj[c].push(a); adj[a].push(c); }
+  }
+  return (p.topo = {canon, members, adj});
+}
+function sameCol(p, a, b){ const c = p.col; return c[4*a] === c[4*b] && c[4*a+1] === c[4*b+1] && c[4*a+2] === c[4*b+2]; }
+/* Which vertices a click affects. mode: 'vertex' | 'conn' | 'piece' */
+function targetVertices(p, v, mode){
+  if (mode === 'vertex') return [v];
+  const T = topo(p), seed = T.canon[v], seen = new Uint8Array(T.members.length), stack = [seed], out = [];
+  seen[seed] = 1;
+  while (stack.length){
+    const c = stack.pop();
+    for (const m of T.members[c]) out.push(m);
+    for (const d of T.adj[c]){
+      if (seen[d]) continue;
+      if (mode === 'conn' && !T.members[d].some(m => sameCol(p, m, v))) continue;
+      seen[d] = 1; stack.push(d);
+    }
+  }
+  return out;
+}
+function paintVertices(p, verts, rgb){
+  if (!p.vm){ p.vm = new Uint8Array(p.n); p.vc = new Uint8Array(p.n * 3); }
+  const prevMask = new Uint8Array(verts.length), prevCol = new Uint8Array(verts.length * 3);
+  verts.forEach((v, k) => { prevMask[k] = p.vm[v]; prevCol[3*k] = p.vc[3*v]; prevCol[3*k+1] = p.vc[3*v+1]; prevCol[3*k+2] = p.vc[3*v+2]; });
+  S.undo.push({p, verts, prevMask, prevCol}); if (S.undo.length > 200) S.undo.shift();
+  for (const v of verts){ p.vm[v] = 1; p.vc[3*v] = rgb[0]; p.vc[3*v+1] = rgb[1]; p.vc[3*v+2] = rgb[2]; }
+  repaint(p); afterPaint();
+}
+function undoPaint(){
+  const u = S.undo.pop(); if (!u) return;
+  u.verts.forEach((v, k) => { u.p.vm[v] = u.prevMask[k]; u.p.vc[3*v] = u.prevCol[3*k]; u.p.vc[3*v+1] = u.prevCol[3*k+1]; u.p.vc[3*v+2] = u.prevCol[3*k+2]; });
+  repaint(u.p); afterPaint();
+}
+function clearManual(){
+  for (const p of S.parts) if (p.vm){ p.vm.fill(0); repaint(p); }
+  S.undo = []; afterPaint();
+}
+function manualCount(){ let n = 0; for (const p of S.parts) if (p.vm) for (let v = 0; v < p.n; v++) n += p.vm[v]; return n; }
+function afterPaint(){ $('#undoBtn').disabled = !S.undo.length; scheduleSwatches(); updateSaveInfo(); }
+function paintHit(h){
+  if (!h) return;
+  const p = h.p;
+  if (!p.hasColor){ const m = $('#saveMsg'); m.className = 'msg err'; m.textContent = 'Part ' + pad4(p.i) + ' has no vertex colors, so there is nothing to paint.'; return; }
+  const I = p.idx, t = h.tri * 3, w = [1 - h.u - h.v, h.u, h.v];
+  const v = I[t + (w[0] >= w[1] && w[0] >= w[2] ? 0 : w[1] >= w[2] ? 1 : 2)];
+  paintVertices(p, targetVertices(p, v, S.target), S.brush);
+}
+const TARGET_NOTES = {
+  vertex: 'Paints only the corner of the triangle nearest to your click. Edges blend into neighbors, so use it for gradients and fine detail.',
+  conn: 'Paints the touching surface that currently has the same color as the spot you clicked. This is the usual choice for one painted panel.',
+  piece: 'Paints every vertex physically joined to the spot you clicked: the whole brick or plate, whatever its colors.'
+};
+function setMode(m){
+  S.mode = m;
+  $('#modeSelect').setAttribute('aria-pressed', String(m === 'select')); $('#modePaint').setAttribute('aria-pressed', String(m === 'paint'));
+  $('#paintOpts').hidden = m !== 'paint'; $('#gl').dataset.mode = m;
+  $('#hint').textContent = m === 'paint'
+    ? 'Drag to orbit · right-drag or Shift-drag to pan · wheel to zoom · click the model to paint with the brush'
+    : 'Drag to orbit · right-drag or Shift-drag to pan · wheel to zoom · click a part to select it';
+}
+function setTarget(t){
+  S.target = t;
+  for (const [id, k] of [['tgtVertex', 'vertex'], ['tgtConn', 'conn'], ['tgtPiece', 'piece']]) $('#' + id).setAttribute('aria-pressed', String(k === t));
+  $('#tgtNote').textContent = TARGET_NOTES[t];
+}
+function setBrush(rgb){ S.brush = rgb; $('#brushPick').value = hex(rgb); if (document.activeElement !== $('#brushHex')) $('#brushHex').value = hex(rgb); }
+
+/* ====================================================================
+   Palette, parts and UI
+   ==================================================================== */
+const palEl = $('#pal'), plistEl = $('#plist');
+const pad4 = n => String(n).padStart(4, '0');
+
+function buildPalette(){
+  const counts = new Map();
+  for (const p of S.parts) if (p.hasColor) for (let v = 0; v < p.n; v++) counts.set(p.keys[v], (counts.get(p.keys[v]) || 0) + 1);
+  const keys = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a));
+  S.pal = keys.map(k => ({key:k, rgb:keyToRgb(k), count:counts.get(k)}));
+  const index = new Map(keys.map((k, i) => [k, i]));
+  for (const p of S.parts){
+    if (!p.hasColor) continue;
+    p.pal = new Uint8Array(p.n); p.palCount = new Uint32Array(S.pal.length);
+    for (let v = 0; v < p.n; v++){ const i = index.get(p.keys[v]); p.pal[v] = i; p.palCount[i]++; }
+  }
+  S.glob = new Array(S.pal.length).fill(null); S.ov = new Map(); S.active = 0;
+}
+
+function visibleChips(){
+  if (S.scope === 'part' && S.sel >= 0){
+    const p = S.parts[S.sel]; if (p.hasColor) return S.pal.map((c, i) => i).filter(i => p.palCount[i] > 0);
+  }
+  return S.pal.map((c, i) => i);
+}
+function renderPalette(){
+  palEl.textContent = '';
+  const partMode = S.scope === 'part' && S.sel >= 0, p = partMode ? S.parts[S.sel] : null;
+  for (const i of visibleChips()){
+    const c = S.pal[i], row = el('div', 'chip'); row.dataset.i = i; row.dataset.active = String(i === S.active);
+    const orig = el('button', 'orig'); orig.type = 'button'; orig.style.background = css(c.rgb); orig.title = 'Original ' + hex(c.rgb) + '. Click to make this the active chip.';
+    orig.setAttribute('aria-label', 'Select chip ' + hex(c.rgb));
+    const arrow = el('span', 'arrow', '→');
+    const nw = el('label', 'newc'); const picker = el('input'); picker.type = 'color'; picker.setAttribute('aria-label', 'New color for ' + hex(c.rgb)); nw.append(picker);
+    const hx = el('input', 'hexf'); hx.type = 'text'; hx.maxLength = 7; hx.spellcheck = false; hx.setAttribute('aria-label', 'Hex value for ' + hex(c.rgb));
+    const cnt = el('span', 'cnt', fmt(partMode ? p.palCount[i] : c.count) + ' v');
+    const rst = el('button', 'rst', '↺'); rst.type = 'button'; rst.title = 'Reset this chip'; rst.setAttribute('aria-label', 'Reset chip ' + hex(c.rgb));
+    row.append(orig, arrow, nw, hx, cnt, rst); palEl.append(row);
+    const sync = () => {
+      const cur = partMode ? effective(p.i, i) : (S.glob[i] || c.rgb);
+      nw.style.background = css(cur); picker.value = hex(cur);
+      if (document.activeElement !== hx) hx.value = hex(cur);
+      rst.hidden = sameRgb(cur, c.rgb);
+    };
+    row._sync = sync; sync();
+    orig.addEventListener('click', () => setActive(i));
+    row.addEventListener('pointerdown', () => { if (S.active !== i) setActive(i); });
+    picker.addEventListener('input', () => { const v = parseHex(picker.value); if (v) setChip(i, v, row); });
+    hx.addEventListener('input', () => { const v = parseHex(hx.value); if (v) setChip(i, v, row); });
+    hx.addEventListener('blur', () => sync());
+    rst.addEventListener('click', () => resetChip(i));
+  }
+  $('#palNote').textContent = partMode
+    ? 'Changes below apply only to part ' + pad4(S.sel) + '. Switch to All parts to recolor everywhere.'
+    : 'Each chip is one vertex color found in the file. Changing it recolors every vertex that uses it.';
+}
+function setActive(i){
+  S.active = i;
+  for (const r of palEl.children) r.dataset.active = String(Number(r.dataset.i) === i);
+}
+function usedBy(i){ return S.parts.filter(p => p.hasColor && p.palCount[i] > 0); }
+function setChip(i, rgb, row){
+  if (S.scope === 'part' && S.sel >= 0){
+    let o = S.ov.get(S.sel); if (!o){ o = {}; S.ov.set(S.sel, o); }
+    if (sameRgb(rgb, S.glob[i] || S.pal[i].rgb)) delete o[i]; else o[i] = rgb;
+    repaint(S.parts[S.sel]);
+  } else {
+    S.glob[i] = sameRgb(rgb, S.pal[i].rgb) ? null : rgb;
+    for (const p of usedBy(i)) repaint(p);
+  }
+  for (const r of palEl.children) if (r._sync && (r === row ? true : Number(r.dataset.i) === i)) r._sync();
+  const r = row || [...palEl.children].find(x => Number(x.dataset.i) === i); if (r) r._sync();
+  scheduleSwatches(); updateSaveInfo();
+}
+function resetChip(i){
+  if (S.scope === 'part' && S.sel >= 0){ const o = S.ov.get(S.sel); if (o) delete o[i]; repaint(S.parts[S.sel]); }
+  else { S.glob[i] = null; for (const p of S.parts) { const o = S.ov.get(p.i); if (o) delete o[i]; } for (const p of usedBy(i)) repaint(p); }
+  for (const r of palEl.children) r._sync && r._sync();
+  scheduleSwatches(); updateSaveInfo();
+}
+function resetAll(){
+  S.glob = new Array(S.pal.length).fill(null); S.ov = new Map();
+  for (const p of S.parts){ if (p.vm) p.vm.fill(0); repaint(p); }
+  S.undo = []; $('#undoBtn').disabled = true;
+  for (const r of palEl.children) r._sync && r._sync();
+  scheduleSwatches(); updateSaveInfo();
+}
+function modifiedInfo(){
+  let globals = 0, overrides = 0;
+  S.glob.forEach((c, i) => { if (c) globals++; });
+  S.ov.forEach(o => { overrides += Object.keys(o).length; });
+  return {globals, overrides};
+}
+function updateSaveInfo(){
+  const {globals, overrides} = modifiedInfo(), m = $('#saveMsg');
+  m.className = 'msg';
+  const man = manualCount();
+  if (!globals && !overrides && !man) m.textContent = 'No changes yet. Pick a chip and a new color, or switch the tool to Paint.';
+  else m.textContent = (man ? fmt(man) + (man === 1 ? ' vertex' : ' vertices') + ' painted by hand' + (globals || overrides ? ', ' : '.') : '') + (!globals && !overrides ? '' : globals + (globals === 1 ? ' chip' : ' chips') + ' recolored' + (overrides ? ', ' + overrides + ' per-part change' + (overrides === 1 ? '' : 's') : '') + '.');
+}
+
+/* parts list */
+let swQueued = false;
+function scheduleSwatches(){ if (swQueued) return; swQueued = true; requestAnimationFrame(() => { swQueued = false; for (const s of plistEl.querySelectorAll('i[data-p]')) s.style.background = css(effective(Number(s.dataset.p), Number(s.dataset.c))); }); }
+function renderParts(){
+  plistEl.textContent = '';
+  for (const p of S.parts){
+    const row = el('div', 'prow'); row.dataset.p = p.i; row.dataset.sel = 'false'; row.dataset.plain = p.hasColor ? '0' : '1';
+    const cb = el('input'); cb.type = 'checkbox'; cb.checked = p.visible; cb.setAttribute('aria-label', 'Show part ' + pad4(p.i));
+    const pick = el('button', 'pick'); pick.type = 'button';
+    pick.append(el('span', 'pn', pad4(p.i)), el('span', 'pv', fmt(p.n) + ' v' + (p.hasColor ? '' : ' · no color')));
+    const sw = el('span', 'sw');
+    if (p.hasColor){ let k = 0; for (let c = 0; c < S.pal.length && k < 6; c++) if (p.palCount[c] > 0){ const i = el('i'); i.dataset.p = p.i; i.dataset.c = c; i.style.background = css(effective(p.i, c)); sw.append(i); k++; } }
+    row.append(cb, pick, sw); plistEl.append(row);
+    cb.addEventListener('change', () => { p.visible = cb.checked; invalidate(); });
+    pick.addEventListener('click', () => selectPart(S.sel === p.i ? -1 : p.i));
+    row.hidden = !p.hasColor && !$('#showPlain').checked;
+    p.row = row; p.cb = cb;
+  }
+}
+function selectPart(i){
+  S.sel = i;
+  for (const p of S.parts) if (p.row) p.row.dataset.sel = String(p.i === i);
+  const scopePart = $('#scopePart'); scopePart.disabled = i < 0 || !S.parts[i] || !S.parts[i].hasColor;
+  if (scopePart.disabled && S.scope === 'part') setScope('all');
+  else if (S.scope === 'part') renderPalette();
+  renderSel(); invalidate();
+  if (i >= 0 && S.parts[i].row) S.parts[i].row.scrollIntoView({block:'nearest'});
+}
+function renderSel(){
+  const c = $('#selCard'); c.textContent = '';
+  if (S.sel < 0){ c.append(el('span', null, 'Click the model or a row to select a part. Numbers match the .obj files from the extractor.')); return; }
+  const p = S.parts[S.sel];
+  c.append(el('span', null, 'Selected'), el('b', null, 'part ' + pad4(p.i)), el('span', null, fmt(p.n) + ' vertices, ' + fmt(p.tris) + ' triangles'));
+  const solo = el('button', 'linkbtn', 'Show only this'); solo.type = 'button';
+  solo.addEventListener('click', () => { for (const q of S.parts){ q.visible = q.i === p.i; q.cb.checked = q.visible; } invalidate(); });
+  const none = el('button', 'linkbtn', 'Deselect'); none.type = 'button'; none.addEventListener('click', () => selectPart(-1));
+  c.append(solo, none);
+}
+function setScope(s){
+  S.scope = (s === 'part' && S.sel >= 0) ? 'part' : 'all';
+  $('#scopeAll').setAttribute('aria-pressed', String(S.scope === 'all')); $('#scopePart').setAttribute('aria-pressed', String(S.scope === 'part'));
+  renderPalette();
+}
+
+/* ---------- loading ---------- */
+function showError(msg){ $('#dropErr').textContent = msg; $('#drop').hidden = false; $('#busy').hidden = true; }
+async function loadFile(file){
+  $('#dropErr').textContent = ''; $('#busy').hidden = false;
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    if (!gl) throw new Error('This browser has no WebGL2, so the 3D preview cannot start.');
+    const buf = await file.arrayBuffer();
+    const mesh = parseGHG(buf);
+    if (S.parts.length) freeGpu();
+    const parts = mesh.parts.map((p, i) => buildPart(buf, mesh, p, i));
+    S.buf = buf; S.name = file.name; S.mesh = mesh; S.parts = parts; S.sel = -1; S.scope = 'all'; S.undo = []; $('#undoBtn').disabled = true;
+    buildPalette();
+    for (const p of parts){
+      p.visible = p.hasColor;
+      p.col = new Uint8Array(p.n * 4).fill(255);
+      if (p.hasColor) { /* filled by repaint after upload */ } else { for (let v = 0; v < p.n; v++){ p.col[4*v] = 150; p.col[4*v+1] = 156; p.col[4*v+2] = 164; } }
+      uploadPart(p);
+    }
+    for (const p of parts) repaint(p);
+    $('#showPlain').checked = false;
+    const colored = parts.filter(p => p.hasColor).length, plain = parts.length - colored;
+    $('#showPlainLbl').textContent = 'Also show ' + plain + ' parts without vertex colors';
+    $('#fName').textContent = file.name;
+    const totalV = new Set(mesh.parts.flatMap(p => p.lists)).size, vcount = [...new Set(mesh.parts.flatMap(p => p.lists))].reduce((a, l) => a + l.count, 0);
+    $('#fStats').replaceChildren(...[['parts', parts.length], ['with colors', colored], ['chips', S.pal.length], ['vertices', vcount]].map(([k, v]) => { const s = el('span'); const b = el('b', null, fmt(v)); s.append(b, ' ' + k); return s; }));
+    for (const id of ['fileSec', 'toolSec', 'paintSec', 'partsSec', 'saveBar', 'tools', 'hint']) $('#' + id).hidden = false;
+    $('#drop').hidden = true; $('#busy').hidden = true;
+    $('#scopeAll').setAttribute('aria-pressed', 'true'); $('#scopePart').setAttribute('aria-pressed', 'false'); $('#scopePart').disabled = true;
+    renderPalette(); renderParts(); renderSel(); updateSaveInfo();
+    fitCamera(); applyTheme(); resize();
+  } catch (e){
+    console.error(e); showError(e.message || String(e));
+    if (S.parts.length){ $('#drop').hidden = true; $('#busy').hidden = true; $('#dropErr').textContent = ''; alert_inline(e.message); }
+  }
+}
+function alert_inline(msg){ const m = $('#saveMsg'); m.className = 'msg err'; m.textContent = msg; }
+
+/* ---------- saving ---------- */
+function buildPatched(){
+  const out = new Uint8Array(S.buf.slice(0));
+  let vertsChanged = 0, partsChanged = 0;
+  for (const p of S.parts){
+    if (!p.hasColor) continue;
+    let touched = false;
+    const lut = S.pal.map((c, k) => effective(p.i, k));
+    for (let v = 0; v < p.n; v++){
+      let c = lut[p.pal[v]]; const o = S.pal[p.pal[v]].rgb;
+      if (p.vm && p.vm[v]) c = [p.vc[3*v], p.vc[3*v+1], p.vc[3*v+2]];
+      if (sameRgb(c, o)) continue;
+      const b = p.colBase + v * p.colStride;
+      out[b] = c[2]; out[b+1] = c[1]; out[b+2] = c[0];      // file order is B,G,R; alpha byte is left alone
+      vertsChanged++; touched = true;
+    }
+    if (touched) partsChanged++;
+  }
+  return {out, vertsChanged, partsChanged};
+}
+async function save(){
+  const msg = $('#saveMsg'), btn = $('#saveBtn');
+  const {out, vertsChanged, partsChanged} = buildPatched();
+  if (!vertsChanged){ msg.className = 'msg err'; msg.textContent = 'Nothing to save yet. Recolor a chip or paint something first.'; return; }
+  btn.disabled = true;
+  try {
+    const base = S.name.replace(/\.[^.]*$/, '');
+    if (window.REOMP){   // inside the Mod Manager: a save dialog, the file itself (no zip)
+      const where = await REOMP.save(S.name, out);
+      msg.className = where ? 'msg ok' : 'msg';
+      msg.textContent = where ? where + ' ' + fmt(vertsChanged) + ' vertices in ' + partsChanged + ' parts changed.' : 'Not saved.';
+      return;
+    }
+    let dl = null;
+    try { dl = (window.claude && window.claude.use) ? await window.claude.use('downloads') : null; } catch (e){ dl = null; }
+    if (dl){
+      await dl.save({filename: base + '_recolored.zip', data: new Blob([makeZip(S.name, out)])});
+      msg.className = 'msg ok'; msg.textContent = 'Saved a zip with the recolored file inside (' + fmt(vertsChanged) + ' vertices in ' + partsChanged + ' parts). Unzip it and use it in place of the original.';
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([out], {type:'application/octet-stream'})); a.download = S.name; document.body.append(a); a.click(); a.remove();
+      msg.className = 'msg ok'; msg.textContent = 'Saved ' + S.name + ' (' + fmt(vertsChanged) + ' vertices in ' + partsChanged + ' parts changed).';
+    }
+  } catch (e){
+    msg.className = 'msg err';
+    msg.textContent = (e && e.code === 'declined') ? 'Save cancelled.' : 'Could not save: ' + ((e && e.message) || 'the viewer refused the download') + '.';
+  } finally { btn.disabled = false; }
+}
+
+/* ---------- wiring ---------- */
+const fileIn = $('#file');
+$('#chooseBtn').addEventListener('click', () => fileIn.click());
+$('#openAnother').addEventListener('click', () => fileIn.click());
+fileIn.addEventListener('change', () => { if (fileIn.files[0]) loadFile(fileIn.files[0]); fileIn.value = ''; });
+const stage = $('#stage');
+['dragenter', 'dragover'].forEach(t => stage.addEventListener(t, e => { e.preventDefault(); $('#drop').classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => stage.addEventListener(t, e => { e.preventDefault(); $('#drop').classList.remove('over'); }));
+stage.addEventListener('drop', e => { const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) loadFile(f); });
+$('#scopeAll').addEventListener('click', () => setScope('all'));
+$('#scopePart').addEventListener('click', () => setScope('part'));
+$('#resetAll').addEventListener('click', resetAll);
+$('#saveBtn').addEventListener('click', save);
+$('#fbxBtn').addEventListener('click', exportFbx);
+$('#showAll').addEventListener('click', () => { for (const p of S.parts){ p.visible = p.hasColor || $('#showPlain').checked; p.cb.checked = p.visible; } invalidate(); });
+$('#showPlain').addEventListener('change', e => { for (const p of S.parts) if (!p.hasColor){ p.visible = e.target.checked; p.cb.checked = p.visible; p.row.hidden = !e.target.checked; } invalidate(); });
+$('#tools').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
+$('#litBtn').addEventListener('click', e => { S.lit = !S.lit; e.currentTarget.setAttribute('aria-pressed', String(S.lit)); e.currentTarget.textContent = S.lit ? 'Shaded' : 'Flat colors'; invalidate(); });
+$('#modeSelect').addEventListener('click', () => setMode('select'));
+$('#modePaint').addEventListener('click', () => setMode('paint'));
+$('#tgtVertex').addEventListener('click', () => setTarget('vertex'));
+$('#tgtConn').addEventListener('click', () => setTarget('conn'));
+$('#tgtPiece').addEventListener('click', () => setTarget('piece'));
+$('#undoBtn').addEventListener('click', undoPaint);
+$('#clearManual').addEventListener('click', clearManual);
+$('#brushPick').addEventListener('input', e => { const v = parseHex(e.target.value); if (v) setBrush(v); });
+$('#brushHex').addEventListener('input', e => { const v = parseHex(e.target.value); if (v){ S.brush = v; $('#brushPick').value = hex(v); } });
+$('#brushHex').addEventListener('blur', () => setBrush(S.brush));
+for (const [name, rgb] of PRESETS){
+  const b = el('button', 'preset'); b.type = 'button'; b.title = name; b.setAttribute('aria-label', 'Brush ' + name); b.style.background = css(rgb);
+  b.addEventListener('click', () => setBrush(rgb)); $('#brushPresets').append(b);
+}
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && S.undo.length && !(e.target && e.target.tagName === 'INPUT' && e.target.type === 'text')){ e.preventDefault(); undoPaint(); } });
+setTarget('conn'); setBrush(S.brush);
+const presetsEl = $('#presets');
+for (const [name, rgb] of PRESETS){
+  const b = el('button', 'preset'); b.type = 'button'; b.title = name; b.setAttribute('aria-label', 'Set active chip to ' + name); b.style.background = css(rgb);
+  b.addEventListener('click', () => { if (!S.pal.length) return; const row = [...palEl.children].find(r => Number(r.dataset.i) === S.active); if (row) setChip(S.active, rgb, row); });
+  presetsEl.append(b);
+}
+if (!gl) $('#dropErr').textContent = 'This browser has no WebGL2, so the 3D preview cannot start.';
+applyTheme(); resize();
+// inside the Mod Manager: the game's vehicle models (any .ghg under a vehicles/ or ships/ folder), searchable, opened straight from the archives
+(async () => {
+  if (!window.REOMP) return;
+  const sec = $('#gameSec'), list = $('#gameList'), search = $('#gameSearch'), count = $('#gameCount');
+  sec.hidden = false; count.textContent = 'Reading the game…';
+  let all = [];
+  try { all = (await REOMP.gameFiles(/(^|\/)(vehicles?|spaceships?|ships?|starships?)\/.*\.ghg$/i)).sort((a, b) => a.path.localeCompare(b.path)); }
+  catch (e){ count.textContent = ''; list.textContent = 'The game files could not be read: ' + ((e && e.message) || e) + '. Choose the game folder in the Mods tab, then open this tab again.'; return; }
+  const show = () => {
+    const q = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = all.filter(e => q.every(w => e.path.includes(w)));
+    count.textContent = fmt(hits.length) + ' of ' + fmt(all.length);
+    list.textContent = '';
+    for (const e of hits.slice(0, 300)){
+      const b = el('button', 'glist-row'); b.type = 'button';
+      const name = e.path.split('/').pop();
+      b.append(name, el('small', null, e.path.slice(0, -name.length) + ' · ' + e.from));
+      b.addEventListener('click', async () => {
+        try { const bytes = await REOMP.readGame(e); await loadFile(new File([bytes], name.toUpperCase())); }
+        catch (err){ showError('Could not read ' + name + ': ' + ((err && err.message) || err)); }
+      });
+      list.append(b);
+    }
+    if (hits.length > 300) list.append(el('div', 'note', 'Showing the first 300. Type more to narrow it down.'));
+  };
+  search.addEventListener('input', show); show();
+})();
+window.REOMP_OPEN = files => { const f = files.find(x => /\.ghg$/i.test(x.name)) || files[0]; if (f) loadFile(f); };   // dropped on the Mod Manager's window
+window.__ghgpaint = {buildFBX, exportFbx, S, buildPatched, makeZip, setChip, selectPart, loadFile, crc32, topo, targetVertices, paintVertices, undoPaint, setMode, setTarget, setBrush, castRay, paintHit};
+</script>
+
+</body></html>

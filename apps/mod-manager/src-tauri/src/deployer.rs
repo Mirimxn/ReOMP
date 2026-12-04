@@ -14,6 +14,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::commands::{lock, notify, AppState, Core};
 use crate::deploy::{self, DeployMod, Deployment, Payload, Receipt, Receipts, TargetPlan};
+use crate::palette;
 use crate::resolve;
 use crate::settings;
 use crate::targets::{self, TargetKind};
@@ -205,10 +206,14 @@ fn prepare(core: &mut Core) -> Prepared {
                         zip_sha256: sha.clone(),
                         resources: entry.info.manifest.resources.clone(),
                         skipped: selection.skipped.get(id).cloned().unwrap_or_default(),
+                        generated: Vec::new(),
+                        generated_sha: String::new(),
                     });
                 }
             }
         }
+        combine_palette(core, &specs, &mut mods, &mut reasons);
+        combine_cells(core, &specs, &mut mods, &mut reasons);
         match &deploy.payload {
             Some(Ok(p)) => payload = Some(p.clone()),
             Some(Err(e)) => reasons.push(format!(
@@ -234,7 +239,7 @@ fn prepare(core: &mut Core) -> Prepared {
     let fingerprint = serde_json::json!({
         "targets": specs.iter().map(|s| (s.kind.key(), s.game_dir.clone(), s.want)).collect::<Vec<_>>(),
         "payload": payload.as_ref().map(|p| p.version.clone()),
-        "mods": mods.iter().map(|m| (m.id.clone(), m.zip_sha256.clone())).collect::<Vec<_>>(),
+        "mods": mods.iter().map(|m| (m.id.clone(), m.zip_sha256.clone(), m.generated_sha.clone())).collect::<Vec<_>>(),
     })
     .to_string();
     let deploy = &mut core.deploy;
@@ -254,6 +259,91 @@ fn prepare(core: &mut Core) -> Prepared {
         return Prepared::Wait(DeployStatus::Waiting { games });
     }
     Prepared::Run(Job { specs, payload, mods, data_dir, fingerprint })
+}
+
+/// Writes every enabled mod's background-character colour changes into one copy
+/// of the game's palette, which the `population-palette` mod serves.
+/// Paints every enabled mod's far-away cell pictures into one copy of each atlas picture, written into
+/// population-palette with a list it registers at startup.
+fn combine_cells(core: &Core, specs: &[Spec], mods: &mut [DeployMod], reasons: &mut Vec<String>) {
+    let mut cells: Vec<(PathBuf, String, crate::package::CellImage)> = Vec::new();
+    for m in mods.iter() {
+        if let Some(entry) = core.library.version(&m.id, m.version) {
+            cells.extend(entry.info.manifest.cell_images.iter().map(|c| (m.zip.clone(), m.id.clone(), c.clone())));
+        }
+    }
+    if cells.is_empty() {
+        return;
+    }
+    let Some(spec) = specs.iter().find(|s| s.want) else { return };
+    let mut atlases: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for (zip, id, c) in &cells {
+        let image = match crate::npc::read_zip_entry(zip, &format!("{id}/{}", c.src)) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                reasons.push(format!("{id}: can't read its picture for cell {} of {}: {e}", c.cell, c.atlas));
+                continue;
+            }
+        };
+        if !atlases.contains_key(&c.atlas) {
+            match crate::npc::read_game_archive_file(&spec.game_dir, &c.atlas) {
+                Ok(bytes) => {
+                    atlases.insert(c.atlas.clone(), bytes);
+                }
+                Err(e) => {
+                    reasons.push(format!("{id}: can't read {}: {e}", c.atlas));
+                    continue;
+                }
+            }
+        }
+        let texture = atlases.get_mut(&c.atlas).expect("inserted above");
+        match crate::npc::paint_cell(texture, c.cell as usize, &image) {
+            Ok(painted) => *texture = painted,
+            Err(e) => reasons.push(format!("{id}: cell {} of {}: {e}", c.cell, c.atlas)),
+        }
+    }
+    let Some(provider) = mods.iter_mut().find(|m| m.id == palette::PROVIDER) else {
+        reasons.push(format!("Far-away cell pictures need {} installed.", palette::PROVIDER));
+        return;
+    };
+    let mut list = Vec::new();
+    for (i, (path, bytes)) in atlases.into_iter().enumerate() {
+        let src = format!("{}/{i}.texture", crate::npc::ATLAS_DIR);
+        list.push(serde_json::json!({"path": path, "srcPath": src}));
+        // placed in the game folder like any resource, so the manager replaces or removes it when cells change
+        provider.resources.push(crate::package::Resource { path: path.to_ascii_uppercase(), src: src.clone() });
+        provider.generated.push((src, bytes));
+    }
+    provider.generated.push((crate::npc::ATLAS_LIST.to_string(), serde_json::to_vec_pretty(&list).unwrap_or_default()));
+    provider.generated_sha = crate::deploy::generated_sha(&provider.generated);
+}
+
+fn combine_palette(core: &Core, specs: &[Spec], mods: &mut [DeployMod], reasons: &mut Vec<String>) {
+    let mut edits = Vec::new();
+    for m in mods.iter() {
+        if let Some(entry) = core.library.version(&m.id, m.version) {
+            edits.extend(entry.info.manifest.palette_edits.iter().map(|e| (m.id.clone(), e.clone())));
+        }
+    }
+    let Some(provider) = mods.iter_mut().find(|m| m.id == palette::PROVIDER) else { return };
+    if edits.is_empty() {
+        return;
+    }
+    let Some(spec) = specs.iter().find(|s| s.want) else { return };
+    let original = match palette::read_original(&spec.game_dir) {
+        Ok(bytes) => bytes,
+        Err(e) => return reasons.push(format!("Couldn't read the game's background-character colours: {e}")),
+    };
+    match palette::apply_edits(&original, &edits) {
+        // Not placed at the game path: the provider compares the two files and writes the changed palettes
+        // into the game's own as the game unpacks it.
+        Ok(bytes) => {
+            provider.generated = vec![(palette::MERGED_SRC.to_string(), bytes), (palette::ORIGINAL_SRC.to_string(), original)];
+            provider.generated_sha = crate::deploy::generated_sha(&provider.generated);
+            provider.resources.retain(|r| r.path != palette::GAME_PATH);
+        }
+        Err(errors) => reasons.extend(errors),
+    }
 }
 
 fn execute(job: &Job) -> Result<Receipts, (DeployStatus, bool)> {

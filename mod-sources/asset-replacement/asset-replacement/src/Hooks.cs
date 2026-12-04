@@ -73,6 +73,11 @@ public static partial class AssetReplacement
         }
     );
 
+    // Vtable slot 31 looks a path up in the archives and writes where its data is (archive index and
+    // offset) to arg1. Registered files answer "found" without a position, as OMP always did: answering
+    // "not found" for replaced archive files (1.0.2) made the game crash with ordinary character mods.
+    // Files the game reads straight from that position (level population scenes, SYSTEMS/POPULATION
+    // data) therefore can't be replaced through this mod yet; see mod.md.
     static readonly CFuncHook1<CApi1.NuFileDeviceDat.FileGetPositionMethod.NativeDelegate> _getPositionHook = new(
         CApi1.NuFileDeviceDat.FileGetPositionMethod.Info.NativePtr,
         (nativeDataRawPtr, arg0, arg1) =>
@@ -98,29 +103,8 @@ public static partial class AssetReplacement
         }
     );
 
-    // The game checks its archive index before loading some resources (e.g. vehicle
-    // previews). Files added by mods aren't in that index, so report them as existing.
-    static readonly CFuncHook1<NttResourceHandle.IsFileExistsMethod.NativeDelegate> _isFileExistsHook = new(
-        NttResourceHandle.IsFileExistsMethod.Info.NativePtr,
-        (nativeDataRawPtr) =>
-        {
-            var result = _isFileExistsHook!.Trampoline!(nativeDataRawPtr);
-            if (result || nativeDataRawPtr == nint.Zero || !HasRegistrations)
-            {
-                return result;
-            }
-            try
-            {
-                var path = ((NttResourceHandle.NativeHandle)nativeDataRawPtr).ResourcePath1;
-                if (!string.IsNullOrEmpty(path) && IsRegistered(path))
-                {
-                    return true;
-                }
-            }
-            catch (Exception)
-            {
-            }
-            return result;
-        }
-    );
+    // There used to be a hook on NttResourceHandle.IsFileExists here, from the original v1, answering "exists"
+    // for mod files the archive index doesn't list. It read the handle's ResourcePath1, which crashes the game
+    // for some handles (near the Federal District puzzle in Coruscant, with any mod installed). Without it, new
+    // characters, vehicles and their previews still load (developer test, 0.14.10), so it was removed in 1.1.0.
 }

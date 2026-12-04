@@ -6,7 +6,13 @@ const SLOT_INFO=[
   ['leg_r','Right leg','#f2f2f0',/LEG.*RIGH?T|RIGH?T.*LEG/]];
 const HIDDEN_SLOTS={waist:'hips',neck:'head'};   // small studs take the colour of their neighbour
 // texture kinds a material can hold, and how a file name says which one it is
-const MAPS=[['color','Colour',null],['normal','Normal',/(_|\b)(NRM|NORM|NORMAL|NML)(_|\.|\b|$)/i],['brdf','BRDF',/(_|\b)(BRDF|BDRF|ROUGH|SPEC)(_|\.|\b|$)/i],['emission','Emission',/(_|\b)(EMI|EMIS|EMISSIVE|EMISSION|GLOW)(_|\.|\b|$)/i]];
+const MAPS=[['color','Colour',null],['normal','Normal',/(_|\b)(NRM|NORM|NORMAL|NML)(_|\.|\b|$)/i],['brdf','BRDF',/(_|\b)(BRDF|BDRF|ROUGH|SPEC)(_|\.|\b|$)/i],['emission','Emission',/(_|\b)(EMI|EMIS|EMISSIVE|EMISSION|GLOW)(_|\.|\b|$)/i],
+  // the decal (print) layer's own maps, used where the print covers the part (hats, helmets)
+  ['dnormal','Decal normal',/DECAL.*(NRM|NORM|NORMAL|NML)|(NRM|NORM|NORMAL|NML).*DECAL/i],['dbrdf','Decal BRDF',/DECAL.*(BRDF|BDRF|ROUGH|SPEC)|(BRDF|BDRF|ROUGH|SPEC).*DECAL/i]];
+// prefab material fields of each map; the colour's field depends on the base (diffuse_0 or diffuse_1)
+const MAP_FIELD={normal:'normal_0',brdf:'specular_0',dnormal:'normal_1',dbrdf:'specular_1'};
+const EXPORT_MAPS=['color','normal','brdf','dnormal','dbrdf'];
+const fieldOf=(k,ref)=>k=='color'?(ref?ref.field:'diffuse_1'):MAP_FIELD[k];
 const WEATHER=/(_|\b)(SAND|SNOW|MUD|WET)(_|\.|\b|$)/i;
 const $=(id)=>document.getElementById(id);
 const statusEl=$('status');let statusTimer=0;
@@ -18,15 +24,21 @@ const VS=`attribute vec3 p;attribute vec3 n;attribute vec2 t0;attribute vec2 t1;
 uniform mat4 mvp;uniform mat4 model;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
 void main(){vec4 w=model*vec4(p,1.);vw=w.xyz;vn=mat3(model)*n;vg0=vec4(mat3(model)*g0.xyz,g0.w);vg1=vec4(mat3(model)*g1.xyz,g1.w);vt0=t0;vt1=t1;gl_Position=mvp*vec4(p,1.);}`;
 const FS=`precision mediump float;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
-uniform sampler2D mC,mN,mB,mE;uniform vec4 use;uniform vec4 uvs;uniform vec4 flp;uniform vec3 eye;uniform float flatc;uniform vec4 tint;uniform float dxn;
+uniform sampler2D mC,mN,mB,mE,mDN,mDB,mP;uniform vec4 use;uniform vec4 uvs;uniform vec4 flp;uniform vec3 eye;uniform float flatc;uniform vec4 tint;uniform float dxn;
+uniform vec3 useD;uniform vec2 uvsD;uniform vec2 flpD;
 vec2 pick(float s,float f){vec2 u=s>0.5?vt1:vt0;return f>0.5?vec2(u.x,1.-u.y):u;}
 void main(){
   vec4 c=flatc>0.5?tint:texture2D(mC,pick(uvs.x,flp.x));vec3 base=pow(c.rgb,vec3(2.2));
   vec3 N=normalize(vn);float side=gl_FrontFacing?1.:-1.;N*=side;
   if(use.y>0.5){vec4 g=uvs.y>0.5?vg1:vg0;vec3 T=normalize(g.xyz-N*dot(N,g.xyz));vec3 B=cross(N,T)*(g.w<0.?-1.:1.);
     vec3 tn=texture2D(mN,pick(uvs.y,flp.y)).xyz*2.-1.;if(dxn>0.5)tn.y=-tn.y;N=normalize(T*tn.x+B*tn.y+N*max(tn.z,.05));}
+  // decal layer: where the print covers the part (its alpha), its own normal and BRDF maps take over
+  float dm=useD.z>0.5?texture2D(mP,pick(uvs.x,flp.x)).a:0.;
+  if(useD.x>0.5&&dm>0.){vec3 N0=normalize(vn)*side;vec4 g=uvsD.x>0.5?vg1:vg0;vec3 T=normalize(g.xyz-N0*dot(N0,g.xyz));vec3 B=cross(N0,T)*(g.w<0.?-1.:1.);
+    vec3 tn=texture2D(mDN,pick(uvsD.x,flpD.x)).xyz*2.-1.;if(dxn>0.5)tn.y=-tn.y;N=normalize(mix(N,normalize(T*tn.x+B*tn.y+N0*max(tn.z,.05)),dm));}
   float rough=.32,spec=1.;
   if(use.z>0.5){vec4 b=texture2D(mB,pick(uvs.z,flp.z));rough=clamp(b.g,.04,1.);spec=b.r;}
+  if(useD.y>0.5&&dm>0.){vec4 b=texture2D(mDB,pick(uvsD.y,flpD.y));rough=mix(rough,clamp(b.g,.04,1.),dm);spec=mix(spec,b.r,dm);}
   vec3 V=normalize(eye-vw);vec3 L1=normalize(vec3(-.55,.8,-.9)),L2=normalize(vec3(.7,.5,.8));float hemi=.5+.5*N.y;
   vec3 col=base*(mix(vec3(.28,.30,.34),vec3(.58),hemi)+.95*max(dot(N,L1),0.)+.40*max(dot(N,L2),0.));
   float shin=clamp(2./(rough*rough*rough*rough+1e-3)-2.,2.,512.);vec3 H=normalize(L1+V);
@@ -40,8 +52,8 @@ function initGL(){
   prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
   if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
   loc={};for(const a of ['p','n','t0','t1','g0','g1'])loc[a]=gl.getAttribLocation(prog,a);
-  uni={};for(const u of ['mvp','model','eye','flatc','tint','mC','mN','mB','mE','use','uvs','flp','dxn'])uni[u]=gl.getUniformLocation(prog,u);
-  gl.uniform1i(uni.mC,0);gl.uniform1i(uni.mN,1);gl.uniform1i(uni.mB,2);gl.uniform1i(uni.mE,3);
+  uni={};for(const u of ['mvp','model','eye','flatc','tint','mC','mN','mB','mE','mDN','mDB','mP','use','uvs','flp','dxn','useD','uvsD','flpD'])uni[u]=gl.getUniformLocation(prog,u);
+  gl.uniform1i(uni.mC,0);gl.uniform1i(uni.mN,1);gl.uniform1i(uni.mB,2);gl.uniform1i(uni.mE,3);gl.uniform1i(uni.mDN,4);gl.uniform1i(uni.mDB,5);gl.uniform1i(uni.mP,6);
   const one=(rgba)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(rgba));return t;};
   whiteTex=one([255,255,255,255]);flatNormalTex=one([128,128,255,255]);
   gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.frontFace(gl.CW);   // the mirrored view turns the winding round
@@ -72,10 +84,16 @@ function view(dir){cam.az=dir>0?Math.PI+0.18:0.18;cam.el=0.14;cam.dist=1.2;cam.t
 let disc=null;
 function hexRGB(h){const v=parseInt(h.slice(1),16);return [(v>>16&255)/255,(v>>8&255)/255,(v&255)/255];}
 function bindMaps(s){const use=[1,0,0,0],uvs=[0,0,0,0],flp=[0,0,0,0];
-  MAPS.forEach(([k],i)=>{const m=s.maps[k];gl.activeTexture(gl.TEXTURE0+i);
+  MAPS.slice(0,4).forEach(([k],i)=>{const m=s.maps[k];gl.activeTexture(gl.TEXTURE0+i);
     if(k=='color'){gl.bindTexture(gl.TEXTURE_2D,colorTex(s));}else if(m.img){gl.bindTexture(gl.TEXTURE_2D,mapTex(m));use[i]=1;}else gl.bindTexture(gl.TEXTURE_2D,k=='normal'?flatNormalTex:whiteTex);
     uvs[i]=m.uv;flp[i]=m.flip?1:0;});
-  gl.uniform4fv(uni.use,use);gl.uniform4fv(uni.uvs,uvs);gl.uniform4fv(uni.flp,flp);gl.uniform1f(uni.dxn,s.maps.normal.dx?1:0);}
+  // decal maps on units 4 and 5, the print itself (for where it covers) on 6
+  const dn=s.maps.dnormal,db=s.maps.dbrdf,pr=s.maps.color;const useD=[0,0,0];
+  gl.activeTexture(gl.TEXTURE4);if(dn.img){gl.bindTexture(gl.TEXTURE_2D,mapTex(dn));useD[0]=1;}else gl.bindTexture(gl.TEXTURE_2D,flatNormalTex);
+  gl.activeTexture(gl.TEXTURE5);if(db.img){gl.bindTexture(gl.TEXTURE_2D,mapTex(db));useD[1]=1;}else gl.bindTexture(gl.TEXTURE_2D,whiteTex);
+  gl.activeTexture(gl.TEXTURE6);if(pr.img&&(dn.img||db.img)){gl.bindTexture(gl.TEXTURE_2D,mapTex(pr));useD[2]=1;}else gl.bindTexture(gl.TEXTURE_2D,whiteTex);
+  gl.uniform4fv(uni.use,use);gl.uniform4fv(uni.uvs,uvs);gl.uniform4fv(uni.flp,flp);gl.uniform1f(uni.dxn,s.maps.normal.dx?1:0);
+  gl.uniform3fv(uni.useD,useD);gl.uniform2fv(uni.uvsD,[dn.uv,db.uv]);gl.uniform2fv(uni.flpD,[dn.flip?1:0,db.flip?1:0]);}
 function drawMesh(g,mvp,model,eye,surf,flatColor){if(!g)return;
   gl.uniformMatrix4fv(uni.mvp,false,mvp);gl.uniformMatrix4fv(uni.model,false,model);gl.uniform3fv(uni.eye,eye);
   if(surf){gl.uniform1f(uni.flatc,0);bindMaps(surf);}
@@ -323,8 +341,9 @@ function addPart(name,model,opts={}){
 // parts whose colour sits in the material's base layer (diffuse_0), which the game maps with the second UV pair
 const baseLayer=(n)=>/PAULDRON|TORSOATTACHMENT|ADDITIONALMODEL|FACETEX/i.test(n);
 function meshesOf(model){return model.pieces.map(pc=>geom(pc.pos,pc.uv0,model.hasUV1?pc.uv1:pc.uv0,pc.idx));}
-// default UV sets: rigid models (.gsc, helmets) print on UV 2 and take their maps from UV 1; skinned ones the other way round
-function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;for(const [k] of MAPS){const m=surface.maps[k];const d=model.hasUV1?(k=='color'?(rigid?1:0):(rigid?0:1)):0;
+// default UV sets: rigid models (.gsc, helmets) print on UV 2 and take their maps from UV 1; skinned ones (body parts) use
+// UV 1 for everything (their maps on UV 2 showed the leg and torso details in the wrong place, unlike the game)
+function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;for(const [k] of MAPS){const m=surface.maps[k];const d=model.hasUV1?((k=='color'||k=='dnormal'||k=='dbrdf')?(rigid?1:0):0):0;   // the decal's maps follow the print
   if(m.uv===m.uvDef)m.uv=d;m.uvDef=d;}}
 function renderParts(){if(CH)CH.hidden=hiddenSlots();const box=$('partList');box.textContent='';$('noParts').hidden=parts.length>0;
   for(const p of parts){const el=document.createElement('div');el.className='part';const key='p'+p.id;
@@ -360,7 +379,8 @@ let pending=null;
 function chooseFor(owner,kind){pending={ref:owner,kind};$('fileInput').click();}
 $('addFiles').onclick=()=>{pending=null;$('fileInput').click();};
 $('fileInput').onchange=async(e)=>{const files=[...e.target.files];e.target.value='';await handleFiles(files,pending);pending=null;};
-function kindOf(name){for(const [k,,re] of MAPS)if(re&&re.test(name))return k;return 'color';}
+function kindOf(name){for(const k of ['dnormal','dbrdf'])if(MAPS.find(m=>m[0]==k)[2].test(name))return k;
+  for(const [k,,re] of MAPS)if(re&&re.test(name))return k;return 'color';}
 function ownerOf(name){const n=name.toUpperCase().replace(/\.[A-Z]+$/,'');
   for(const p of parts){const toks=p.name.toUpperCase().replace(/\.[A-Z]+$/,'').split(/[_\-\s.]+/).filter(t=>t.length>=4&&!/\d/.test(t)&&!/^(DX11|ADDITIONALMODEL|SUPER|CHARACTER|MINIFIG|FACE|HAIR|SKINNEDSKIRT|FABRIC|CAPE)$/.test(t));
     if(toks.some(t=>n.includes(t)))return p;}
@@ -456,7 +476,7 @@ window.addEventListener('drop',(e)=>{e.preventDefault();dragDepth=0;$('drop').hi
 // The prefab carries the character's abilities, voice and behaviour; its parts and materials are what can change.
 const TEX_FOLDER={head:'head',body_front:'body',body_back:'body',arm_l:'arm',arm_r:'arm',hand_l:'hand',hand_r:'hand',hips:'hip',leg_l:'leg',leg_r:'leg'};
 const TEX_PART={head:'',body_front:'front',body_back:'back',arm_l:'left',arm_r:'rigt',hand_l:'left',hand_r:'rigt',hips:'',leg_l:'left',leg_r:'rigt'};   // 'rigt' has the length of 'left', so the two names can be swapped by hand in a file
-const KIND_TAG={color:'diff',normal:'nrm',brdf:'brdf'};
+const KIND_TAG={color:'diff',normal:'nrm',brdf:'brdf',dnormal:'decal_nrm',dbrdf:'decal_brdf'};
 const FACTIONS=[['','Same as the base character'],['0','Jedi'],['1','Sith'],['2','Hero'],['3','Bounty Hunter'],['4','Astromech Droid'],['5','Protocol Droid'],['6','Scoundrel'],['7','Villain'],['8','Scavenger'],['9','Civilian']];
 let CH=null;
 const extraFiles=new Map();   // .pc_shaders / .nxg_textures that go with a replacement model
@@ -468,15 +488,17 @@ const baseFile=(p)=>p.split('/').pop();
 function refsOf(C,r,ids){const out={};
   for(const ov of r.overrides){if(ids&&!ids.includes(ov.id))continue;
     for(const [f,s] of Object.entries(ov.slots)){if(!s.path)continue;
-      const k=f.startsWith('diffuse')?'color':f=='normal_0'?'normal':f=='specular_0'?'brdf':null;
+      const k=f.startsWith('diffuse')?'color':f=='normal_0'?'normal':f=='specular_0'?'brdf':f=='normal_1'?'dnormal':f=='specular_1'?'dbrdf':null;
       if(k&&!out[k])out[k]={field:f,path:s.path,id:C.d.slice(s.pos+5,s.pos+21)};}}
   return out;}
 function tintOf(C,r,ids){const ov=r.overrides.find(o=>(!ids||ids.includes(o.id))&&o.tintEn!=null&&C.d[o.tintEn]===1);return ov?hexOf(ov.colour):null;}
 
+// a character built into a puzzle scene (NPC editor): read from the scene, under its own entity
+function sceneRootFor(name){return (typeof NPC!='undefined'&&NPC&&NPC.root&&NPC.scene&&name.toUpperCase()==NPC.scene.split('/').pop().toUpperCase())?NPC.root:null;}
 function loadCharacter(name,bytes){
-  const C=PF.readCharacter(bytes);C.d=bytes;
+  const C=PF.readCharacter(bytes,sceneRootFor(name));C.d=bytes;
   const hat=/custom_astromech_hat_([a-z])\.prefab/i.exec(new TextDecoder('latin1').decode(bytes));
-  if(C.isScene){
+  if(C.isScene&&!C.root){
     if(!CH)throw new Error('load the character .prefab_baked first, then its preview scene');
     if(C.baseName.toLowerCase()!=CH.C.baseName.toLowerCase())throw new Error('this preview scene is for '+C.baseName+', not '+CH.C.baseName);
     CH.scene={name,bytes,C,src:GAME.srcOf.get(name.toUpperCase())||null};renderCharacter();say('Preview scene added: the roster will show the new look.');return;}
@@ -502,7 +524,7 @@ function loadCharacter(name,bytes){
   $('bodySec').hidden=!C.body;$('ownBodyNote').hidden=!!C.body;
   // the game's own minifig maps are useful to see but are not what a mod changes
   renderBodyRows();renderParts();renderCharacter();
-  $('expName').value='';$('expId').value='';$('expMod').value='';$('expDesc').value='';
+  $('expName').value='';$('expId').value='';$('expMod').value='';$('expDesc').value='';updatePaletteChoice();
   if(GAME.entries.size)setTimeout(autoLoadCharacter,0);
   say('Loaded '+C.baseName+(GAME.entries.size?'.':'. Drop its game textures and models to see it (or connect the game folder), then change what you like and export.'));}
 
@@ -625,6 +647,10 @@ async function packModel(p,P,tag){const B=p.newModel.bytes,sp=p.newModel.selfPat
     const sref=(PF.selfPath(src).split('/').pop().replace(/_dx11\.[^.]+$/i,'')).toLowerCase();let c=src;if(sref.length===ref.length&&sref===ref)c=PF.renameInHeader(c,ref,U);
     files.push([dir+U.toUpperCase()+'_DX11.'+e2.toUpperCase(),PF.retargetHeader(c,dir+U.toUpperCase()+'_DX11.'+e2)]);}
   return {path:(dir+U+'_dx11.'+ext).toLowerCase(),id,files,missing};}
+// NPC editor: the area's scene is patched in place, so the copy's name keeps the base's length: the base with its
+// last characters replaced by "_" and a short code from the mod, area and character
+function npcName(base,key){const L=base.length;const h=PF.crc32(PF.enc(key)).toString(36).padStart(7,'0');
+  if(L<8)return internalName(h,base);return (base.slice(0,L-6)+'_'+h.slice(-5)).toLowerCase();}
 function internalName(id,base){const L=base.length;const s=id.replace(/[^A-Za-z0-9]/g,'');const h=PF.crc32(PF.enc(id.toUpperCase())).toString(36).toUpperCase().padStart(7,'0');
   let n=s.length>L?s.slice(0,Math.max(1,L-3))+h:s+h+h+h;return n.slice(0,L);}
 const slug=(s)=>s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,48);
@@ -684,12 +710,45 @@ function modOf(e){if(e&&e.mm)return e.mm.owner?{id:e.mm.owner,path:e.mm.path}:nu
   const m=e&&/^mods\/([^/]+)\/(.+)$/.exec(e.path);return m?{id:m[1],rel:m[2]}:null;}
 // the roster row to copy: a custom character (OMP_…) is not in the game's table when rows are copied, so use the game character its files sit with
 function templateOf(C){const r=C.roster?C.roster.name:C.baseName;if(!/^OMP_/i.test(r))return r;const dir=C.selfPath.split('/').slice(-2,-1)[0];return dir||r;}
+// background ("population") characters: the game paints their parts with colours from CHARACTERPALETTEDATA.PRJ.
+// In the Mod Manager the export switches that paint off for the parts changed here (population-palette/set),
+// for the palette entry chosen in the export form (guessed from the character's name).
+const isPopulation=()=>!!(CH&&/^chars\/population\//i.test(CH.C.selfPath||''));
+let PALETTE_NAMES=null;
+// names in the palette are spelt loosely (City_Clone_Couruscant), so words match on their first letters or when nearly the same
+function lcs(a,b){let p=new Array(b.length+1).fill(0);for(const x of a){const q=[0];for(let j=0;j<b.length;j++)q.push(x==b[j]?p[j]+1:Math.max(p[j+1],q[j]));p=q;}return p[b.length];}
+const wordsLike=(t,u)=>t.slice(0,4)==u.slice(0,4)||lcs(t,u)>=0.75*Math.max(t.length,u.length);
+function guessPalette(base,names){const words=(x)=>x.replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const toks=words(base).filter(t=>t.length>=4&&!['light','heavy','goon'].includes(t));
+  let best=null,score=0;
+  for(const n of names){const ws=n.toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>=4);const s=toks.filter(t=>ws.some(w=>wordsLike(t,w))).length;
+    if(s>score||(s>0&&s==score&&n.length<best.length)){best=n;score=s;}}
+  return best;}
+async function updatePaletteChoice(){const show=!!self.MM&&isPopulation();for(const el of document.querySelectorAll('.pal'))el.hidden=!show;if(!show)return;
+  const sel=$('expPalette');
+  try{if(!PALETTE_NAMES)PALETTE_NAMES=await MM.paletteCharacters();}
+  catch(e){sel.innerHTML='<option value="">(the game palette could not be read)</option>';console.error(e);return;}
+  const guess=guessPalette(CH.C.baseName,PALETTE_NAMES),g=guess;const esc=(t)=>t.replace(/[&<>"]/g,(c)=>'&#'+c.charCodeAt(0)+';');
+  sel.innerHTML='<option value="">Keep the game\'s colours</option>'+PALETTE_NAMES.map(n=>'<option value="'+esc(n)+'"'+(n===g?' selected':'')+'>'+esc(n)+(n===guess?' (probably this one)':'')+'</option>').join('');
+  lockNpcPalette();}
+const PALETTE_PARTS={head:['Skin'],body_front:['Upper Body'],body_back:['Upper Body'],arm_l:['Arms'],arm_r:['Arms'],hand_l:['Hands'],hand_r:['Hands'],
+  leg_l:['Lower Body','Legs'],leg_r:['Lower Body','Legs'],hips:['Lower Body','Hips']};
+const PALETTE_DEP={id:'population-palette',minVersion:'1.0.0'};
+// far away the game draws only the palette's colours, so each changed part's colour from the tab is written into it
+function paletteActions(plan){const who=self.MM&&isPopulation()?$('expPalette').value:'';if(!who)return [];
+  const els=new Map();const put=(e,c)=>{if(!els.has(e))els.set(e,c.toLowerCase());};
+  for(const sid of Object.keys(plan.body||{}))for(const e of PALETTE_PARTS[sid]||[])put(e,slots[sid].surface.color);
+  for(const pc of plan.parts||[]){if(!(pc.model||pc.tex||pc.mats||pc.tint))continue;
+    const p=parts.find(q=>q.entity==pc.entity);if(!p)continue;const where=[p.newModel?p.newModel.path:'',p.origModel||'',p.entityName||''].join(' ');
+    const k=/hat|helmet/i.test(where)?'Hat attachment':/hair/i.test(where)?'Hair attachment':/skirt/i.test(where)?'Skirt attachment':null;if(k)put(k,p.surface.color);}
+  return [...els].map(([element,colour])=>({typeId:'population-palette/set',payload:{character:who,element,apply:true,colour}}));}
+
 // inside the Mod Manager (MM, manager.js) packaged files go through asset-replacement; on its own the page writes v1's action
 const RES_ACTION=self.MM?'asset-replacement/register':'v1/register-custom-resource-action';
 const MOD_DEPS=()=>self.MM?[{id:'v1',minVersion:'0.2.0'},{id:'asset-replacement',minVersion:'1.0.0'}]:[{id:'v1'}];
 async function exportMod(){if(!CH)return;const C=CH.C;
   const name=$('expName').value.trim(),id=$('expId').value.trim().toUpperCase(),mod=$('expMod').value.trim(),desc=$('expDesc').value.trim();
-  const mode=$('expMode').value,update=mode=='update',replace=mode=='replace'||update;
+  const mode=$('expMode').value,npc=mode=='npc'?NPC:null,update=mode=='update',replace=mode=='replace'||update||!!npc;
   const src=update?modOf(CH.src):null;
   if(update&&!src)return say(self.MM?'Updating works for a character from one of your installed mods (its files show as "mod …" in the game file search). '+CH.C.baseName+' is from the game.':'Updating a mod works for a character loaded from a mod in the connected game folder (find it with the game file search). '+CH.C.baseName+' was not.',true);
   if(!replace&&!name)return say('Give the character a name first.',true);
@@ -697,7 +756,10 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(!update&&!/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(mod))return say('The mod folder name may use lower-case letters, digits, - and _.',true);
   const btnE=$('exportBtn');btnE.disabled=true;
   try{
-  const pname=replace?C.baseName:internalName(id,C.baseName);const files=[],resources=[],texList=[],alone=[];const cache=new Map();
+  const inScene=!!(npc&&C.root);   // a puzzle character: its scene itself is changed, under the character's entity
+  if(npc&&!inScene&&normPath(C.selfPath)!=normPath(npc.prefab))return say('Open '+npc.prefab.split('/').pop()+' (the character the NPC editor sent) before exporting it for '+npc.area+'.',true);
+  if(inScene&&normPath(C.selfPath)!=normPath(npc.scene))return say('Open '+npc.scene.split('/').pop()+' (the scene the NPC editor sent) before exporting it.',true);
+  const pname=inScene?C.baseName:npc?npcName(C.baseName,mod+'|'+npc.scene+'|'+npc.uid):replace?C.baseName:internalName(id,C.baseName);const files=[],resources=[],texList=[],alone=[];const cache=new Map();
   const tick=()=>new Promise(r=>setTimeout(r,0));
   async function texFor(m,folder,stem,ref){
     if(m.src){const key=m.src.name+'|'+m.src.size+'|'+m.flip;if(cache.has(key))return cache.get(key);
@@ -708,14 +770,27 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       let keep=null;if(src){const old=GAME.entries.get(('mods/'+src.id+'/'+rel).toLowerCase());if(old){const b=await readGame(old);const n=(b[20]<<8)|b[21];keep=b.slice(22+n,22+n+16);}}
       const t=await buildTexture(m,gp,keep);
       files.push([rel,t.data]);resources.push(rel);const r={path:`chars/super_character_texture/${folder}/${stem}.texture`.toLowerCase(),id:t.id};texList.push(r);cache.set(key,r);return r;}
-    if(m.game&&(!ref||m.game.path!=ref.path))return m.game;
+    if(m.game&&(!ref||m.game.path!=ref.path))return gameTex(m.game,folder,stem);
     if(m.cleared)return null;
     return undefined;}   // unchanged
-  const P=pname.toLowerCase();const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:replace,body:{},parts:[],donors:donorPlan()};
+  // a picture taken from another game file. The game loads only the files in a prefab's load list, so it is added
+  // there; a population character's files are found by the base's resource ids instead, so its copy is packed as
+  // this character's own file (which then takes over the id of the file it replaces, like an encoded one)
+  async function gameTex(g,folder,stem){const key='game|'+g.path.toLowerCase()+'|'+stem;if(cache.has(key))return cache.get(key);
+    const e=findGame(g.path);if(!e){console.warn('not in the game files:',g.path);return g;}
+    const b=await readGame(e);let r;
+    if(isPopulation()){say('Copying '+g.path.split('/').pop()+'…');await tick();
+      const gp=`Chars/Super_Character_Texture/${folder.toUpperCase()}/${stem.toUpperCase()}_DX11.texture`;
+      const rel=`CHARS/SUPER_CHARACTER_TEXTURE/${folder.toUpperCase()}/${stem.toUpperCase()}_DX11.texture`;
+      const t=PF.retargetTexture(b,gp,null);files.push([rel,t.data]);resources.push(rel);
+      r={path:`chars/super_character_texture/${folder}/${stem}.texture`.toLowerCase(),id:t.id};}
+    else r={path:g.path.toLowerCase(),id:PF.headerId(b)};
+    texList.push(r);cache.set(key,r);return r;}
+  const P=pname.toLowerCase();const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan()};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
-    for(const k of ['color','normal','brdf']){const ref=s.refs&&s.refs[k];const field=k=='color'?(ref?ref.field:'diffuse_1'):k=='normal'?'normal_0':'specular_0';
+    for(const k of EXPORT_MAPS){const ref=s.refs&&s.refs[k];const field=fieldOf(k,ref);
       const stem=[TEX_FOLDER[sid],P,TEX_PART[sid],KIND_TAG[k]].filter(Boolean).join('_');
       const t=await texFor(s.maps[k],TEX_FOLDER[sid],stem,ref);if(t!==undefined)(ch.tex=ch.tex||{})[field]=t;}
     if(ch.tint||ch.tex)plan.body[sid]=ch;}
@@ -727,27 +802,27 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     if(p.newModel){pc.model={path:p.newModel.path};
       if(!p.newModel.orig){const pk=await packModel(p,P,tag);pc.model={path:pk.path,id:pk.id};files.push(...pk.files);resources.push(...pk.files.map(f=>f[0]));if(pk.missing.length)alone.push(p.newModel.name+' ('+pk.missing.join(', ')+')');}pc.special=p.special||'[All Specials]';pc.tex={};
       const cf=(s.refs&&s.refs.color)?s.refs.color.field:'diffuse_1';
-      for(const k of ['color','normal','brdf']){const m=s.maps[k];let t=await texFor(m,folder,[folder,P,tag,KIND_TAG[k]].filter(Boolean).join('_'),null);if(t===undefined)t=null;
-        if(k=='color'){pc.tex.diffuse_0=cf=='diffuse_0'?t:null;pc.tex.diffuse_1=cf=='diffuse_1'?t:null;}else pc.tex[k=='normal'?'normal_0':'specular_0']=t;}
+      for(const k of EXPORT_MAPS){const m=s.maps[k];let t=await texFor(m,folder,[folder,P,tag,KIND_TAG[k]].filter(Boolean).join('_'),null);if(t===undefined)t=null;
+        if(k=='color'){pc.tex.diffuse_0=cf=='diffuse_0'?t:null;pc.tex.diffuse_1=cf=='diffuse_1'?t:null;}else pc.tex[MAP_FIELD[k]]=t;}
 }
     else if(p.mats&&p.mats[0].id!=null){pc.mats=[];   // one entry per material override
       for(const m of p.mats){const ms=m.surface,e={id:m.id};
-        for(const k of ['color','normal','brdf']){const ref=ms.refs&&ms.refs[k];const field=k=='color'?(ref?ref.field:'diffuse_1'):k=='normal'?'normal_0':'specular_0';
+        for(const k of EXPORT_MAPS){const ref=ms.refs&&ms.refs[k];const field=fieldOf(k,ref);
           const t=await texFor(ms.maps[k],folder,[folder,P,tag,'m'+m.id,KIND_TAG[k]].filter(Boolean).join('_'),ref);if(t!==undefined)(e.tex=e.tex||{})[field]=t;}
         if(ms.color.toLowerCase()!=(ms.origColor||'').toLowerCase())e.tint=linOf(ms.color);
         if(e.tex||e.tint)pc.mats.push(e);}}
-    else{for(const k of ['color','normal','brdf']){const ref=s.refs&&s.refs[k];const field=k=='color'?(ref?ref.field:'diffuse_1'):k=='normal'?'normal_0':'specular_0';
+    else{for(const k of EXPORT_MAPS){const ref=s.refs&&s.refs[k];const field=fieldOf(k,ref);
         const t=await texFor(s.maps[k],folder,[folder,P,tag,KIND_TAG[k]].filter(Boolean).join('_'),ref);if(t!==undefined)(pc.tex=pc.tex||{})[field]=t;}}
     if(!pc.mats&&(s.color.toLowerCase()!=(p.origColor||'').toLowerCase()||p.newModel))pc.tint=linOf(s.color);
     if(p.rigid&&p.origPlace&&['x','y','z'].some(a=>Math.abs(p.place[a]-p.origPlace[a])>1e-5))pc.place=[p.place.x,p.place.y,p.place.z];
     plan.parts.push(pc);}
   say('Writing the prefab…');await tick();
-  const pre=PF.apply(CH.bytes,plan,{textures:texList});const dir=pre.selfPath.slice(0,pre.selfPath.lastIndexOf('/')+1).toUpperCase();
-  const prefabRel=dir+pname.toUpperCase()+'.PREFAB_BAKED';files.unshift([prefabRel,pre.data]);
+  const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root});const dir=pre.selfPath.slice(0,pre.selfPath.lastIndexOf('/')+1).toUpperCase();
+  const prefabRel=inScene?pre.selfPath.toUpperCase():dir+pname.toUpperCase()+'.PREFAB_BAKED';files.unshift([prefabRel,pre.data]);
   if(!replace)resources.unshift(prefabRel);
   let sceneRel=null;
   let scenePath=null;
-  if(CH.scene){const sc=PF.apply(CH.scene.bytes,plan,{textures:texList});sceneRel=dir+pname.toUpperCase()+'_CHEAPMINIFIG.SCENE_BAKED';scenePath=sc.selfPath;files.push([sceneRel,sc.data]);}
+  if(CH.scene&&!npc){const sc=PF.apply(CH.scene.bytes,plan,{textures:texList});sceneRel=dir+pname.toUpperCase()+'_CHEAPMINIFIG.SCENE_BAKED';scenePath=sc.selfPath;files.push([sceneRel,sc.data]);}
   // a population character's new files take over the resource ids of the files they replace (PF.apply's idMap)
   {const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');const ids=Object.keys(pre.idMap||{});
     if(ids.length)for(const f of files){if(f[1]===pre.data)continue;const n=(f[1][20]<<8)|f[1][21];const k=hx(f[1].slice(22+n,22+n+16));
@@ -768,19 +843,49 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     const added=[];
     for(const [n,d] of files){if(n==prefabRel||n==sceneRel||n=='mod.json')continue;const k=known(n);out.push([k||n,d]);
       if(!k&&resources.includes(n)){acts.push({typeId:RES_ACTION,payload:{path:n,srcPath:n}});added.push(n.split('/').pop());}}
+    const pal=paletteActions(plan);const same=(x,y)=>x.toLowerCase()==y.toLowerCase();
+    for(const a of pal)if(!acts.some(b=>b.typeId==a.typeId&&b.payload&&same(b.payload.character||'',a.payload.character)&&same(b.payload.element||'',a.payload.element)&&b.payload.palette==null))acts.push(a);
+    if(pal.length){const deps=mj.dependencies||(mj.dependencies=[]);if(!deps.some(d=>d.id==PALETTE_DEP.id))deps.push(PALETTE_DEP);}
     out.unshift(['mod.json',PF.enc(JSON.stringify(mj,null,2))]);
     if(self.MM){const how=await MM.update(src.id,PF.zip(out));
       say('Updated '+src.id+': '+(out.length-1)+' changed file'+(out.length>2?'s':'')+(added.length?', '+added.length+' new':'')+'. '+how);return;}
     await saveFile(src.id+'.zip',PF.zip(out.map(([n,d])=>[src.id+'/'+n,d])));
     say('Exported '+src.id+'.zip with '+(out.length-1)+' files for mods/'+src.id+(added.length?' and '+added.length+' new entries in its mod.json':'')+'. Unzip it into the mods folder over the old one (close the game first).');return;}
-  if(replace){   // the game's own files at their own paths: the roster row and preview stay the base's
-    const manifest={name:name||C.baseName,version:'1.0.0',description:desc||('Replaces '+C.baseName),dependencies:MOD_DEPS(),
-      actions:[{typeId:RES_ACTION,payload:{path:pre.selfPath,srcPath:prefabRel}},
-        ...(sceneRel?[{typeId:RES_ACTION,payload:{path:scenePath,srcPath:sceneRel}}]:[]),
-        ...resources.map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}}))]};
+  if(inScene){   // NPC editor, puzzle character: the puzzle scene with this character changed replaces the game's
+    const manifest={name:name||(npc.alias+' ('+npc.area+')'),version:'1.0.0',description:desc||('Changes '+npc.alias+' in '+npc.scene.split('/').pop()+'.'),
+      dependencies:[{id:'asset-replacement',minVersion:'1.2.0'}],
+      actions:[{typeId:RES_ACTION,payload:{path:npc.scene.toLowerCase(),srcPath:prefabRel}},
+        ...resources.filter(r=>r!=prefabRel).map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}}))]};
     files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
     await saveFile(mod+'.zip',PF.zip(files.map(([n,d])=>[mod+'/'+n,d])));
-    say((self.MM?MM.done(mod):'Exported '+mod+'.zip')+': it replaces '+C.baseName+' in the game. Turn off other mods that change '+C.baseName+"'s files.");return;}
+    say((self.MM?MM.done(mod):'Exported '+mod+'.zip')+': '+npc.alias+' ('+C.root+') changed in '+npc.scene.split('/').pop()+'. Other characters in that scene and other areas keep their look. Another mod that replaces the same scene would clash with it.');return;}
+  if(npc){   // NPC editor: a renamed copy (same name length) that only this area's population scene points at
+    const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+    const find=PF.unhex(npc.closeUpHandle);const fv=new DataView(find.buffer);const at=npc.prefix??4;   // the UID before a population entry's handle
+    const L=fv.getUint32(at+5+16,true);const oldPath=PF.latin(find,at+5+16+4,at+5+16+4+L-1);
+    const file=oldPath.split('/').pop();const stem=file.replace(/\.prefab_baked$/i,'');
+    if(stem.toLowerCase()!=C.baseName.toLowerCase())throw new Error('the area points at '+file+', not at '+C.baseName);
+    const newPath=oldPath.slice(0,oldPath.length-file.length)+pname+file.slice(stem.length);
+    const n=(pre.data[20]<<8)|pre.data[21];const nid=pre.data.slice(22+n,22+n+16);
+    const rep=find.slice();rep.set(nid,at+5);rep.set(PF.enc(newPath),at+5+16+4);
+    const pal=paletteActions(plan);
+    const manifest={name:name||(npc.alias+' ('+npc.area+')'),version:'1.0.0',description:desc||('Changes '+npc.alias+' close up in '+npc.area+'.'),
+      dependencies:[{id:'asset-replacement',minVersion:'1.2.0'}].concat(pal.length?[PALETTE_DEP]:[]),
+      actions:[{typeId:RES_ACTION,payload:{path:newPath.toLowerCase(),srcPath:prefabRel}},
+        ...resources.filter(r=>r!=prefabRel).map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}})),
+        {typeId:'asset-replacement/patch',payload:{path:npc.scene,find:hx(find),replace:hx(rep)}},...pal]};
+    files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
+    await saveFile(mod+'.zip',PF.zip(files.map(([n,d])=>[mod+'/'+n,d])));
+    say((self.MM?MM.done(mod):'Exported '+mod+'.zip')+': '+npc.alias+' in '+npc.area+' now uses '+pname+' close up. Other areas keep the original.'+(pal.length?' Its palette colours ('+pal[0].payload.character+') now match for '+pal.map(a=>a.payload.element.toLowerCase()).join(', ')+'.':''));return;}
+  if(replace){   // the game's own files at their own paths: the roster row and preview stay the base's
+    const pal=paletteActions(plan);
+    const manifest={name:name||C.baseName,version:'1.0.0',description:desc||('Replaces '+C.baseName),dependencies:MOD_DEPS().concat(pal.length?[PALETTE_DEP]:[]),
+      actions:[{typeId:RES_ACTION,payload:{path:pre.selfPath,srcPath:prefabRel}},
+        ...(sceneRel?[{typeId:RES_ACTION,payload:{path:scenePath,srcPath:sceneRel}}]:[]),
+        ...resources.map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}})),...pal]};
+    files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
+    await saveFile(mod+'.zip',PF.zip(files.map(([n,d])=>[mod+'/'+n,d])));
+    say((self.MM?MM.done(mod):'Exported '+mod+'.zip')+': it replaces '+C.baseName+' in the game.'+(pal.length?' Its palette colours ('+pal[0].payload.character+') now match for '+pal.map(a=>a.payload.element.toLowerCase()).join(', ')+'.':'')+' Turn off other mods that change '+C.baseName+"'s files.");return;}
   let icon=null;if(iconFile){const bmp=await createImageBitmap(iconFile);const c=document.createElement('canvas');c.width=bmp.width;c.height=bmp.height;c.getContext('2d').drawImage(bmp,0,0);
     const blob=await new Promise(r=>c.toBlob(r,'image/png'));files.push(['icon.png',new Uint8Array(await blob.arrayBuffer())]);icon='icon.png';}
   const payload={id,tableName:'Characters',templateMatch:templateOf(C),prefabResourcePath:pre.selfPath.toLowerCase(),name,description:desc||name};
@@ -800,10 +905,19 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     say('Export failed: '+(e&&e.message||e)+(at?' [in '+at+']':''),true);console.error(e);}
   finally{btnE.disabled=false;}}
 $('exportBtn').onclick=exportMod;
-const MODE_NOTE={replace:'The mod replaces the base character in the game: same roster slot, name and preview. Faction, character ID, icon and preview base are not used.',
+const MODE_NOTE={npc:'The mod changes this background character in one area only: a copy of the character under a new name, and the area\'s population file pointed at it while the game unpacks it. Faction, character ID, icon and preview base are not used.',replace:'The mod replaces the base character in the game: same roster slot, name and preview. Faction, character ID, icon and preview base are not used.',
   update:self.MM?'Saves your edits as the next version of the installed mod the character came from: its prefab, preview and textures are replaced, new files are added to its mod.json, and the Mod Manager installs the new version. Name, faction, ID, icon, preview base and mod folder are not used.':'Saves the edits into the mod the character came from: the same prefab and preview files, their textures, and its mod.json with any new files added. Unzip it over that mod folder. Name, faction, ID, icon, preview base and mod folder are not used.'};
 $('expMode').onchange=()=>{const m=$('expMode').value;$('expModeNote').hidden=m=='new';$('expModeNote').textContent=MODE_NOTE[m]||'';
   for(const i of ['expFaction','expId','expIconBtn','expPreview'])if($(i))$(i).disabled=m!='new';$('expName').disabled=m=='update';$('expMod').disabled=m=='update';};
+// NPC editor: the manager opens this page with #npc={prefab, scene, area, uid, alias, closeUpHandle}
+const NPC=(()=>{try{const m=/[#&]npc=([^&]*)/.exec(location.hash);return m?JSON.parse(decodeURIComponent(m[1])):null;}catch(e){return null;}})();
+// a background character keeps its own palette: its colours change within it (other palettes don't apply to it)
+function lockNpcPalette(){if(typeof NPC=='undefined'||!NPC||!NPC.palette||!$('expPalette'))return;const sel=$('expPalette');
+  const esc=(t)=>t.replace(/[&<>"]/g,(c)=>'&#'+c.charCodeAt(0)+';');
+  sel.innerHTML='<option value="">Keep the game\'s colours</option><option value="'+esc(NPC.palette)+'" selected>'+esc(NPC.palette)+' (its own palette)</option>';
+  sel.title='A background character keeps its own palette ('+NPC.palette+'): its colours change within it.';}
+if(NPC){const o=document.createElement('option');o.value='npc';o.textContent='This background character in '+NPC.area;$('expMode').prepend(o);$('expMode').value='npc';$('expMode').onchange();
+  if(!$('expMod').value)$('expMod').value=slug(NPC.alias+'-'+NPC.area);}
 async function saveFile(filename,data){
   if(self.MM)return MM.save(filename,data);
   const dl=window.claude&&window.claude.use?await window.claude.use('downloads').catch(()=>null):null;
@@ -893,7 +1007,7 @@ async function autoLoadCharacter(){if(!CH||!GAME.entries.size)return;const me=CH
     for(const p of parts)if(p.entity&&!p.model&&!p.newModel)add(findGame(p.origModel));
     for(const o of allOwners())if(o.surface.refs)for(const [k,r] of Object.entries(o.surface.refs)){if(o.surface.maps[k].img)continue;add(findGame(r.path));}
     if(CH.bodyModelPath&&!CH.bodyModel)add(findGame(CH.bodyModelPath));
-    if(!CH.scene)add(findGame(CH.C.selfPath.replace(/\.prefab_baked$/i,'_cheapminifig.scene_baked')));
+    if(!CH.scene&&!CH.C.root)add(findGame(CH.C.selfPath.replace(/\.prefab_baked$/i,'_cheapminifig.scene_baked')));
     if(!want.size)break;for(const k of want.keys())tried.add(k);total+=want.size;
     say('Loading '+total+' game files for '+CH.C.baseName+'…');
     const files=[];for(const e of want.values()){if(CH!==me)return;try{files.push(await gameFile(e));}catch(err){console.warn(e.path,err);}}

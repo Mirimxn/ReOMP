@@ -548,6 +548,10 @@ fn import_paths(app: &AppHandle, paths: Vec<PathBuf>) -> Outcome {
     };
     // Scan first so the batch is checked against what is on disk right now.
     core.rescan();
+    let paths = match palette_files_as_mods(&core, paths) {
+        Ok(paths) => paths,
+        Err(errors) => return Outcome::rejected("Nothing was imported:", errors),
+    };
     let outcome = match library::import(&dir, &core.library, &paths) {
         Ok(summary) => Outcome::ok(
             summary
@@ -583,6 +587,46 @@ pub async fn get_library(state: State<'_, AppState>) -> Result<LibraryView, Stri
 }
 
 /// Shared by drag-and-drop and the file picker.
+/// A dropped or picked CHARACTERPALETTEDATA.PRJ becomes a mod of its changes
+/// from the game's own file (a new version when that mod is already there).
+fn palette_files_as_mods(core: &Core, paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, Vec<String>> {
+    if !paths.iter().any(|p| crate::palette::is_palette_file(p)) {
+        return Ok(paths);
+    }
+    let Some(temp_dir) = core.deploy.data_dir.as_ref().map(|d| d.join("tmp")) else {
+        return Err(vec!["The mod library isn't available.".into()]);
+    };
+    let Some(game_dir) = core.state.targets.values().filter_map(|t| t.path.clone()).find(|p| targets::validate_game_dir(p).is_ok()) else {
+        return Err(vec!["Choose the game folder first: the palette's changes are worked out from the game's own file.".into()]);
+    };
+    let original = crate::palette::read_original(&game_dir).map_err(|e| vec![format!("Couldn't read the game's palette: {e}")])?;
+    let mut next = core
+        .library
+        .packages
+        .get(crate::palette::CHANGES_ID)
+        .and_then(|v| v.keys().next_back().copied())
+        .map_or(Version(1, 0, 0), |v| Version(v.0, v.1, v.2 + 1));
+    let mut out = Vec::new();
+    for path in paths {
+        if !crate::palette::is_palette_file(&path) {
+            out.push(path);
+            continue;
+        }
+        let name = path.display();
+        let bytes = std::fs::read(&path).map_err(|e| vec![format!("Can't read {name}: {e}")])?;
+        let edits = crate::palette::diff(&original, &bytes).map_err(|e| vec![format!("{name}: {e}")])?;
+        if edits.is_empty() {
+            return Err(vec![format!("{name} has the same colours as the game's own palette, so there is nothing to add.")]);
+        }
+        std::fs::create_dir_all(&temp_dir).map_err(|e| vec![e.to_string()])?;
+        let zip = temp_dir.join(format!("{}-{next}.zip", crate::palette::CHANGES_ID));
+        crate::palette::write_changes_mod(&edits, &next.to_string(), &zip).map_err(|e| vec![e])?;
+        out.push(zip);
+        next = Version(next.0, next.1, next.2 + 1);
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 pub async fn import_zips(app: AppHandle, paths: Vec<String>) -> Result<Outcome, String> {
     let paths = paths.into_iter().map(PathBuf::from).collect();
@@ -594,7 +638,7 @@ pub async fn import_zips(app: AppHandle, paths: Vec<String>) -> Result<Outcome, 
 #[tauri::command]
 pub async fn pick_and_import(app: AppHandle) -> Result<Outcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let picked = app.dialog().file().add_filter("Mod ZIP", &["zip"]).blocking_pick_files();
+        let picked = app.dialog().file().add_filter("Mod ZIP or palette file", &["zip", "prj"]).blocking_pick_files();
         let paths: Vec<PathBuf> = picked
             .unwrap_or_default()
             .into_iter()
@@ -952,6 +996,319 @@ pub async fn assets_read(app: AppHandle, path: String, source: u32) -> Result<ta
     .map_err(|e| e.to_string())?
 }
 
+/// One game file from the archives (the latest archive holding it), ignoring loose copies.
+fn read_archived(index: &crate::assets::AssetIndex, path: &str) -> Result<Vec<u8>, String> {
+    let item = index
+        .with_prefix(path)
+        .iter()
+        .filter(|i| i.path == path && i.source != crate::assets::LOOSE)
+        .max_by_key(|i| i.source)
+        .ok_or_else(|| format!("{path} isn't in the game's archives"))?;
+    index.read(item, &crate::assets::GameCodecs::for_game(&index.game_dir))
+}
+
+/// A game file as the game sees it with the installed mods: a copy a mod placed in the game folder if
+/// there is one, otherwise the archive's, with the installed mods' unpack patches applied.
+fn read_modded(index: &crate::assets::AssetIndex, path: &str) -> Result<Vec<u8>, String> {
+    // the game folder is read directly, not through the index, so files the manager placed or removed since
+    // the index was built count (the folder's names are upper case; Windows ignores case anyway)
+    let on_disk = [path.to_ascii_uppercase(), path.to_string()]
+        .into_iter()
+        .map(|p| index.game_dir.join(p))
+        .find(|p| p.is_file());
+    let bytes = match on_disk {
+        Some(file) => std::fs::read(&file).map_err(|e| format!("can't read {}: {e}", file.display()))?,
+        None => read_archived(index, path)?,
+    };
+    Ok(crate::npc::apply_installed_patches(&index.game_dir, path, bytes))
+}
+
+/// A texture as installed: palettes name atlas pictures without the `_dx11` the PC files carry.
+fn read_texture_modded(index: &crate::assets::AssetIndex, path: &str) -> Result<Vec<u8>, String> {
+    let path = path.to_ascii_lowercase();
+    match read_modded(index, &path) {
+        Ok(bytes) => Ok(bytes),
+        Err(first) => match path.strip_suffix(".texture").filter(|p| !p.ends_with("_dx11")) {
+            Some(stem) => read_modded(index, &format!("{stem}_dx11.texture")).map_err(|_| first),
+            None => Err(first),
+        },
+    }
+}
+
+/// The game path an atlas picture is stored at (with `_dx11` when the palette leaves it out).
+fn texture_game_path(index: &crate::assets::AssetIndex, path: &str) -> String {
+    let path = path.to_ascii_lowercase();
+    if index.with_prefix(&path).iter().any(|i| i.path == path) {
+        return path;
+    }
+    match path.strip_suffix(".texture") {
+        Some(stem) if !stem.ends_with("_dx11") => format!("{stem}_dx11.texture"),
+        _ => path,
+    }
+}
+
+/// The palette as the game sees it: population-palette's merged copy when it is installed.
+fn read_palette_modded(game_dir: &std::path::Path) -> Result<Vec<u8>, String> {
+    let merged = game_dir.join("mods").join(crate::palette::PROVIDER).join(crate::palette::MERGED_SRC);
+    match std::fs::read(&merged) {
+        Ok(bytes) => Ok(bytes),
+        Err(_) => crate::palette::read_original(game_dir),
+    }
+}
+
+/// Population scenes that list at least one background character, by game directory and archive fingerprint.
+static NPC_AREAS: std::sync::Mutex<Option<(std::path::PathBuf, String, Vec<(String, String)>)>> = std::sync::Mutex::new(None);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NpcArea {
+    path: String,
+    name: String,
+}
+
+/// The areas with background characters: the population scenes in the archives that list at least one.
+/// Reading every scene takes a few seconds, so the list is kept until the game's archives change.
+#[tauri::command]
+pub async fn npc_areas(app: AppHandle) -> Result<Vec<NpcArea>, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let print = format!("{:?}", crate::assets::fingerprint(&index.game_dir));
+        if let Some((dir, p, list)) = NPC_AREAS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if *dir == index.game_dir && *p == print {
+                return Ok(list.iter().map(|(path, name)| NpcArea { path: path.clone(), name: name.clone() }).collect());
+            }
+        }
+        let (items, _) = index.search(crate::npc::SCENE_SUFFIX, "", 100_000);
+        let mut paths: Vec<String> = items
+            .into_iter()
+            .filter(|i| i.path.ends_with(crate::npc::SCENE_SUFFIX) && i.source != crate::assets::LOOSE)
+            .map(|i| i.path.clone())
+            .collect();
+        paths.sort();
+        paths.dedup();
+        let mut list: Vec<(String, String)> = paths
+            .into_iter()
+            .filter(|p| {
+                read_archived(&index, p).is_ok_and(|scene| {
+                    crate::npc::parse_scene_agents(&scene)
+                        .iter()
+                        .any(|a| a.lightweight.path.as_deref().is_some_and(|l| l.to_ascii_lowercase().starts_with("chars/")))
+                })
+            })
+            .map(|p| {
+                let name = crate::npc::area_name(&p);
+                (p, name)
+            })
+            .collect();
+        list.sort_by(|a, b| a.1.cmp(&b.1));
+        *NPC_AREAS.lock().unwrap_or_else(|e| e.into_inner()) = Some((index.game_dir.clone(), print, list.clone()));
+        Ok(list.into_iter().map(|(path, name)| NpcArea { path, name }).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The agent types an area's population scene loads, with their names, palettes and far-away cells.
+#[tauri::command]
+pub async fn npc_area(app: AppHandle, path: String) -> Result<Vec<crate::npc::NpcView>, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let original_scene = read_archived(&index, &path)?;
+        let scene = read_modded(&index, &path)?;
+        let agent_types = crate::npc::parse_agent_types(&read_modded(&index, crate::npc::AGENT_TYPES_PATH)?)?;
+        let static_agent_types =
+            crate::npc::parse_static_agent_types(&read_modded(&index, crate::npc::STATIC_AGENT_TYPES_PATH)?)?;
+        let palettes = crate::palette::parse(&read_palette_modded(&index.game_dir)?)?;
+        let mut out = crate::npc::describe(&crate::npc::Sources {
+            scene_path: &path,
+            scene: &scene,
+            original_scene: &original_scene,
+            agent_types: &agent_types,
+            static_agent_types: &static_agent_types,
+            palettes: &palettes,
+        });
+        // puzzle and quest characters: placed by the area's other scenes, in its folder and below
+        let folder = path.rsplit_once('/').map(|(f, _)| format!("{f}/")).unwrap_or_default();
+        let mut scenes: Vec<String> = index
+            .with_prefix(&folder)
+            .iter()
+            .filter(|i| i.path.ends_with(".scene_baked") && i.path != path && i.source != crate::assets::LOOSE)
+            .map(|i| i.path.clone())
+            .collect();
+        // and the area's puzzles and events, kept in their own folders (levels/hub/events/puzzles_federaldistrict/
+        // for federal district)
+        let compact: String = crate::npc::area_name(&path).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if compact.len() >= 4 {
+            scenes.extend(
+                index
+                    .with_prefix("levels/hub/events/")
+                    .iter()
+                    .filter(|i| i.path.ends_with(".scene_baked") && i.source != crate::assets::LOOSE)
+                    .filter(|i| {
+                        let folder = i.path.rsplit_once('/').map(|(f, _)| f).unwrap_or("");
+                        folder.replace('_', "").contains(&compact)
+                    })
+                    .map(|i| i.path.clone()),
+            );
+        }
+        scenes.sort();
+        scenes.dedup();
+        let mut next_uid = 1_000_000;
+        for other in scenes.iter().take(600) {
+            let (Ok(original), Ok(modded)) = (read_archived(&index, other), read_modded(&index, other)) else { continue };
+            out.extend(crate::npc::placed_characters(other, &modded, &original, &mut next_uid));
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A game file as installed (for the far-away preview's models).
+#[tauri::command]
+pub async fn npc_file(app: AppHandle, path: String) -> Result<tauri::ipc::Response, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || read_modded(&index, &path.to_ascii_lowercase()).map(tauri::ipc::Response::new))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// A whole atlas picture (1024 x 1280) as RGBA, for picking a cell.
+#[tauri::command]
+pub async fn npc_atlas(app: AppHandle, atlas: String) -> Result<tauri::ipc::Response, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::npc::atlas_rgba(&read_texture_modded(&index, &atlas)?).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FarLook {
+    mod_id: String,
+    name: String,
+    area: String,
+    character: String,
+    palette: String,
+    atlas: String,
+    current_cell: i32,
+    cell: i32,
+    /// A 128 x 128 RGBA picture painted into `cell`, if any.
+    image: Option<Vec<u8>>,
+}
+
+/// A mod (ZIP bytes) that changes a background character's far-away look: points its palette at another
+/// cell of the same atlas picture (an unpack patch on the palette) and/or paints a picture into the cell
+/// (a copy of the atlas picture). The NPC editor hands it to the library like the character maker does.
+#[tauri::command]
+pub async fn npc_far_mod(app: AppHandle, look: FarLook) -> Result<tauri::ipc::Response, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let id = look.mod_id.trim().to_ascii_lowercase();
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err("Give the mod a folder name made of letters, digits, - and _.".to_string());
+        }
+        let hx = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let mut actions = Vec::new();
+        let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+        if look.cell != look.current_cell {
+            let palette = crate::palette::read_original(&index.game_dir)?;
+            let (find, replace) = crate::npc::cell_patch(&palette, &look.palette, &look.atlas, look.cell)?;
+            actions.push(serde_json::json!({"typeId": "asset-replacement/patch", "payload": {
+                "path": crate::palette::GAME_PATH.to_ascii_lowercase(), "find": hx(&find), "replace": hx(&replace)}}));
+        }
+        let mut dependencies = vec![serde_json::json!({"id": "asset-replacement", "minVersion": "1.2.0"})];
+        if let Some(image) = &look.image {
+            if image.len() != crate::npc::CELL * crate::npc::CELL * 4 {
+                return Err("The picture for a cell must be 128 x 128 pixels.".into());
+            }
+            if !(0..80).contains(&look.cell) {
+                return Err("That cell isn't one of the picture's 80 cells.".into());
+            }
+            // the manager paints every enabled mod's cells into one copy of the picture
+            let src = format!("CELLS/{}.RGBA", look.cell);
+            actions.push(serde_json::json!({"typeId": crate::npc::CELL_ACTION, "payload": {
+                "atlas": texture_game_path(&index, &look.atlas), "cell": look.cell, "srcPath": src}}));
+            files.push((src, image.clone()));
+            dependencies.push(serde_json::json!({"id": crate::palette::PROVIDER, "minVersion": "1.4.0"}));
+        }
+        if actions.is_empty() {
+            return Err("Choose another cell or a picture first.".into());
+        }
+        let manifest = serde_json::json!({
+            "name": (if look.name.trim().is_empty() { format!("{} far away ({})", look.character, look.area) } else { look.name.trim().to_string() }),
+            "version": "1.0.0",
+            "description": (format!("Changes how {} looks far away{}.", look.character, if look.image.is_some() { " (its own picture in a cell of the area's atlas)" } else { "" })),
+            "dependencies": dependencies,
+            "actions": actions,
+        });
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buf);
+            let options = zip::write::SimpleFileOptions::default();
+            let mut put = |name: String, data: &[u8]| -> Result<(), String> {
+                zip.start_file(name, options).map_err(|e| e.to_string())?;
+                std::io::Write::write_all(&mut zip, data).map_err(|e| e.to_string())
+            };
+            put(format!("{id}/mod.json"), serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?.as_bytes())?;
+            for (name, data) in &files {
+                put(format!("{id}/{name}"), data)?;
+            }
+            zip.finish().map_err(|e| e.to_string())?;
+        }
+        Ok(tauri::ipc::Response::new(buf.into_inner()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// One far-away cell of an atlas picture as 128 x 128 RGBA.
+#[tauri::command]
+pub async fn npc_cell(app: AppHandle, atlas: String, cell: i32) -> Result<tauri::ipc::Response, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let texture = read_texture_modded(&index, &atlas)?;
+        let cell = usize::try_from(cell).map_err(|_| format!("cell {cell} isn't valid"))?;
+        crate::npc::atlas_cell(&texture, cell).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Starts the game from the first set-up game folder. The manager's window
+/// stays open; while it is still installing mods the game isn't started.
+#[tauri::command]
+pub fn launch_game(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let core = lock(&state);
+    if matches!(core.deploy.status, crate::deployer::DeployStatus::Working) {
+        return Err("The Mod Manager is still installing mods. Start the game when it has finished.".into());
+    }
+    let Some(dir) = core.state.targets.values().filter(|t| t.enabled).filter_map(|t| t.path.clone()).find(|p| targets::validate_game_dir(p).is_ok()) else {
+        return Err("Choose the game folder first.".into());
+    };
+    std::process::Command::new(dir.join(targets::GAME_EXE))
+        .current_dir(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't start the game: {e}"))
+}
+
+/// The character names in the game's background-character palette, for the
+/// character maker's choice of which palette a background character uses.
+#[tauri::command]
+pub async fn palette_characters(app: AppHandle) -> Result<Vec<String>, String> {
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = crate::palette::read_original(&index.game_dir)?;
+        Ok(crate::palette::parse(&bytes)?.into_iter().map(|c| c.name).collect())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Files the player dropped on the window this session. The character maker can
 /// read these, and only these, through `read_dropped`.
 #[derive(Default)]
@@ -1097,6 +1454,35 @@ fn package_file_name(name: &str) -> String {
     format!("{}.zip", if clean.is_empty() { "mod".to_string() } else { clean })
 }
 
+/// Saves bytes from one of the tool tabs (the colour editor's recoloured GHG, the mesh import's GSC, an FBX)
+/// where the player picks, under the name in the `file-name` header.
+#[tauri::command]
+pub async fn save_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Outcome, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected the file as the request body".into());
+    };
+    let bytes = bytes.clone();
+    let name = request.headers().get("file-name").and_then(|v| v.to_str().ok()).unwrap_or("file.bin").to_string();
+    // only the name itself, never a path
+    let name: String = name.rsplit(['/', '\\']).next().unwrap_or("file.bin").chars().filter(|c| !c.is_control()).collect();
+    let extension = name.rsplit_once('.').map(|(_, e)| e.to_string()).unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app.dialog().file().set_title("Save the file").set_file_name(&name);
+        if !extension.is_empty() {
+            dialog = dialog.add_filter(format!(".{extension} file"), &[extension.as_str()]);
+        }
+        let Some(picked) = dialog.blocking_save_file() else {
+            return Outcome::ok(Vec::new());
+        };
+        match picked.into_path().map_err(|e| e.to_string()).and_then(|out| std::fs::write(&out, &bytes).map(|_| out).map_err(|e| e.to_string())) {
+            Ok(out) => Outcome::ok(vec![format!("Saved {}.", out.display())]),
+            Err(e) => Outcome::rejected("Couldn't save the file:", Some(e)),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// A mod ZIP made by the character maker (the request body, file name in the
 /// `file-name` header). With `to-library: 1` it goes through the same import as
 /// a dropped ZIP; otherwise the player picks where to save it.
@@ -1132,7 +1518,7 @@ pub async fn package_bytes(app: AppHandle, request: tauri::ipc::Request<'_>) -> 
                 .file()
                 .set_title("Save the mod ZIP")
                 .set_file_name(&file_name)
-                .add_filter("Mod ZIP", &["zip"])
+                .add_filter("Mod ZIP or palette file", &["zip", "prj"])
                 .blocking_save_file()
             else {
                 return Outcome::ok(Vec::new());
@@ -1259,7 +1645,7 @@ pub async fn draft_build(app: AppHandle, draft: crate::draft::Draft, to_library:
                 .file()
                 .set_title("Save the mod ZIP")
                 .set_file_name(&file_name)
-                .add_filter("Mod ZIP", &["zip"])
+                .add_filter("Mod ZIP or palette file", &["zip", "prj"])
                 .blocking_save_file()
             else {
                 return Outcome::ok(Vec::new());

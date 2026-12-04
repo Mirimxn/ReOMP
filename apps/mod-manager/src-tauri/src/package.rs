@@ -29,6 +29,19 @@ pub struct Manifest {
     pub dependencies: Vec<Dependency>,
     /// Game files the mod replaces or adds, from its resource actions.
     pub resources: Vec<Resource>,
+    /// Background-character colour changes, from `population-palette/set` actions.
+    pub palette_edits: Vec<crate::palette::Edit>,
+    /// Far-away pictures painted into atlas cells, from `population-palette/cell` actions.
+    pub cell_images: Vec<CellImage>,
+}
+
+/// A 128 x 128 picture (raw RGBA file `src` in the mod) for cell `cell` of the atlas picture `atlas` (game path,
+/// lower case). The manager paints every enabled mod's cells into one copy of each picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellImage {
+    pub atlas: String,
+    pub cell: u32,
+    pub src: String,
 }
 
 /// One declared game file: `path` in the game folder (upper case, `/`) and the
@@ -262,9 +275,32 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
         dependencies.push(Dependency { id, min_version });
     }
     let mut resources: Vec<Resource> = Vec::new();
+    let mut palette_edits = Vec::new();
+    let mut cell_images = Vec::new();
     if let Some(Value::Array(actions)) = object.get("actions") {
         for action in actions {
             let type_id = action.get("typeId").and_then(Value::as_str).unwrap_or("");
+            if type_id == crate::palette::SET_ACTION {
+                palette_edits.push(crate::palette::parse_edit(action.get("payload"))?);
+                continue;
+            }
+            if type_id == crate::npc::CELL_ACTION {
+                let payload = action.get("payload");
+                let text = |name: &str| payload.and_then(|p| p.get(name)).and_then(Value::as_str);
+                let cell = payload.and_then(|p| p.get("cell")).and_then(Value::as_u64);
+                let (Some(atlas), Some(cell), Some(src)) = (text("atlas"), cell, text("srcPath")) else {
+                    return Err(format!("a {type_id} action in mod.json needs \"atlas\", \"cell\" and \"srcPath\""));
+                };
+                let src = src.replace('\\', "/");
+                if safe_segments(&src).is_none() {
+                    return Err(format!("srcPath \"{src}\" in mod.json isn't a safe path inside the mod"));
+                }
+                if cell >= 80 {
+                    return Err(format!("cell {cell} in mod.json isn't one of an atlas picture's 80 cells"));
+                }
+                cell_images.push(CellImage { atlas: atlas.replace('\\', "/").to_ascii_lowercase(), cell: cell as u32, src });
+                continue;
+            }
             if !RESOURCE_ACTIONS.contains(&type_id) {
                 continue;
             }
@@ -284,7 +320,7 @@ pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
             resources.push(Resource { path, src });
         }
     }
-    Ok(Manifest { name, description, version, dependencies, resources })
+    Ok(Manifest { name, description, version, dependencies, resources, palette_edits, cell_images })
 }
 
 #[cfg(test)]
