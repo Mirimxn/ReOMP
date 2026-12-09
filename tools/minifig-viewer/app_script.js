@@ -670,8 +670,10 @@ function renderCharacter(){const sec=$('charSec'),ex=$('exportSec');sec.hidden=e
 // a custom model goes in under a name of its own: its file, its header and the shader and texture-list files it names all agree,
 // it gets its own resource id (which the prefab then uses), and it cannot replace a game model or another mod's
 function sameLen(s,L,salt){s=s.toLowerCase().replace(/[^a-z0-9_]/g,'');const h=PF.crc32(PF.enc(salt)).toString(36).padStart(7,'0');while(s.length<L)s+=h;return s.slice(0,L);}
-async function packModel(p,P,tag){const B=p.newModel.bytes,sp=p.newModel.selfPath;const ext=sp.split('.').pop().toUpperCase();
-  const dir=sp.slice(0,sp.lastIndexOf('/')+1).toUpperCase();const fileStem=p.newModel.name.replace(/\.[^.]+$/,'').toLowerCase();
+// dirFrom: the folder to pack it in (a puzzle scene's copy goes next to the model it replaces, so the scene's load
+// list only renames that file)
+async function packModel(p,P,tag,dirFrom){const B=p.newModel.bytes,sp=p.newModel.selfPath;const ext=sp.split('.').pop().toUpperCase();
+  const ds=dirFrom||sp;const dir=ds.slice(0,ds.lastIndexOf('/')+1).toUpperCase();const fileStem=p.newModel.name.replace(/\.[^.]+$/,'').toLowerCase();
   const ref=(PF.modelStem(B)||sp.split('/').pop().replace(/_dx11\.[^.]+$/i,'')).toLowerCase();
   let U=sameLen(ref.split('_')[0]+'_'+P+(tag||''),ref.length,P+'|'+ref+'|'+tag);if(U===ref)U=U.slice(0,-1)+(U.endsWith('z')?'y':'z');
   const id=new Uint8Array(16);crypto.getRandomValues(id);
@@ -816,7 +818,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   async function gameTex(g,folder,stem){const key='game|'+g.path.toLowerCase()+'|'+stem;if(cache.has(key))return cache.get(key);
     const e=findGame(g.path);if(!e){console.warn('not in the game files:',g.path);return g;}
     const b=await readGame(e);let r;
-    if(isPopulation()){say('Copying '+g.path.split('/').pop()+'…');await tick();
+    if(isPopulation()||inScene){say('Copying '+g.path.split('/').pop()+'…');await tick();
       const gp=`Chars/Super_Character_Texture/${folder.toUpperCase()}/${stem.toUpperCase()}_DX11.texture`;
       const rel=`CHARS/SUPER_CHARACTER_TEXTURE/${folder.toUpperCase()}/${stem.toUpperCase()}_DX11.texture`;
       const t=PF.retargetTexture(b,gp,null);files.push([rel,t.data]);resources.push(rel);
@@ -837,7 +839,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     const same=parts.filter(q=>q.entity&&((q.newModel?q.newModel.path:q.origModel).split('/').slice(-2,-1)[0]||'additionalmodel')==folder);
     const tag=same.length>1?String(same.indexOf(p)+1):'';
     if(p.newModel){pc.model={path:p.newModel.path};
-      if(!p.newModel.orig){const pk=await packModel(p,P,tag);pc.model={path:pk.path,id:pk.id};files.push(...pk.files);resources.push(...pk.files.map(f=>f[0]));if(pk.missing.length)alone.push(p.newModel.name+' ('+pk.missing.join(', ')+')');}pc.special=p.special||'[All Specials]';pc.tex={};
+      if(!p.newModel.orig||inScene){const pk=await packModel(p,P,tag,inScene?p.origModel:null);pc.model={path:pk.path,id:pk.id};files.push(...pk.files);resources.push(...pk.files.map(f=>f[0]));if(pk.missing.length)alone.push(p.newModel.name+' ('+pk.missing.join(', ')+')');}pc.special=p.special||'[All Specials]';pc.tex={};
       const cf=(s.refs&&s.refs.color)?s.refs.color.field:'diffuse_1';
       for(const k of EXPORT_MAPS){const m=s.maps[k];let t=await texFor(m,folder,[folder,P,tag,KIND_TAG[k]].filter(Boolean).join('_'),null);if(t===undefined)t=null;
         if(k=='color'){pc.tex.diffuse_0=cf=='diffuse_0'?t:null;pc.tex.diffuse_1=cf=='diffuse_1'?t:null;}else pc.tex[MAP_FIELD[k]]=t;}
@@ -854,7 +856,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     if(p.rigid&&p.origPlace&&['x','y','z'].some(a=>Math.abs(p.place[a]-p.origPlace[a])>1e-5))pc.place=[p.place.x,p.place.y,p.place.z];
     plan.parts.push(pc);}
   say('Writing the prefab…');await tick();
-  const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root});const dir=pre.selfPath.slice(0,pre.selfPath.lastIndexOf('/')+1).toUpperCase();
+  const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root,inPlace:inScene});const dir=pre.selfPath.slice(0,pre.selfPath.lastIndexOf('/')+1).toUpperCase();
   const prefabRel=inScene?pre.selfPath.toUpperCase():dir+pname.toUpperCase()+'.PREFAB_BAKED';files.unshift([prefabRel,pre.data]);
   if(!replace)resources.unshift(prefabRel);
   let sceneRel=null;
@@ -895,7 +897,11 @@ async function exportMod(){if(!CH)return;const C=CH.C;
         ...resources.filter(r=>r!=prefabRel).map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}}))]};
     files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
     await saveFile(mod+'.zip',PF.zip(files.map(([n,d])=>[mod+'/'+n,d])));
-    say((self.MM?MM.done(mod):'Exported '+mod+'.zip')+': '+npc.alias+' ('+C.root+') changed in '+npc.scene.split('/').pop()+'. Other characters in that scene and other areas keep their look. Another mod that replaces the same scene would clash with it.');return;}
+    const others=(typeof sceneCharacters=='function'?sceneCharacters(CH.bytes):[]).filter(r=>r!==C.root);
+    say((self.MM?MM.done(mod):'Exported '+mod+'.zip')+': '+npc.alias+' ('+C.root+') changed in '+npc.scene.split('/').pop()+'.'+
+      (pre.shared&&pre.shared.length?' The scene keeps its own file list, so a file is replaced for everyone in it: '+others.join(', ')+' change too where they used '+pre.shared.map(x=>x.split('/').pop()).join(', ')+'.':'')+
+      (pre.unplaced&&pre.unplaced.length?' No room in the scene\'s list for '+pre.unplaced.map(x=>x.split('/').pop()).join(', ')+': it will not show.':'')+
+      ' Another mod that replaces the same scene would clash with it.');return;}
   if(npc){   // NPC editor: a renamed copy (same name length) that only this area's population scene points at
     const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
     const find=PF.unhex(npc.closeUpHandle);const fv=new DataView(find.buffer);const at=npc.prefix??4;   // the UID before a population entry's handle

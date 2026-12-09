@@ -122,6 +122,44 @@ function addDependencies(d,entries){const D=Deps(d);let blob=[...D.blob];const n
   const out=cat([d.slice(0,D.base),head,new Uint8Array(blob),nb,D.pre.slice(0,8),u32be(recs.length),...recs,d.slice(D.after,D.hdr_end)]);
   dv(out).setUint32(0,out.length-4,false);
   return cat([out,d.slice(D.hdr_end)]);}
+// the in-place load list of a changed scene (see apply): renamed records keep their ids, so the new files and every
+// handle naming them take those ids (idMap for the files). Files with no record to take over (a second file for one
+// record, a map where the scene had none) get a duplicate record of the list (the scene lists some files twice).
+function renameInPlace(d,ip,log){const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+  const D=Deps(d);let blob=[...D.blob];const nodes=D.nodes.map(n=>n.slice());let nfiles=D.nfiles;const recs=D.recs.map(r=>r.slice());
+  const nameAt=(off)=>{let e=off;while(blob[e]!==0)e++;return String.fromCharCode(...blob.slice(off,e));};
+  const child=(par,name)=>{for(let i=1;i<nodes.length;i++){const n=nodes[i];if(n[3]==par&&n[2]>=0&&nameAt(n[2]).toLowerCase()==name.toLowerCase())return i;}return null;};
+  const folderNode=(parts)=>{let par=0;for(const part of parts){let c=child(par,part);
+      if(c==null){const off=blob.length;blob.push(...enc(part),0,0);c=nodes.length;nodes.push([0,nodes[par][0],off,par,0]);nodes[par][0]=c;}par=c;}return par;};
+  // the leaf node for a path: renamed in place when only renamed records use it and the folder is the same
+  const leafFor=(path,oldNode,only)=>{const parts=path.split('/');const leaf=parts.pop();const par=folderNode(parts);
+    const have=child(par,leaf);if(have!=null)return have;
+    if(oldNode!=null&&only&&nodes[oldNode][3]==par){const off=blob.length;blob.push(...enc(leaf),0,0);nodes[oldNode][2]=off;return oldNode;}
+    const off=blob.length;blob.push(...enc(leaf),0,0);const c=nodes.length;nodes.push([0,nodes[par][0],off,par,nfiles++]);nodes[par][0]=c;return c;};
+  const idMap={};const unplaced=[];const swapIds=[];
+  const pathOf=(k)=>{const parts=[];let i=dv(recs[k]).getUint32(4,false);const seen=new Set();while(i&&!seen.has(i)){seen.add(i);parts.push(nameAt(nodes[i][2]));i=nodes[i][3];}return parts.reverse().join('/').toLowerCase();};
+  const firstOf=new Map();const dups=[];for(let k=0;k<recs.length;k++){const p=pathOf(k);if(firstOf.has(p))dups.push(k);else firstOf.set(p,k);}
+  for(const r of ip.renames.values()){const ks=[];for(let k=0;k<recs.length;k++)if(pathOf(k)===r.op.toLowerCase())ks.push(k);
+    if(!ks.length){ip.extra.push([r.np,r.nid]);continue;}
+    const oldNode=dv(recs[ks[0]]).getUint32(4,false);const users=recs.filter(x=>dv(x).getUint32(4,false)==oldNode).length;
+    const leaf=leafFor(r.np,oldNode,users==ks.length);const oid=recs[ks[0]].slice(28,44);
+    for(const k of ks)dv(recs[k]).setUint32(4,leaf,false);
+    idMap[hx(r.nid)]=oid;swapIds.push([r.nid,oid]);log.push(r.op+' → '+r.np+' (its record, id kept)');}
+  const free=dups.filter(k=>dv(recs[k]).getUint32(0,false)===0x24);   // spare texture records
+  const seenNew=new Set();
+  for(const [np,nid] of ip.extra){const key=np.toLowerCase();if(seenNew.has(key))continue;seenNew.add(key);
+    if([...Array(recs.length).keys()].some(k=>pathOf(k)===key))continue;
+    const isTex=/\.texture$/i.test(np);const k=isTex?free.shift():undefined;
+    if(k===undefined){unplaced.push(np);log.push('no record left for '+np);continue;}
+    dv(recs[k]).setUint32(4,leafFor(np,null,false),false);recs[k].set(nid,28);log.push(np+' takes a spare record');}
+  const head=new Uint8Array(20);const hv=dv(head);[D.one,D.two,nfiles,nodes.length,blob.length].forEach((x,i)=>hv.setUint32(4*i,x,false));
+  const nb=new Uint8Array(12*nodes.length);const nv=dv(nb);
+  nodes.forEach((n,i)=>{nv.setUint16(i*12,n[0],false);nv.setUint16(i*12+2,n[1],false);nv.setInt32(i*12+4,n[2],false);nv.setUint16(i*12+8,n[3],false);nv.setUint16(i*12+10,n[4],false);});
+  let out=cat([d.slice(0,D.base),head,new Uint8Array(blob),nb,D.pre.slice(0,8),u32be(recs.length),...recs,d.slice(D.after,D.hdr_end)]);
+  dv(out).setUint32(0,out.length-4,false);out=cat([out,d.slice(D.hdr_end)]);
+  // the handles of the renamed files take the records' ids
+  const body=dv(out).getUint32(0,false)+4;for(const [nid,oid] of swapIds)for(const o of findAll(out,nid,body))out.set(oid,o);
+  return {data:out,idMap,unplaced};}
 function dropRecords(d,keepFn){const N=Deps(d);const keep=[];for(let k=0;k<N.nrec;k++)if(keepFn(N.path(N.recNode(k))))keep.push(k);
   if(keep.length==N.nrec)return d;
   const out=cat([d.slice(0,N.rec_at-4),u32be(keep.length),...keep.map(k=>N.recs[k]),d.slice(N.after)]);
@@ -288,7 +326,9 @@ function apply(d0,plan,ctx){
   const C=readCharacter(d0,ctx&&ctx.root);const d=d0.slice();const v=dv(d);const edits=[];const log=[];
   const same=[];   // same-size writes
   const swaps=[];   // [old path, old id, new path, new id] of each handle that now names another file
-  const noteSwap=(p,path,id)=>{if(path!=null&&id&&d0[p+4]){const L=dv(d0).getUint32(p+21,true);swaps.push([latin(d0,p+25,p+25+L-1),d0.slice(p+5,p+21),path,id]);}};
+  const fresh=[];   // handles that named no file before and now name one: [path, id]
+  const noteSwap=(p,path,id)=>{if(path!=null&&id&&d0[p+4]){const L=dv(d0).getUint32(p+21,true);swaps.push([latin(d0,p+25,p+25+L-1).split('\0')[0],d0.slice(p+5,p+21),path,id]);}
+    else if(path!=null&&id)fresh.push([path,id]);};
   const putHandle=(p,path,id)=>{noteSwap(p,path,id);edits.push([p,handleLen(d,p),path==null?EMPTY_HANDLE:handleBytes(path,id)]);};
   const setTint=(ov,rgb)=>{if(ov.tintEn==null)return;d[ov.tintEn]=1;rgb.forEach((c,i)=>v.setFloat32(ov.tint+4*i,c,true));};
   // body
@@ -338,6 +378,19 @@ function apply(d0,plan,ctx){
   const srcName=enc('/'+N+(C.isScene?'_cheapminifig.scene\0':'.prefab\0'));const so=find(d,srcName);
   if(so>0&&!plan.keepId){const oid=d.slice(so+srcName.length,so+srcName.length+16);const rid=rand16();for(const o of findAll(d,oid))d.set(rid,o);}
   if(C.roster&&plan.rosterRow){const b=enc(plan.rosterRow+'\0');d.fill(0,C.roster.pos+11,C.roster.pos+27);edits.push([C.roster.lenPos,4+v.getUint32(C.roster.lenPos,true),cat([u32le(b.length),b])]);}
+  // a scene changed in place (a puzzle character): the game only loads the files of the scene's own load list, and a
+  // longer list is not loaded. So the list keeps its records: a replaced file's record is renamed to the new file
+  // (keeping its id), and every handle in the scene that named the old file names the new one, like a hand edit of the
+  // scene would. Characters of the scene that share that file change with it.
+  const inPlace=ctx&&ctx.inPlace?{renames:new Map(),extra:[],shared:new Set()}:null;
+  if(inPlace){const L=(x)=>x.toLowerCase();
+    for(const [op,oid,np,nid] of swaps){if(L(op)===L(np))continue;const r=inPlace.renames.get(L(op));
+      if(!r)inPlace.renames.set(L(op),{op,oid,np,nid});else if(L(r.np)!==L(np))inPlace.extra.push([np,nid]);}
+    for(const [np,nid] of fresh)inPlace.extra.push([np,nid]);
+    const body=dv(d0).getUint32(0,false)+4;
+    for(const r of inPlace.renames.values()){const b=enc(r.op+'\0');
+      for(const p of findAll(d0,b,body)){const st=p-4-16-1-4;if(st<body||!(d0[st]==2&&d0[st+1]==0&&d0[st+4]==1&&dv(d0).getUint32(p-4,true)>=b.length))continue;
+        if(edits.some(e=>e[0]==st))continue;edits.push([st,handleLen(d0,st),handleBytes(r.np,r.nid)]);inPlace.shared.add(r.op);}}}
   // size-changing edits, highest position first, growing every enclosing object and the object list
   edits.sort((a,b)=>b[0]-a[0]);
   for(let i=1;i<edits.length;i++)if(edits[i][0]+edits[i][1]>edits[i-1][0])throw new Error('overlapping edits');
@@ -370,6 +423,7 @@ function apply(d0,plan,ctx){
         log.push('source path '+cur+' → '+want);}
       // its resource id: new, so the character doesn't share the base's roster id (the rename above already did this when it found it)
       if(!(so>0)){const ip=at+2+want.length+1;const oid=out.slice(ip,ip+16);const rid=rand16();for(const o of findAll(out,oid))out.set(rid,o);}}}
+  if(inPlace){const r=renameInPlace(out,inPlace,log);return {data:r.data,selfPath:C.newSelfPath,log,idMap:r.idMap,unplaced:r.unplaced,shared:[...inPlace.shared]};}
   // header load list: new textures, swapped models
   const H=Deps(out);const paths=[];for(let k=0;k<H.nrec;k++)paths.push(H.path(H.recNode(k)));
   const entries=[];
