@@ -834,6 +834,63 @@ function FarLookEditor({ npc, area, onClose }: { npc: NpcView; area: string; onC
       setNote(String(e));
     }
   };
+  // to paint outside: the chosen cell as a 128 x 128 PNG, and a UV template of the far-away head and body
+  const savePng = async (c: HTMLCanvasElement, name: string) => {
+    const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
+    if (!blob) return setNote("Couldn't make the picture.");
+    const o = await window.__TAURI__.core.invoke<{ ok: boolean; title?: string; details?: string[] }>(
+      "save_bytes",
+      await blob.arrayBuffer(),
+      { headers: { "file-name": name } },
+    );
+    setNote(o.ok ? (o.details ?? []).join(" ") || null : (o.title ?? "Couldn't save the picture"));
+  };
+  const stem = fileName(atlas).replace(/(_dx11)?\.texture$/i, "");
+  const downloadCell = async () => {
+    try {
+      const rgba = new Uint8ClampedArray(await invoke<ArrayBuffer>("npc_cell", { atlas, cell }));
+      const c = document.createElement("canvas");
+      c.width = c.height = 128;
+      c.getContext("2d")!.putImageData(new ImageData(rgba, 128, 128), 0, 0);
+      await savePng(c, `${stem}_cell${cell}.png`);
+    } catch (e) {
+      setNote(String(e));
+    }
+  };
+  const downloadTemplate = async () => {
+    try {
+      // 4 times the cell's size so the lines stay readable; scale it to 128 x 128 over the picture
+      const S = 512;
+      const c = document.createElement("canvas");
+      c.width = c.height = S;
+      const g = c.getContext("2d")!;
+      g.lineWidth = 1;
+      const parts: [string | null, string][] = [
+        [npc.body, "rgba(255,255,255,0.9)"],
+        [npc.head, "rgba(255,200,0,0.9)"],
+      ];
+      let drawn = 0;
+      for (const [prefab, colour] of parts) {
+        if (!prefab) continue;
+        const m = await bulkModelOf(prefab);
+        g.strokeStyle = colour;
+        g.beginPath();
+        for (let t = 0; t + 2 < m.idx.length; t += 3) {
+          const v = [m.idx[t], m.idx[t + 1], m.idx[t + 2]].map((i) => [m.uv[i * 2] * S, m.uv[i * 2 + 1] * S]);
+          g.moveTo(v[0][0], v[0][1]);
+          g.lineTo(v[1][0], v[1][1]);
+          g.lineTo(v[2][0], v[2][1]);
+          g.closePath();
+        }
+        g.stroke();
+        drawn++;
+      }
+      if (!drawn) return setNote("This character has no far-away models to draw.");
+      await savePng(c, `${stem}_cell${cell}_uv_template.png`);
+    } catch (e) {
+      setNote(String(e));
+    }
+  };
   const [cols, rows] = [Math.max(1, size[0] / 128), Math.max(1, size[1] / 128)];
   const col = cell % cols;
   const row = Math.floor(cell / cols);
@@ -863,6 +920,15 @@ function FarLookEditor({ npc, area, onClose }: { npc: NpcView; area: string; onC
             <input type="file" accept="image/png,image/jpeg,image/bmp" hidden onChange={(e) => e.target.files?.[0] && load(e.target.files[0])} />
           </label>
           {image && <p className="hint">Your picture goes into cell {cell}.</p>}
+          <button onClick={downloadCell} title="The chosen cell as a 128 x 128 PNG, to paint over">
+            Download cell {cell} (PNG)
+          </button>
+          <button
+            onClick={downloadTemplate}
+            title="Lines of the far-away body (white) and head (yellow) on the cell, 512 x 512 on a clear background: lay it over the cell picture at 4 times its size, or shrink it to 128 x 128"
+          >
+            Download UV template
+          </button>
           <input value={modId} onChange={(e) => setModId(e.target.value)} aria-label="Mod folder name" />
           <button className="primary" onClick={save} disabled={cell === current && !image}>
             Make the mod
@@ -1251,7 +1317,7 @@ const TABS: [Tab, string][] = [
   ["files", "Game files"],
   ["characters", "Characters"],
   ["npcs", "NPC editor"],
-  ["meshes", "Mesh import"],
+  ["meshes", "Forge"],
   ["cutscenes", "Cutscene editor"],
   ["spaceships", "Spaceship editor"],
   ["vehicles", "Vehicle editor"],
@@ -1263,7 +1329,7 @@ const PLANNED = new Set<Tab>(["cutscenes", "vehicles", "levels"]);
 /// Tabs whose page takes files dropped on the window (the character maker and the tool pages).
 const DROP_TABS = new Set<Tab>(["characters", "spaceships", "meshes"]);
 
-/// A tool page from public/ (the spaceship editor, the FBX to GSC mesh import), with the bridge in
+/// A tool page from public/ (the spaceship editor, Forge), with the bridge in
 /// public/reomp-bridge.js for saving, files dropped on the window and the game's files. With `game`, the
 /// game's file index is opened first (as on the Characters tab), so the page can search and read it.
 function ToolPage({ src, title, targets, game }: { src: string; title: string; targets: TargetView[]; game?: boolean }) {
@@ -1429,7 +1495,7 @@ function App() {
         />
       )}
       {tab === "spaceships" && <ToolPage src="spaceship-editor.html" title="Spaceship editor" targets={library.targets} game />}
-      {tab === "meshes" && <ToolPage src="mesh-import.html" title="FBX to GSC mesh import" targets={library.targets} />}
+      {tab === "meshes" && <ToolPage src="forge.html" title="Forge" targets={library.targets} game />}
       {PLANNED.has(tab) && <Planned label={TABS.find(([id]) => id === tab)![1]} />}
       <div hidden={tab !== "mods"}>
       <section>

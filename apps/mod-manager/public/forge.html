@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ReOMP GSC editor</title>
+<title>Forge</title>
 <style>
   :root { --bg:#14161a; --panel:#1c1f25; --line:#2c313a; --text:#e6e8eb; --dim:#8b929e; --acc:#4fa3ff; --warn:#f0b44c; --ok:#5cc98a; --bad:#ff6b6b; }
   * { box-sizing: border-box; }
@@ -68,16 +68,41 @@
   <aside id="side">
     <div id="scroll">
     <header>
-      <h1>ReOMP GSC editor</h1>
-      <div class="sub">Import FBX meshes into GSC parts, keeping UV0, UV1 and UV2.</div>
+      <h1>Forge</h1>
+      <div class="sub">Import FBX meshes into GSC parts, keeping UV0, UV1 and UV2, and make them a mod: a replacement for a game mesh, or a new hat, hair, accessory or item for the character maker.</div>
     </header>
+    <div class="sec" id="gameSec" hidden>
+      <h2><span>Game meshes</span><span class="sub" id="gameCount" style="text-transform:none;letter-spacing:0"></span></h2>
+      <input id="gameSearch" placeholder="Search, for example hat_clonetrooper" style="width:100%;background:#262a32;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 9px">
+      <div id="gameList" style="max-height:180px;overflow:auto;margin-top:6px;border:1px solid var(--line);border-radius:6px"></div>
+      <div class="sub" style="margin-top:4px">Opening one here also brings its .pc_shaders and .nxg_textures, which a new mesh needs.</div>
+    </div>
+    <div class="sec" id="modSec" hidden>
+      <h2>Make a mod</h2>
+      <div class="uvgrid">
+        <span>Use</span>
+        <select id="modKind">
+          <option value="replace">Replace this mesh in the game</option>
+          <option value="hat">New hat</option>
+          <option value="hair">New hair</option>
+          <option value="head">New head accessory</option>
+          <option value="body">New body accessory (pauldron, kama…)</option>
+          <option value="item">New item (held in the hand)</option>
+        </select>
+        <span>Name</span><input id="modMesh" placeholder="name of the new mesh" style="background:#262a32;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 8px">
+        <span>Mod</span><input id="modId" placeholder="mod folder name" style="background:#262a32;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 8px">
+      </div>
+      <label class="chk" style="margin-top:6px"><input type="checkbox" id="optDummy" checked> Show the mannequin</label>
+      <div class="sub" id="modNote" style="margin-top:6px"></div>
+      <div class="row" style="margin-top:6px"><button class="primary" id="makeMod" disabled>Add to my mods</button></div>
+    </div>
     <div class="sec">
       <h2>Files</h2>
       <div class="row">
         <button id="openGsc">Open GSC…</button>
         <button id="openFbx">Add FBX…</button>
         <button id="reset" title="Unload the GSC and all FBX files" style="margin-left:auto">Reset</button>
-        <input type="file" id="gscIn" accept=".gsc,.GSC">
+        <input type="file" id="gscIn" accept=".gsc,.GSC,.pc_shaders,.PC_SHADERS,.nxg_textures,.NXG_TEXTURES" multiple>
         <input type="file" id="fbxIn" accept=".fbx,.FBX" multiple>
       </div>
       <div class="file" id="gscName">No GSC loaded</div>
@@ -146,6 +171,7 @@
 </div>
 
 <script src="reomp-bridge.js"></script>
+<script src="forge-lib.js"></script>
 <script>
 /* ReOMP GSC editor core: FBX reader + GSC reader/writer (multi-UV).
    GSC writing ported from Fragment/Hologram by connorh315 (MIT). */
@@ -969,7 +995,7 @@ void main(){ gl_Position = uMVP * vec4(aP,1.0); vN=aN; vU0=aU0; vU1=aU1; vU2=aU2
 const FS = `#version 300 es
 precision highp float;
 in vec3 vN; in vec2 vU0; in vec2 vU1; in vec2 vU2; in vec4 vC;
-uniform int uMode; uniform vec3 uCol; uniform float uFocus; uniform vec3 uL1; uniform vec3 uL2; uniform int uWire;
+uniform int uMode; uniform vec3 uCol; uniform float uFocus; uniform vec3 uL1; uniform vec3 uL2; uniform int uWire; uniform float uAlpha;
 out vec4 o;
 vec3 checker(vec2 uv){ vec2 g = floor(uv*8.0); float c = mod(g.x+g.y,2.0); vec3 tint = vec3(fract(uv.x), fract(uv.y), 0.35);
   vec3 base = mix(vec3(0.18), vec3(0.92), c); return mix(base, tint, 0.45); }
@@ -985,13 +1011,13 @@ void main(){
   else if (uMode==4) c = checker(vU2)*(0.55+0.45*d);
   else c = vC.rgb*(0.6+0.4*d);
   c = mix(c, vec3(0.31,0.64,1.0), uFocus*0.35);
-  o = vec4(pow(c, vec3(0.95)), 1.0);
+  o = vec4(pow(c, vec3(0.95)), uAlpha);
 }`;
 let prog, U = {};
 if (gl) {
   const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
   prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
-  for (const n of ["uMVP", "uMode", "uCol", "uFocus", "uL1", "uL2", "uWire"]) U[n] = gl.getUniformLocation(prog, n);
+  for (const n of ["uMVP", "uMode", "uCol", "uFocus", "uL1", "uL2", "uWire", "uAlpha"]) U[n] = gl.getUniformLocation(prog, n);
 }
 function makeDrawable(g) {
   // g: {pos Float32Array, n, uv[3], col, idx Uint32Array}
@@ -1076,6 +1102,7 @@ function render() {
   gl.uniform3fv(U.uL1, norm([-fwd[0] + 0.3, -fwd[1] + 0.6, -fwd[2]]));
   gl.uniform3fv(U.uL2, [0, 1, 0]);
   gl.uniform1i(U.uMode, S.mode);
+  gl.uniform1f(U.uAlpha, 1);
   for (const [key, d, ci] of visibleDrawables()) {
     gl.uniform1i(U.uWire, 0);
     gl.uniform3fv(U.uCol, ci >= 0 ? partColor(ci) : [0.95, 0.62, 0.3]);
@@ -1085,6 +1112,13 @@ function render() {
     gl.disable(gl.POLYGON_OFFSET_FILL);
     if (S.wire) { gl.uniform1i(U.uWire, 1); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.bindVertexArray(d.wvao); gl.drawElements(gl.LINES, d.wcount, gl.UNSIGNED_INT, 0); gl.disable(gl.BLEND); }
+  }
+  // the mannequin: a see-through black minifig, placed so the mesh sits on its locator
+  if (S.dummy && S.showDummy) {
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    gl.uniform1i(U.uMode, 0); gl.uniform1i(U.uWire, 0); gl.uniform1f(U.uFocus, 0); gl.uniform3fv(U.uCol, [0.06, 0.06, 0.07]); gl.uniform1f(U.uAlpha, 0.45);
+    for (const d of S.dummy) { gl.bindVertexArray(d.vao); gl.drawElements(gl.TRIANGLES, d.count, gl.UNSIGNED_INT, 0); }
+    gl.depthMask(true); gl.disable(gl.BLEND); gl.uniform1f(U.uAlpha, 1);
   }
   gl.bindVertexArray(null);
 }
@@ -1320,7 +1354,7 @@ function disarmReset() { clearTimeout(resetTimer); resetArmed = false; $("reset"
 $("reset").onclick = resetApp;
 $("openGsc").onclick = () => $("gscIn").click();
 $("openFbx").onclick = () => $("fbxIn").click();
-$("gscIn").onchange = e => { if (e.target.files[0]) openGsc(e.target.files[0]); e.target.value = ""; };
+$("gscIn").onchange = async e => { await openFiles([...e.target.files]); e.target.value = ""; };
 $("fbxIn").onchange = async e => { for (const f of e.target.files) await addFbx(f); e.target.value = ""; };
 for (const id of ["optT", "optFlip", "optScale"]) $(id).onchange = () => { rebuildMeshes(); refresh(); draw(); };
 document.querySelectorAll("#modes button").forEach(b => b.onclick = () => { S.mode = +b.dataset.m; document.querySelectorAll("#modes button").forEach(x => x.classList.toggle("on", x === b)); draw(); });
@@ -1329,12 +1363,16 @@ $("wire").onclick = () => { S.wire = !S.wire; $("wire").classList.toggle("on", S
 $("fit").onclick = fit;
 
 // files dropped on the Mod Manager's window (its Mesh import tab)
-window.REOMP_OPEN = async files => {
+window.REOMP_OPEN = files => openFiles(files);
+// a GSC (with its .pc_shaders and .nxg_textures, kept for a new mesh), and FBX files
+async function openFiles(files) {
   const g = files.find(f => /\.gsc$/i.test(f.name));
-  if (g) await openGsc(g);
+  if (g) { await openGsc(g); S.gamePath = null; S.companions = {}; }
+  for (const f of files) { const m = /\.(pc_shaders|nxg_textures)$/i.exec(f.name); if (m) { S.companions = S.companions || {}; S.companions[m[1].toLowerCase()] = new Uint8Array(await f.arrayBuffer()); log("Kept " + f.name + " for a new mesh."); } }
   for (const f of files) if (/\.fbx$/i.test(f.name)) await addFbx(f);
-  for (const f of files) if (!/\.(gsc|fbx)$/i.test(f.name)) log("Ignored " + f.name + " (only .GSC and .FBX are used).", "w");
-};
+  for (const f of files) if (!/\.(gsc|fbx|pc_shaders|nxg_textures)$/i.test(f.name)) log("Ignored " + f.name + " (only .GSC, .FBX, .pc_shaders and .nxg_textures are used).", "w");
+  if (window.FORGE) FORGE.refresh();
+}
 // drag & drop anywhere
 let dragDepth = 0;
 window.addEventListener("dragenter", e => { e.preventDefault(); dragDepth++; document.body.classList.add("drag"); });
@@ -1342,11 +1380,7 @@ window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth =
 window.addEventListener("dragover", e => e.preventDefault());
 window.addEventListener("drop", async e => {
   e.preventDefault(); dragDepth = 0; document.body.classList.remove("drag");
-  const files = [...e.dataTransfer.files];
-  const g = files.find(f => /\.gsc$/i.test(f.name));
-  if (g) await openGsc(g);
-  for (const f of files) if (/\.fbx$/i.test(f.name)) await addFbx(f);
-  for (const f of files) if (!/\.(gsc|fbx)$/i.test(f.name)) log("Ignored " + f.name + " (only .GSC and .FBX are used).", "w");
+  await openFiles([...e.dataTransfer.files]);
 });
 
 // save
@@ -1374,6 +1408,143 @@ $("save").onclick = async () => {
 
 refresh();
 log("Ready. Drop a .GSC and one or more .FBX files onto the window.");
+</script>
+<script>
+"use strict";
+// ======================================================================== Forge: game meshes, mannequin, mods
+window.FORGE = (() => {
+  // where each kind of new mesh goes, and the locator its origin sits on (in the minifig's own space, from the
+  // game's character locators: hat 0.374 up, right hand at -0.116, 0.164, -0.062)
+  const KINDS = {
+    hat: { folder: "CHARS/SUPER_CHARACTER/HAT", at: [0, 0.374, 0], label: "hat" },
+    hair: { folder: "CHARS/SUPER_CHARACTER/HAIR", at: [0, 0.374, 0], label: "hair" },
+    head: { folder: "CHARS/SUPER_CHARACTER/ATTACHMENT", at: [0, 0.374, 0], label: "head accessory" },
+    body: { folder: "CHARS/SUPER_CHARACTER/ATTACHMENT", at: [0, 0, 0], label: "body accessory" },
+    item: { folder: "CHARS/ITEMS/CUSTOM", at: [-0.116, 0.164, -0.062], label: "item" },
+  };
+  const gameSec = $("gameSec"), modSec = $("modSec"), kindSel = $("modKind"), meshIn = $("modMesh"), modIn = $("modId"), note = $("modNote");
+  S.showDummy = true;
+  let minifig = null;
+  const slugify = t => t.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
+  // the mesh's internal name keeps the template's length (its name sits inside the GSC and its two companions)
+  const fitName = (name, len) => { let n = name.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || "mesh"; if (n.length > len) n = n.slice(0, len); while (n.length < len) n += n.length + 1 < len ? "_x" : "x"; return n.slice(0, len); };
+  async function loadMinifig() {
+    if (minifig || !window.REOMP) return minifig;
+    const [e] = await REOMP.gameFiles(/^chars\/super_character\/super_minifig\/super_minifig_dx11\.ghg$/i);
+    if (!e) throw new Error("the minifig body is not in the game files");
+    const b = await REOMP.readGame(e);
+    minifig = minifigBody(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+    return minifig;
+  }
+  async function placeDummy() {
+    for (const d of S.dummy || []) freeDrawable(d);
+    S.dummy = null;
+    const k = KINDS[kindSel.value];
+    if (!k || !$("optDummy").checked) { draw(); return; }
+    try {
+      const body = await loadMinifig(); if (!body) return;
+      S.dummy = body.map(p => {
+        const nv = p.pos.length / 3, pos = new Float32Array(p.pos.length);
+        for (let i = 0; i < nv; i++) for (let c = 0; c < 3; c++) pos[i * 3 + c] = p.pos[i * 3 + c] - k.at[c];
+        const g = { pos, uv: [new Float32Array(nv * 2), new Float32Array(nv * 2), new Float32Array(nv * 2)], col: new Float32Array(nv * 4).fill(1), idx: Uint32Array.from(p.idx) };
+        g.n = flatNormals(g);
+        return makeDrawable(g);
+      });
+    } catch (err) { log("Mannequin: " + err.message, "w"); }
+    draw();
+  }
+  function refresh() {
+    modSec.hidden = !S.gsc;
+    const k = kindSel.value, replace = k === "replace";
+    meshIn.disabled = replace;
+    const ready = !!S.gsc && S.assign.size > 0;
+    let why = "";
+    if (!S.gsc) why = "";
+    else if (replace) why = S.gamePath ? "Replaces " + S.gamePath + " for every character that uses it." : "Open the mesh from Game meshes (or type its game path below) so the mod knows what it replaces.";
+    else {
+      const ref = stemOf();
+      const missing = ["pc_shaders", "nxg_textures"].filter(x => !(S.companions && S.companions[x]));
+      why = "A new " + KINDS[k].label + " made from " + S.gscName + " (its materials), saved as " + newPath(ref) + ". The character maker lists it once the mod is on." +
+        (missing.length ? " Missing: its ." + missing.join(" and .") + " (open the mesh from Game meshes, or drop them)." : "");
+    }
+    if (S.gsc && !ready) why += " Assign an FBX mesh to at least one part first.";
+    note.textContent = why;
+    $("makeMod").disabled = !ready || (replace ? !S.gamePath : !(S.companions && S.companions.pc_shaders && S.companions.nxg_textures));
+    if (!modIn.dataset.touched) modIn.value = slugify((replace ? (S.gscName || "").replace(/(_dx11)?\.gsc$/i, "") : meshIn.value || "new-mesh") + "-forge");
+  }
+  const stemOf = () => (PF.modelStem(S.gscBytes) || S.gscName.replace(/(_dx11)?\.gsc$/i, "")).toLowerCase();
+  const newPath = ref => KINDS[kindSel.value].folder + "/" + fitName(meshIn.value || "new", ref.length).toUpperCase() + "_DX11.GSC";
+  async function makeMod() {
+    const r = Core.writeGSC(S.gscBytes, S.finished);
+    r.log.forEach(l => log(l, "w"));
+    const files = [], actions = [];
+    const reg = (path, data) => { files.push([path, data]); actions.push({ typeId: "asset-replacement/register", payload: { path: path.toLowerCase(), srcPath: path } }); };
+    const kind = kindSel.value;
+    if (kind === "replace") reg(S.gamePath.toUpperCase(), r.data);
+    else {
+      const ref = stemOf(), U = fitName(meshIn.value || "new", ref.length), dir = KINDS[kind].folder;
+      const id = new Uint8Array(16); crypto.getRandomValues(id);
+      const gp = dir + "/" + U.toUpperCase() + "_DX11.GSC";
+      reg(gp, PF.retargetHeader(PF.renameInHeader(r.data, ref, U), gp, id));
+      for (const e of ["pc_shaders", "nxg_textures"]) {
+        let c = S.companions[e];
+        const sref = (PF.selfPath(c).split("/").pop().replace(/_dx11\.[^.]+$/i, "")).toLowerCase();
+        if (sref === ref) c = PF.renameInHeader(c, ref, U);
+        const cp = dir + "/" + U.toUpperCase() + "_DX11." + e.toUpperCase();
+        reg(cp, PF.retargetHeader(c, cp));
+      }
+      log("New " + KINDS[kind].label + ": " + gp.toLowerCase(), "o");
+    }
+    const mod = slugify(modIn.value) || "forge-mesh";
+    const manifest = { name: mod, version: "1.0.0", description: kind === "replace" ? "Replaces " + S.gamePath + " (made in Forge)." : "Adds the " + KINDS[kind].label + " " + (meshIn.value || "") + " (made in Forge).",
+      dependencies: [{ id: "asset-replacement", minVersion: "1.2.0" }], actions };
+    const zip = PF.zip([["mod.json", PF.enc(JSON.stringify(manifest, null, 1))], ...files].map(([n, d]) => [mod + "/" + n, d]));
+    if (window.REOMP) { const msg = await REOMP.addToLibrary(mod + ".zip", zip); log(msg, "o"); }
+    else { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([zip])); a.download = mod + ".zip"; a.click(); }
+  }
+  $("makeMod").onclick = () => makeMod().catch(e => log("Could not make the mod: " + e.message, "e"));
+  kindSel.onchange = () => { refresh(); placeDummy(); };
+  meshIn.oninput = refresh;
+  modIn.oninput = () => { modIn.dataset.touched = 1; };
+  $("optDummy").onchange = placeDummy;
+  // game meshes, opened with their companions
+  (async () => {
+    if (!window.REOMP) return;
+    gameSec.hidden = false;
+    let all = [];
+    try { all = (await REOMP.gameFiles(/\.gsc$/i)).filter(e => !/_nxg\.gsc$/i.test(e.path)).sort((a, b) => a.path.localeCompare(b.path)); }
+    catch (err) { $("gameList").textContent = "The game files could not be read: " + (err.message || err); return; }
+    const show = () => {
+      const q = $("gameSearch").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const hits = all.filter(e => q.every(w => e.path.includes(w)));
+      $("gameCount").textContent = hits.length + " of " + all.length;
+      const list = $("gameList"); list.textContent = "";
+      for (const e of hits.slice(0, 200)) {
+        const b = document.createElement("div"); b.className = "item"; b.style.gridTemplateColumns = "1fr";
+        const name = e.path.split("/").pop();
+        b.innerHTML = `<div><span class="name">${esc(name)}</span><div class="meta">${esc(e.path.slice(0, -name.length))} · ${esc(e.from)}</div></div>`;
+        b.onclick = async () => {
+          try {
+            const bytes = await REOMP.readGame(e);
+            await openGsc(new File([bytes], name.toUpperCase()));
+            S.gamePath = e.path; S.companions = {};
+            for (const x of ["pc_shaders", "nxg_textures"]) {
+              const [c] = await REOMP.gameFiles(new RegExp("^" + e.path.replace(/\.gsc$/i, "." + x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i"));
+              if (c) S.companions[x] = await REOMP.readGame(c);
+            }
+            log("Opened " + e.path + (Object.keys(S.companions).length === 2 ? " with its .pc_shaders and .nxg_textures." : "."), "o");
+            refresh();
+          } catch (err) { log("Could not open " + name + ": " + err.message, "e"); }
+        };
+        list.append(b);
+      }
+    };
+    $("gameSearch").oninput = show; show();
+  })();
+  return { refresh };
+})();
+const _refresh = refresh;
+refresh = function () { _refresh(); if (window.FORGE) FORGE.refresh(); };
 </script>
 </body>
 </html>

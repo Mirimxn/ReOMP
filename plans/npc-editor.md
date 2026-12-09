@@ -16,8 +16,8 @@ The Mod Manager's NPC editor tab changes background ("population") characters pe
 
 1. **Pick and read** (manager 0.16.0; 0.17.0: as the game sees it with installed mods — loose copies, installed unpack patches, merged palette; areas without characters hidden; standing characters from `StaticAgentTypesData.prj`, scene UID 1024 + index). Area list from the archive index (`*_population.scene_baked`); for an area, its agent types with their close-up prefab, far-away head and body, palette and atlas cell; a read-only far-away preview of the cell.
 2. **Close-up export** (manager 0.17.0). "Edit close up" opens the agent's prefab in the character maker with an export mode for that area: a copy whose name keeps the base's length (last characters replaced by `_` and a code from mod, area and agent) with new IDs, and an `asset-replacement/patch` on the area scene that swaps the UID + close-up handle bytes for the copy's ID and path. Patches from several mods combine; two mods changing the same character in the same area are rejected by asset-replacement. A scene copy placed by another mod (old `corusclone-test`) hides the patch.
-3. **Far-away head.** Choose a head from the game's bulk heads; the export makes the same-length copy and the three patches. Optional FBX UV import.
-4. **Far-away look.** Pick a cell from the atlas pictures loaded in that area, or paint over the cell with a dropped picture (game header kept).
+3. **Far-away head.** A head selector (its own tab in the far-away editor): choose a head from the game's bulk heads; the export makes the same-length copy and the three patches. Optional FBX UV import.
+4. **Far-away look.** Pick a cell from the atlas pictures loaded in that area, or paint over the cell with a dropped picture (game header kept). Download the cell as a 128×128 PNG to paint, and a UV template of the far-away head and body to lay over it.
 5. **Hide population files from the Characters tab.**
 
 Each stage is tested by rebuilding `corusclone-test` through the tab and comparing it in game with 1.0.14.

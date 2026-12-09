@@ -633,6 +633,41 @@ function renderCopy(){const box=$('copyRows'),chips=$('donorChips');box.textCont
     D.forEach((d,i)=>d.items.forEach(u=>opts.push([i+'|'+u.path,d.name+': '+itemLabel(u)])));
     selectRow('Item: '+cleanName(it.name),opts,c?c[0]+'|'+c[1]:'',(v)=>{if(!v){CH.copy.items[it.path]=null;return;}const j=v.indexOf('|');CH.copy.items[it.path]=[+v.slice(0,j),v.slice(j+1)];});}
   issueKey='';renderIssues();}
+// ---------- items: each item's model and the shot it fires, pointed at other game files
+// CH.itemEdits[item path] = {model:{path,id}, shot:{path,id}}
+const gamePaths=(re)=>[...new Set([...GAME.entries.values()].map(e=>e.path).filter(p=>re.test(p)))].sort();
+async function gameFileRef(path){const e=findGame(path);if(!e)throw new Error(path+' is not in the game files');const b=await readGame(e);return {path:e.path,id:PF.headerId(b)};}
+function renderItems(){const sec=$('itemsSec'),box=$('itemRows');box.textContent='';sec.hidden=!CH||!CH.items.length;if(!CH)return;
+  CH.itemEdits=CH.itemEdits||{};
+  for(const it of CH.items){const ed=CH.itemEdits[it.path]||(CH.itemEdits[it.path]={});const hs=PF.itemHandles(CH.C,it);
+    const shots=[...new Set(hs.filter(h=>h.field=='Projectile Graph'&&h.path).map(h=>h.path))];
+    const row=document.createElement('div');row.className='item-row';const t=document.createElement('b');t.textContent=cleanName(it.name);row.append(t);
+    const lab=(x)=>{const l=document.createElement('span');l.className='hint';l.textContent=x;return l;};
+    // model
+    const cur=document.createElement('span');cur.className='tex';cur.textContent=(ed.model?ed.model.path:it.model).split('/').pop()+(ed.model?' (new)':'');
+    const mb=btn(ed.model?'Undo':'Change…','icon',()=>{if(ed.model){ed.model=null;renderItems();return;}
+      openPicker(row,/\.gsc$/i.test(it.model)?/^(additionalcontent\/[^/]+\/)?chars\/(items|super_character\/items)\/.*\.gsc$|^chars\/.*items.*\.gsc$/:/\.ghg$/,'Search items, for example blaster',async(p)=>{
+        try{ed.model=await gameFileRef(p);say(cleanName(it.name)+' will use '+p.split('/').pop()+'.');}catch(e){say(e.message,true);}renderItems();});},'Use another model for this item');
+    const mw=document.createElement('div');mw.style.cssText='display:flex;gap:6px;align-items:center;min-width:0';mw.append(cur,mb);row.append(lab('Model'),mw);
+    // shot
+    if(shots.length){const sel=document.createElement('select');sel.className='txt';
+      const list=gamePaths(/^assets\/projectiles[^/]*\/.*\.prefab_baked$/);const curShot=ed.shot?ed.shot.path:shots[0];
+      for(const p of [...new Set([shots[0],...list])]){const o=document.createElement('option');o.value=p;o.textContent=p.split('/').pop().replace(/\.prefab_baked$/,'')+(p==shots[0]?' (its own)':'');sel.append(o);}
+      sel.value=curShot;sel.onchange=async()=>{if(sel.value==shots[0]){ed.shot=null;return;}try{ed.shot=await gameFileRef(sel.value);}catch(e){say(e.message,true);sel.value=shots[0];ed.shot=null;}};
+      row.append(lab('Shot'),sel);}
+    box.append(row);}}
+// a searchable list of game files under an item row; pick → cb(path)
+function openPicker(row,re,ph,cb){row.querySelector('.pick-wrap')?.remove();const w=document.createElement('div');w.className='pick-wrap';w.style.gridColumn='1/-1';
+  const q=document.createElement('input');q.type='search';q.className='txt';q.placeholder=ph;const list=document.createElement('div');list.className='pick-list';
+  const all=gamePaths(re);const show=()=>{list.textContent='';const terms=q.value.toLowerCase().split(/\s+/).filter(Boolean);let n=0;
+    for(const p of all){if(!terms.every(x=>p.includes(x)))continue;if(++n>150)break;const b=document.createElement('button');b.type='button';b.textContent=p;b.onclick=()=>{w.remove();cb(p);};list.append(b);}
+    if(!n)list.textContent=all.length?'Nothing matches.':'No such files in the game index.';};
+  q.oninput=show;w.append(q,list);row.append(w);show();q.focus();}
+function itemSwaps(){const out=[];if(!CH||!CH.itemEdits)return out;
+  for(const it of CH.items){const ed=CH.itemEdits[it.path];if(!ed)continue;const hs=PF.itemHandles(CH.C,it);
+    if(ed.model)for(const h of hs)if(h.field=='Model Resource'&&h.path&&h.path.toLowerCase()==it.model.toLowerCase())out.push({pos:h.pos,path:ed.model.path,id:ed.model.id});
+    if(ed.shot)for(const h of hs)if(h.field=='Projectile Graph'&&h.path)out.push({pos:h.pos,path:ed.shot.path,id:ed.shot.id});}
+  return out;}
 // what export hands to PF.apply: one entry per donor with what it gives
 function donorPlan(){if(!CH)return [];const out=[];
   CH.donors.forEach((d,i)=>{const items=CH.items.filter(it=>{const c=CH.copy.items[it.path];return c&&c[0]==i;}).map(it=>[it.path,CH.copy.items[it.path][1]]);
@@ -664,7 +699,7 @@ function renderCharacter(){const sec=$('charSec'),ex=$('exportSec');sec.hidden=e
   for(const p of parts)if(p.entity&&!p.model&&!p.newModel)need.push(baseFile(p.origModel));
   for(const o of allOwners())if(o.surface.refs&&o.surface.refs.color&&!o.surface.maps.color.img&&!o.surface.maps.color.cleared)need.push(baseFile(o.surface.refs.color.path));
   const u=[...new Set(need)];$('charNeed').textContent=u.length?'To see it as in the game, drop: '+u.join(', '):'All its models and prints are loaded.';
-  renderSlots();renderCopy();issueKey='';renderIssues();
+  renderSlots();renderCopy();renderItems();issueKey='';renderIssues();
   if(!$('expId').value)$('internalName').textContent='';else $('internalName').textContent=internalName($('expId').value,C.baseName);}
 
 // a custom model goes in under a name of its own: its file, its header and the shader and texture-list files it names all agree,
@@ -825,7 +860,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       r={path:`chars/super_character_texture/${folder}/${stem}.texture`.toLowerCase(),id:t.id};}
     else r={path:g.path.toLowerCase(),id:PF.headerId(b)};
     texList.push(r);cache.set(key,r);return r;}
-  const P=pname.toLowerCase();const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan()};
+  const P=pname.toLowerCase();const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps()};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
@@ -1087,4 +1122,16 @@ $('clearAll').onclick=()=>{resetAll();setHead('normal');renderBodyRows();renderP
 renderBodyRows();renderParts();requestAnimationFrame(frame);
 if(self.MM)MM.start();
 else if(typeof SAMPLE_TEX!='undefined')loadExample().catch(e=>say('The example could not load: '+e.message,true));
+
+// folding: each section of the side panel (and its sub-boxes) folds from its title, like a tree; remembered per viewer
+(function(){const KEY='cm-folded';let folded={};try{folded=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch(e){}
+  const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(folded));}catch(e){}};
+  const wire=(box,title)=>{if(box.dataset.foldWired)return;box.dataset.foldWired=1;const key=title.textContent.trim().toLowerCase();
+    if(folded[key])box.classList.add('folded');
+    title.setAttribute('role','button');title.tabIndex=0;title.title='Click to fold or open';
+    const flip=()=>{box.classList.toggle('folded');folded[key]=box.classList.contains('folded');save();};
+    title.addEventListener('click',flip);title.addEventListener('keydown',(e)=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();flip();}});};
+  self.wireFolds=()=>{for(const sec of document.querySelectorAll('aside section')){const h=sec.querySelector(':scope>h2');if(h)wire(sec,h);}
+    for(const f of document.querySelectorAll('.fold')){const h=f.querySelector(':scope>h3');if(h)wire(f,h);}};
+  wireFolds();})();
 </script>

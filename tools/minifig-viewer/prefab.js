@@ -312,6 +312,12 @@ function itemsOf(C){const items=[];
       const model=hs.find(h=>h.field=='Model Resource'&&h.path);if(model)renders.push({path:y.path,handles:hs,model:model.path});}
     if(renders.length)items.push({name:m[1],path:x.path,renders,model:renders[0].model});}
   return items;}
+// every file handle of an item and its components, by field name: its model ("Model Resource"), its shot ("Projectile
+// Graph", in RangedAttack and the projectile launcher), sounds, effects
+function itemHandles(C,item){const out=[];
+  for(const y of C.O){if(!(y.path==item.path||y.path.startsWith(item.path+'/')))continue;const T=C.D.traceOf(y);if(C.D.bad)continue;
+    for(const [n,k,p] of T){if(k!='handle')continue;out.push({field:n,pos:p,path:handlePath(C.d,p),cls:y.class,obj:y.path});}}
+  return out;}
 // the handles that make a base item look like a donor item: renders paired in order, fields by name and occurrence
 function itemPairs(C,item,U,uitem){const out=[];
   item.renders.forEach((r,i)=>{const u=uitem.renders[i];if(!u)return;
@@ -362,6 +368,9 @@ function apply(d0,plan,ctx){
         if(!tex&&!s.path)continue;putHandle(s.pos,tex&&tex.path,tex&&tex.id);}}
     if(pc.place&&r.transform){const p=r.transform.pos;pc.place.forEach((c,i)=>{const dl=c-r.transform.local[i];v.setFloat32(p+4*(8+i),c,true);v.setFloat32(p+4*(20+i),r.transform.world[i]+dl,true);});}}
   if(plan.neckLift!=null&&C.neck)v.setFloat32(C.neck.pos+4,plan.neckLift,true);
+  // single handles pointed at another game file (an item's model or shot): the old file's load-list record is copied for it
+  for(const h of plan.handleSwaps||[]){if(edits.some(e=>e[0]==h.pos))continue;const old=handlePath(d0,h.pos);putHandle(h.pos,h.path,h.id);
+    if(old&&!modelSwaps.some(m=>m[0]==old&&m[1]==h.path))modelSwaps.push([old,h.path,h.id]);}
   // donors: swap handles for the donor's (same resource ids), and remember their load-list records
   const donorPaths=[];
   for(const dn of plan.donors||[]){const U=dn.C;let prs=[];
@@ -430,7 +439,7 @@ function apply(d0,plan,ctx){
   for(const t of ctx.textures){if(!paths.includes(t.path)){const r=new Uint8Array(64);const rv=dv(r);[36,0,0,0xffffffff,0,0,0xffffffff].forEach((x,i)=>rv.setUint32(4*i,x,false));r.set(t.id,28);rv.setUint32(44,2,false);entries.push([t.path,r]);}}
   const dropOld=new Set();
   for(const [oldp,newp,nid] of modelSwaps){for(const [a,b] of [[oldp,newp],[oldp.replace(/_dx11\./,'_nxg.'),newp.replace(/_dx11\./,'_nxg.')]]){
-      const k=paths.indexOf(a);if(k<0||paths.includes(b))continue;let rec=H.recs[k];if(nid&&b===newp){rec=rec.slice();rec.set(nid,28);}entries.push([b,rec]);
+      const k=paths.indexOf(a);if(k<0||paths.includes(b)||entries.some(e=>e[0]===b))continue;let rec=H.recs[k];if(nid&&b===newp){rec=rec.slice();rec.set(nid,28);}entries.push([b,rec]);
       if(find(out,enc(oldp+'\0'),ov.getUint32(0,false)+4)<0)dropOld.add(a);}}
   {const known=new Set(paths.map(p=>p.toLowerCase()).concat(entries.map(e=>e[0].toLowerCase())));const cache=new Map();
     for(const [p,U] of donorPaths){if(!cache.has(U)){const DU=Deps(U.d);const m=new Map();for(let k=0;k<DU.nrec;k++){const q=DU.path(DU.recNode(k)).toLowerCase();if(!m.has(q))m.set(q,[]);m.get(q).push(DU.recs[k]);}cache.set(U,m);}
@@ -518,6 +527,6 @@ function objectNames(m){const seen=new Map();const isId=(c)=>(c>=48&&c<=57)||(c>
   return [...seen].filter(([,k])=>k.prefixed).sort((a,b)=>b[1].n-a[1].n||a[1].at-b[1].at).map(([s])=>s);}
 
 const unhex=(h)=>{const c=h.replace(/\s+/g,'');const o=new Uint8Array(c.length>>1);for(let i=0;i<o.length;i++)o[i]=parseInt(c.substr(2*i,2),16);return o;};
-return {unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
+return {unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
 })();
 if(typeof module!='undefined')module.exports=PF;

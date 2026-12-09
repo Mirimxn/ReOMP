@@ -32,4 +32,6 @@ const page =
 
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, page);
+// Forge (public/forge.html) uses the same model reader and file helpers
+writeFileSync(join(dirname(out), "forge-lib.js"), "// built from tools/minifig-viewer by scripts/build-character-maker.mjs\n" + scripts("model.js", "prefab.js"));
 console.log(`character maker: ${out} (${(page.length / 1e6).toFixed(2)} MB)`);

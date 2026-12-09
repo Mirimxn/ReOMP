@@ -41,6 +41,12 @@ window.REOMP = (() => {
     async readGame(e) {
       return new Uint8Array(await invoke("assets_read", { path: e.path, source: e.source }));
     },
+    // adds a mod ZIP to the player's library (the same import as a dropped ZIP); resolves to the message to show
+    async addToLibrary(name, zip) {
+      const o = await invoke("package_bytes", zip instanceof Uint8Array ? zip : new Uint8Array(zip), { headers: { "file-name": name, "to-library": "1" } });
+      if (!o.ok) throw new Error([o.title, ...(o.details || [])].filter(Boolean).join(" "));
+      return "Added " + name + " to your mods. Enable it in the Mods tab." + (o.details && o.details.length ? " " + o.details.join(" ") : "");
+    },
     // resolves to the message to show ("Saved C:\…\file.gsc.") or "" when the dialog was closed
     async save(name, bytes) {
       const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);

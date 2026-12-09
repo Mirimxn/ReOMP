@@ -45,6 +45,19 @@ Steps:
 
 4. Background ("population") characters, such as the Coruscant clone troopers. Taking over the replaced files' resource IDs (0.13.8) didn't help: under its own path the game still loads the original's files. The developer's test `corusclone-test` (the trooper under `chars/population/reomp/` with new IDs everywhere, plus a copy of the Federal District population scene whose clone agent's lightweight graph handle points at it) loaded every new file; with the helmet's render object naming the model's object (`Hat_CloneTrooperEpisodeIII`; background characters draw nothing for `[All Specials]`) the helmet shows too. Next: an NPCs tab that exports this way, with the population scenes combined by the manager like the palette.
 
+5. Sections the player can fold: textures, meshes, items, audio, shown as a tree. Folded sections are remembered per viewer.
+6. Items: list the character's items (weapons, saber hilts) and swap them for game items or items from installed mods; change its projectile and saber colour. Find whether a character can hold a weapon in each hand (Rex, Ahsoka, and any character with a pistol and a saber) and how the game declares it.
+7. Audio: list the character's sounds in two folded groups, short (grunts, hits, efforts) and long (talking lines), with name and length, and replace one with an imported WAV or MP3 (converted to the game's format).
+8. New attachments on characters that have none: find how a character gets a locator and render entity for a part (hat on a hatless character, pauldron, kama) and add it from the maker.
+
+## Forge
+
+The mesh import tab, renamed Forge (`public/mesh-import.html`, from the ReOMP GSC editor).
+
+1. Replacement mods: an existing GSC with parts replaced by FBX meshes is exported as a mod (`asset-replacement/register` on the game path) and goes to the library like the maker's mods.
+2. New meshes: from an FBX, create the GSC with its `.nxg_textures` and `.pc_shaders`, as a new game file in a mod, so the character maker lists it.
+3. Base for a new mesh: hat, hair, head accessory, body accessory (pauldron, kama) or item. A see-through black minifig is shown as a mannequin, the mesh sits on the matching locator (head, body, hand for items) so the fit is visible, and the kind decides the folder (`chars/super_character/hat/`, `hair/`, `attachment/`, items).
+
 ## Background-character colours
 
 The game paints background characters with colours from one shared file, `SYSTEMS/POPULATION/CHARACTERPALETTEDATA.PRJ`: per character name (`City_Clone_Couruscant`), one or more palettes with a colour and an on/off switch per part. The `population-palette` core mod owns the file (see its `mod.md`). Mods declare only their changes with `population-palette/set` actions; they never ship the file.
