@@ -24,11 +24,12 @@ const VS=`attribute vec3 p;attribute vec3 n;attribute vec2 t0;attribute vec2 t1;
 uniform mat4 mvp;uniform mat4 model;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
 void main(){vec4 w=model*vec4(p,1.);vw=w.xyz;vn=mat3(model)*n;vg0=vec4(mat3(model)*g0.xyz,g0.w);vg1=vec4(mat3(model)*g1.xyz,g1.w);vt0=t0;vt1=t1;gl_Position=mvp*vec4(p,1.);}`;
 const FS=`precision mediump float;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
-uniform sampler2D mC,mN,mB,mE,mDN,mDB,mP;uniform vec4 use;uniform vec4 uvs;uniform vec4 flp;uniform vec3 eye;uniform float flatc;uniform vec4 tint;uniform float dxn;
+uniform sampler2D mC,mN,mB,mE,mDN,mDB,mP;uniform vec4 use;uniform vec4 uvs;uniform vec4 flp;uniform vec3 eye;uniform float flatc;uniform vec4 tint;uniform float dxn;uniform float unlit;
 uniform vec3 useD;uniform vec2 uvsD;uniform vec2 flpD;
 vec2 pick(float s,float f){vec2 u=s>0.5?vt1:vt0;return f>0.5?vec2(u.x,1.-u.y):u;}
 void main(){
   vec4 c=flatc>0.5?tint:texture2D(mC,pick(uvs.x,flp.x));vec3 base=pow(c.rgb,vec3(2.2));
+  if(unlit>0.5){gl_FragColor=vec4(c.rgb,flatc>0.5?tint.a:1.);return;}
   vec3 N=normalize(vn);float side=gl_FrontFacing?1.:-1.;N*=side;
   if(use.y>0.5){vec4 g=uvs.y>0.5?vg1:vg0;vec3 T=normalize(g.xyz-N*dot(N,g.xyz));vec3 B=cross(N,T)*(g.w<0.?-1.:1.);
     vec3 tn=texture2D(mN,pick(uvs.y,flp.y)).xyz*2.-1.;if(dxn>0.5)tn.y=-tn.y;N=normalize(T*tn.x+B*tn.y+N*max(tn.z,.05));}
@@ -52,7 +53,7 @@ function initGL(){
   prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
   if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
   loc={};for(const a of ['p','n','t0','t1','g0','g1'])loc[a]=gl.getAttribLocation(prog,a);
-  uni={};for(const u of ['mvp','model','eye','flatc','tint','mC','mN','mB','mE','mDN','mDB','mP','use','uvs','flp','dxn','useD','uvsD','flpD'])uni[u]=gl.getUniformLocation(prog,u);
+  uni={};for(const u of ['mvp','model','eye','flatc','unlit','tint','mC','mN','mB','mE','mDN','mDB','mP','use','uvs','flp','dxn','useD','uvsD','flpD'])uni[u]=gl.getUniformLocation(prog,u);
   gl.uniform1i(uni.mC,0);gl.uniform1i(uni.mN,1);gl.uniform1i(uni.mB,2);gl.uniform1i(uni.mE,3);gl.uniform1i(uni.mDN,4);gl.uniform1i(uni.mDB,5);gl.uniform1i(uni.mP,6);
   const one=(rgba)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(rgba));return t;};
   whiteTex=one([255,255,255,255]);flatNormalTex=one([128,128,255,255]);
@@ -100,11 +101,34 @@ function drawMesh(g,mvp,model,eye,surf,flatColor){if(!g)return;
   else{gl.uniform1f(uni.flatc,1);gl.uniform4fv(uni.tint,flatColor);gl.uniform4fv(uni.use,[1,0,0,0]);}
   for(const [k,sz] of [['p',3],['n',3],['t0',2],['t1',2],['g0',4],['g1',4]]){if(loc[k]<0)continue;gl.bindBuffer(gl.ARRAY_BUFFER,g[k]);gl.enableVertexAttribArray(loc[k]);gl.vertexAttribPointer(loc[k],sz,gl.FLOAT,false,0,0);}
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.i);gl.drawElements(gl.TRIANGLES,g.count,gl.UNSIGNED_SHORT,0);}
-function frame(){requestAnimationFrame(frame);drawFrame();readPick();}
+function frame(){requestAnimationFrame(frame);drawFrame();drawOutline();readPick();}
+// the selected part or body piece: an outline. The piece is drawn again, pushed out along its normals and a little
+// away from the eye, in one colour: only its rim shows around the piece (whatever the faces' winding)
+let outProg=null,outLoc=null,outU=null;
+function drawOutline(){if(!gl||!lastView||!target||!target.ref||pendingPick)return;const ref=target.ref;const {vp,dy}=lastView;
+  const items=[];
+  if(parts.includes(ref)){if(ref.visible){const mp=partMatrix(ref,dy);ref.meshes.forEach((g,i)=>{if(pieceShown(ref,i)&&!(ref.pieceMat&&ref.pieceMat[i]==='hide'))items.push([g,mp]);});}}
+  else if(showBody())for(const m of bodyMeshes){if(slots[m.follows||slotFor(m.slot)]!==ref)continue;const onHead=m.slot=='head'||m.slot=='neck';if(onHead&&headMode=='hidden')continue;if(CH&&CH.hidden.has(m.follows||m.slot))continue;
+    items.push([m.g,M.model(figRot,0,(onHead?dy:0)+liftAt(SLOT_LEVEL[m.slot]||0),0)]);}
+  if(!items.length)return;
+  if(!outProg){const sh=(t,src)=>{const o=gl.createShader(t);gl.shaderSource(o,src);gl.compileShader(o);return o;};outProg=gl.createProgram();
+    gl.attachShader(outProg,sh(gl.VERTEX_SHADER,'attribute vec3 p;attribute vec3 n;uniform mat4 mvp;uniform float w;uniform float zp;void main(){gl_Position=mvp*vec4(p+normalize(n+vec3(1e-6))*w,1.);gl_Position.z+=zp*gl_Position.w;}'));
+    gl.attachShader(outProg,sh(gl.FRAGMENT_SHADER,'precision mediump float;void main(){gl_FragColor=vec4(1.,.55,.1,1.);}'));gl.linkProgram(outProg);
+    outLoc={p:gl.getAttribLocation(outProg,'p'),n:gl.getAttribLocation(outProg,'n')};outU={mvp:gl.getUniformLocation(outProg,'mvp'),w:gl.getUniformLocation(outProg,'w'),zp:gl.getUniformLocation(outProg,'zp')};}
+  gl.useProgram(outProg);for(let i=0;i<8;i++)gl.disableVertexAttribArray(i);
+  // depth: 8 mm behind at the eye's distance (near plane 0.01)
+  gl.uniform1f(outU.w,0.0035*Math.max(0.4,cam.dist));gl.uniform1f(outU.zp,2*0.01*0.008/(cam.dist*cam.dist));
+  for(const [g,model] of items){if(!g||!g.n)continue;gl.uniformMatrix4fv(outU.mvp,false,M.mul(vp,model));
+    gl.bindBuffer(gl.ARRAY_BUFFER,g.p);gl.enableVertexAttribArray(outLoc.p);gl.vertexAttribPointer(outLoc.p,3,gl.FLOAT,false,0,0);
+    gl.bindBuffer(gl.ARRAY_BUFFER,g.n);gl.enableVertexAttribArray(outLoc.n);gl.vertexAttribPointer(outLoc.n,3,gl.FLOAT,false,0,0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.i);gl.drawElements(gl.TRIANGLES,g.count,gl.UNSIGNED_SHORT,0);}
+  gl.disableVertexAttribArray(outLoc.p);gl.disableVertexAttribArray(outLoc.n);gl.useProgram(prog);}
 function drawFrame(){if(!gl||!prog)return;
   const dpr=Math.min(2,window.devicePixelRatio||1),w=Math.max(1,Math.round(canvas.clientWidth*dpr)),h=Math.max(1,Math.round(canvas.clientHeight*dpr));
   if(canvas.width!=w||canvas.height!=h){canvas.width=w;canvas.height=h;}
   gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  // while the pipette is out the view shows the colours themselves, without light and shade, so that is what it takes
+  gl.useProgram(prog);gl.uniform1f(uni.unlit,(pendingPick||screenPicking)?1:0);
   if(spinning)figRot+=0.006;
   const eye=[cam.tgt[0]+cam.dist*Math.cos(cam.el)*Math.sin(cam.az),cam.tgt[1]+cam.dist*Math.sin(cam.el),cam.tgt[2]+cam.dist*Math.cos(cam.el)*Math.cos(cam.az)];
   // the game's coordinates are left-handed: mirror the screen so left and right match the game
@@ -123,19 +147,32 @@ function drawFrame(){if(!gl||!prog)return;
 function pieceShown(p,i){const pc=p.model&&p.model.pieces[i];if(!pc||!pc.variant)return true;const vs=p.model.variants;
   let want=(CH&&CH.droidTop)||'A';if(!vs.includes(want))want=vs[0];return pc.variant==want;}
 function partMatrix(p,dy){const m=M.model(figRot,p.place.x,p.place.y+(followsHead(p)?dy:0)+liftAt(levelOfPart(p)),p.place.z);return p.fit?M.mul(m,p.fit.mat):m;}
-// ---------- pipette: pick a colour from the 3D view (the browser's own pipette in the colour box does not work
-// inside the Mod Manager's window). A pipette button sits next to each colour box; on its own the page also
-// offers the browser's screen pipette (EyeDropper) where it exists.
-let picking=null,pendingPick=null;
-function pipette(col){const b=document.createElement('button');b.className='icon pip';b.type='button';b.textContent='⊙';
-  b.title='Pick this colour from the 3D view: click here, then on the model';b.setAttribute('aria-label','Pick '+(col.getAttribute('aria-label')||'colour')+' from the view');
-  b.onclick=async()=>{if(!self.MM&&window.EyeDropper){try{const r=await new EyeDropper().open();return setPicked(col,r.sRGBHex);}catch(e){if(e&&e.name=='AbortError')return;}}
-    picking=col;canvas.style.cursor='crosshair';say('Click the model to take its colour (Esc cancels).');};
+// ---------- pipette: next to each colour box. It takes a colour from the 3D view (the colours themselves, without
+// light and shade), from anything in the menus (another colour box, a swatch) or, where the browser offers its screen
+// pipette (EyeDropper), from anywhere on the screen, outside the window too.
+let picking=null,pendingPick=null,screenPicking=false;
+const PIPETTE_SVG='<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 3.5a2.1 2.1 0 0 1 3 0l2 2a2.1 2.1 0 0 1 0 3L18 11l1 1-1.5 1.5-6-6L13 6l1 1z"/><path d="M12 8 4.5 15.5 4 20l4.5-.5L16 12"/></svg>';
+function pipette(col){const b=document.createElement('button');b.className='icon pip';b.type='button';b.innerHTML=PIPETTE_SVG;
+  b.title='Pipette: click here, then on the model (its colour without light and shade), on another colour in the menus'+(window.EyeDropper?', or anywhere on the screen':'');
+  b.setAttribute('aria-label','Pick '+(col.getAttribute('aria-label')||'colour')+' with the pipette');
+  b.onclick=async(e)=>{e.stopPropagation();
+    if(window.EyeDropper){screenPicking=true;
+      try{const r=await new EyeDropper().open();screenPicking=false;return setPicked(col,r.sRGBHex);}
+      catch(err){screenPicking=false;if(err&&err.name=='AbortError')return say('Picking cancelled.');}}   // not offered here: the page's own pipette
+    picking=col;document.body.classList.add('picking');say('Click the model or a colour in the menus to take it (Esc cancels).');};
   return b;}
 function setPicked(col,hex){col.value=hex;col.dispatchEvent(new Event('input',{bubbles:true}));col.dispatchEvent(new Event('change',{bubbles:true}));say('Colour '+hex+' picked.');}
-function endPick(){picking=null;canvas.style.cursor='';}
+function endPick(){picking=null;document.body.classList.remove('picking');}
 canvas.addEventListener('pointerdown',(e)=>{if(!picking)return;e.stopImmediatePropagation();e.preventDefault();
   const r=canvas.getBoundingClientRect();pendingPick={col:picking,x:Math.round((e.clientX-r.left)*canvas.width/r.width),y:Math.round((r.bottom-e.clientY)*canvas.height/r.height)};endPick();},true);
+// a click in the menus takes the colour of what was clicked: a colour box's value, or the first colour behind the spot
+const cssHex=(c)=>{const m=/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(c);if(!m||(m[4]!==undefined&&+m[4]<0.05))return null;
+  return '#'+[m[1],m[2],m[3]].map(v=>Math.round(+v).toString(16).padStart(2,'0')).join('');};
+function menuColour(el){if(el.matches&&el.matches('input[type=color]'))return el.value;
+  for(let n=el;n&&n!==document.documentElement;n=n.parentElement){const h=cssHex(getComputedStyle(n).backgroundColor);if(h)return h;}return null;}
+for(const t of ['pointerdown','mousedown','click'])document.addEventListener(t,(e)=>{if(!picking||e.target===canvas||(e.target.closest&&e.target.closest('button.pip')))return;
+  e.preventDefault();e.stopImmediatePropagation();if(t!=='click')return;
+  const col=picking;endPick();const h=menuColour(e.target);if(h)setPicked(col,h);else say('No colour there.',true);},true);
 window.addEventListener('keydown',(e)=>{if(picking&&e.key=='Escape'){endPick();say('Picking cancelled.');}});
 // read right after drawing, while the frame is still in the buffer
 function readPick(){if(!pendingPick||!gl)return;const {col,x,y}=pendingPick;pendingPick=null;const px=new Uint8Array(4);gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
@@ -177,8 +214,8 @@ function pickAt(cx,cy){if(!gl||!lastView)return null;const {vp,dy,w,h}=lastView;
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(prog);gl.enable(gl.BLEND);gl.disableVertexAttribArray(pickLoc);
   return px[3]?hits[px[0]+(px[1]<<8)]||null:null;}
 // select a body slot or a part: it becomes where textures go, and its row opens in the panel
-function select(ref){const isPart=parts.includes(ref);const key=isPart?'p'+ref.id:ref.id;expanded.add(key);setTarget({ref,el:null});
-  renderBodyRows();renderParts();if(target&&target.el){target.el.scrollIntoView({block:'nearest',behavior:'smooth'});}
+// (it is outlined in the view; the menu stays where it is, its row only marked)
+function select(ref){const isPart=parts.includes(ref);setTarget({ref,el:null});renderBodyRows();renderParts();
   say((isPart?ref.name:ref.label)+' selected: textures you load now go to it.');}
 $('spin').onclick=()=>{spinning=!spinning;$('spin').setAttribute('aria-pressed',spinning);$('spin').classList.toggle('primary',spinning);};
 $('front').onclick=()=>view(1);$('back').onclick=()=>view(-1);
