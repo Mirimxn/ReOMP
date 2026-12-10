@@ -593,8 +593,9 @@ function loadCharacter(name,bytes){
   CH={name,bytes,C,src:GAME.srcOf.get(name.toUpperCase())||null,donors:[],copy:{anim:-1,sounds:-1,items:{}},items:PF.itemsOf(C),droidTop:hat?hat[1].toUpperCase():null,scene:null,refIndex:new Map(),hidden:new Set(),bodyModel:null,
     bodyModelPath:C.body&&!/super_minifig_dx11/i.test(C.body.model.path)?C.body.model.path:null};
   const index=(refs)=>{for(const r of Object.values(refs))CH.refIndex.set(keyOf(r.path),r);};
-  if(C.body)for(const [id] of SLOT_INFO){const s=slots[id].surface;const ids=PF.BODY_IDS[id];
-    s.refs=refsOf(C,C.body,PF.BODY_TEX_IDS[id]||ids);index(s.refs);
+  const BI=PF.bodyIds(C),BT=PF.bodyTexIds(C);
+  if(C.body)for(const [id] of SLOT_INFO){const s=slots[id].surface;const ids=BI[id];
+    s.refs=refsOf(C,C.body,BT[id]||ids);index(s.refs);
     s.color=tintOf(C,C.body,ids)||slots[id].defColor;s.origColor=s.color;paintColor(s);}
   for(const r of C.attachments){const skinned=/\.ghg$/i.test(r.model.path);
     // every attachment sits where its entity puts it (faces on the head, skirts at the hips)
@@ -725,8 +726,24 @@ function renderItems(){const sec=$('itemsSec'),box=$('itemRows');box.textContent
       col.oninput=()=>{ed.saber=col.value;};const und=btn('Undo','icon',()=>{ed.saber=null;renderItems();},'Back to its own colour');und.hidden=!ed.saber;
       col.onchange=()=>{und.hidden=false;};
       const cw=document.createElement('div');cw.style.cssText='display:flex;gap:6px;align-items:center';cw.append(col,pipette(col),und);row.append(lab('Blade'),cw);}
+    const cols=document.createElement('div');cols.className='item-cols';cols.dataset.item=it.path;row.append(lab('Colours'),cols);
     box.append(row);}
-  renderAddItems(box);}
+  renderAddItems(box);fillItemColours();}
+// one colour box per material of each drawn part of an item (from the loaded view models); changes show at once and are
+// written to the item's material overrides on export
+function fillItemColours(){if(!CH)return;for(const el of document.querySelectorAll('#itemRows .item-cols')){el.textContent='';
+    const it=CH.items.find(x=>x.path==el.dataset.item);if(!it)continue;const ed=CH.itemEdits[it.path]||(CH.itemEdits[it.path]={});ed.tints=ed.tints||{};
+    const edits=props.filter(pr=>pr.edit&&pr.itemRef===it).flatMap(pr=>pr.edit);
+    if(!edits.length){el.textContent=props.length?'none':'loading…';el.className='item-cols hint';continue;}el.className='item-cols';
+    for(const e of edits){const w=document.createElement('label');w.style.cssText='display:inline-flex;gap:4px;align-items:center;margin:0 8px 4px 0';
+      const col=document.createElement('input');col.type='color';col.value=e.surface.color;col.setAttribute('aria-label',cleanName(it.name)+' '+e.label+' colour');
+      col.oninput=()=>{e.surface.color=col.value;paintColor(e.surface);ed.tints[e.key]=col.value;};
+      const t=document.createElement('span');t.className='hint';t.textContent=e.label;w.append(t,col,pipette(col));el.append(w);}}}
+function itemTintWrites(){const floats=[],flags=[];if(!CH)return {floats,flags};
+  for(const it of CH.items){const ed=CH.itemEdits&&CH.itemEdits[it.path];if(!ed||!ed.tints)continue;
+    for(const [key,hex] of Object.entries(ed.tints)){const [rp,id]=key.split('|');const r=it.renders.find(x=>x.path==rp);const ov=r&&(r.overrides||[]).find(o=>o.id==id);
+      if(!ov||ov.tint==null)continue;floats.push({pos:ov.tint,values:linOf(hex)});if(ov.tintEn!=null)flags.push({pos:ov.tintEn,value:1});}}
+  return {floats,flags};}
 // whole items from the characters under Copy from other characters (Rex's left pistol for a second weapon): copied into the
 // character's Items with any component classes its file lacks; the game decides whether it equips both
 function renderAddItems(box){CH.addItems=CH.addItems||[];
@@ -829,7 +846,7 @@ function gameIssues(){if(!CH)return [];const out=[];const C=CH.C;const all=[...(
   for(const [n,s] of all){if(s.maps.emission.img)out.push('The emission map on '+n+' is shown here only (no emission slot in the game).');
     for(const [k,lab] of MAPS){const m=s.maps[k];if(m.img&&m.uv!==m.uvDef)out.push(lab+' on '+n+' uses '+(m.uv?'UV 2':'UV 1')+' here: the game uses the model\'s own UV.');
       if(m.img&&m.flip&&!m.src)out.push('Flip on '+n+' '+lab.toLowerCase()+' changes this view only (it is a game texture).');}}
-  if(C.body){const ids=new Set(C.body.overrides.map(o=>o.id));for(const [id,label] of SLOT_INFO){const s=slots[id].surface;if((s.maps.color.src||s.color!=s.origColor)&&!(PF.BODY_IDS[id]||[]).some(i=>ids.has(i)))out.push(C.baseName+' has no material for '+label.toLowerCase()+', so its changes there won\'t show.');}}
+  if(C.body){const ids=new Set(C.body.overrides.map(o=>o.id));for(const [id,label] of SLOT_INFO){const s=slots[id].surface;if((s.maps.color.src||s.color!=s.origColor)&&!(PF.bodyIds(C)[id]||[]).some(i=>ids.has(i)))out.push(C.baseName+' has no material for '+label.toLowerCase()+', so its changes there won\'t show.');}}
   if(headMode=='hidden')out.push('The hidden head is only hidden here.');
   if(!C.neck&&headMode=='up')out.push(C.baseName+' has no neck lift, so the head stays at normal height.');
   if($('swapLR').checked)out.push('Swapping left and right textures changes this view only.');
@@ -962,7 +979,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     const pk=await packModel({newModel:{bytes:ed.custom.bytes,selfPath:ed.custom.selfPath,name:ed.custom.name},origModel:it.model},P,'i'+k,it.model);
     files.push(...pk.files);resources.push(...pk.files.map(f=>f[0]));if(pk.missing.length)say(ed.custom.name+': no .'+pk.missing.join(' or .')+' found for it',true);
     for(const h of PF.itemHandles(CH.C,it))if(h.field=='Model Resource'&&h.path&&h.path.toLowerCase()==it.model.toLowerCase())customSwaps.push({pos:h.pos,path:pk.path,id:pk.id});}
-  const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps),floats:saberFloats()};
+  const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps),floats:saberFloats().concat(itemTintWrites().floats),flags:itemTintWrites().flags};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
@@ -1001,7 +1018,8 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(!replace)resources.unshift(prefabRel);
   let sceneRel=null;
   let scenePath=null;
-  if(CH.scene&&!npc){const sc=PF.apply(CH.scene.bytes,plan,{textures:texList});sceneRel=dir+pname.toUpperCase()+'_CHEAPMINIFIG.SCENE_BAKED';scenePath=sc.selfPath;files.push([sceneRel,sc.data]);}
+  if(CH.scene&&!npc){const sc=PF.apply(CH.scene.bytes,{...plan,handleSwaps:[],floats:[],flags:[]},{textures:texList});   // item changes hold places in the prefab, not in the preview scene
+    sceneRel=dir+pname.toUpperCase()+'_CHEAPMINIFIG.SCENE_BAKED';scenePath=sc.selfPath;files.push([sceneRel,sc.data]);}
   // a population character's new files take over the resource ids of the files they replace (PF.apply's idMap)
   {const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');const ids=Object.keys(pre.idMap||{});
     if(ids.length)for(const f of files){if(f[1]===pre.data)continue;const n=(f[1][20]<<8)|f[1][21];const k=hx(f[1].slice(22+n,22+n+16));
@@ -1236,13 +1254,18 @@ async function loadItemProps(me){const gen=++propGen;const out=[];if(!CH||!CH.it
         let mn=Infinity;for(const pc of model.pieces)mn=Math.min(mn,pc.mn[1]);pr.floor=isFinite(mn)?-mn:0;
         pr.surface.refs=refsOf(C,one);pr.surface.tinted=!!tintOf(C,one);
         pr.ovs=ro.overrides.filter(o=>o.id>=1).map(o=>({id:o.id,refs:refsOf(C,ro,[o.id]),tint:(o.tintEn!=null&&C.d[o.tintEn]===1)?hexOf(o.colour):null}));
-        uvDefaults(pr.surface,model);setupMats(pr);out.push(pr);
+        uvDefaults(pr.surface,model);setupMats(pr);out.push(pr);pr.itemRef=it;
+        // what the colour boxes edit: each material's override, or the item's main one; a colour you set before comes back
+        if(!it._src){const saved=(ed&&ed.tints)||{};const nm=path.split('/').pop().replace(/_dx11\.[^.]+$/i,'');
+          pr.edit=pr.mats?pr.mats.filter(m=>m.id!=null).map(m=>({label:m.label||('#'+m.id),surface:m.surface,key:r.path+'|'+m.id}))
+            :main1?[{label:nm,surface:pr.surface,key:r.path+'|'+main1.id}]:[];
+          for(const e of pr.edit)if(saved[e.key]){e.surface.color=saved[e.key];e.surface.tinted=true;paintColor(e.surface);}}
         for(const s of [pr.surface,...(pr.mats||[]).map(m=>m.surface)])for(const [kk,ref] of Object.entries(s.refs||{})){
           const t=await tex(ref.path);if(t&&s.maps[kk]&&!s.maps[kk].img)setMap(s,kk,t.img,t.e.path.split('/').pop(),{game:{path:t.e.path}});}
       }catch(err){console.warn('item',path,err);}}
     if(sc)out.push({item:it.name,saber:it,meshes:[saberBlade()],hand,slot:k,at:[0,0,0],floor:0});
     if(!hand)k++;}
-  if(gen===propGen)props=out;}
+  if(gen===propGen){props=out;fillItemColours();}}
 // a lightsaber's blade, as the game's VFX draws it: from the hilt's emitter (y 0.088) to the tip (0.392), a thin rod
 let bladeGeom=null;
 function saberBlade(){if(bladeGeom)return bladeGeom;const N=12,r=0.0075,y0=0.07,y1=0.392;const pos=[],idx=[];
@@ -1255,12 +1278,15 @@ function saberOf(it){if(!CH)return null;CH.sabers=CH.sabers||{};const src=it._sr
   if(!(key in CH.sabers)){const sc=PF.saberColours(src.d,src.C,it);CH.sabers[key]=sc.colour?sc:null;}return CH.sabers[key];}
 function saberRGB(it){const ed=!it._src&&CH.itemEdits&&CH.itemEdits[it.path];const sc=saberOf(it);return ed&&ed.saber?hexRGB(ed.saber):sc?sc.colour:null;}
 function saberFloats(){const out=[];if(!CH)return out;for(const it of CH.items){const ed=CH.itemEdits&&CH.itemEdits[it.path];const sc=saberOf(it);if(sc&&ed&&ed.saber)out.push(...PF.saberWrites(sc,hexRGB(ed.saber)));}return out;}
+function rotX(a){const c=Math.cos(a),s=Math.sin(a);return new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]);}
 function propMatrix(pr){
   const o=pr.at||[0,0,0];
   // held items hang from the skeleton's RightWeapon/LeftWeapon bone as in the game, turned with the hand (the item's
   // parts, a saber's hilt and blade, sit at their offsets inside it)
   if(pr.hand){const B=charBones();const w=B[pr.hand=='R'?'RightWeapon':'LeftWeapon'];
-    if(w)return M.mul(M.mul(M.model(figRot,0,0,0),w instanceof Float32Array?w:new Float32Array(w)),M.model(0,o[0],o[1],o[2]));
+    // the item's long axis (y) is turned 270° round the bone's x axis (90° to the front, then 180° more, as asked); the left bone is the right one turned half round its x axis,
+    // so the left item gets that half turn back to mirror the right one
+    if(w)return M.mul(M.mul(M.mul(M.model(figRot,0,0,0),w instanceof Float32Array?w:new Float32Array(w)),rotX(pr.hand=="R"?Math.PI*1.5:Math.PI/2)),M.model(0,o[0],o[1],o[2]));
     const h=pr.hand=='R'?(HAND_R||{x:-0.112,y:0.172,z:-0.052}):(HAND_L||{x:0.112,y:0.172,z:-0.052});return M.model(figRot,h.x+o[0],h.y+o[1],h.z+o[2]);}
   // the others stand on the floor to the character's left, one after another
   return M.model(figRot,0.22+0.14*pr.slot+o[0],pr.floor+o[1],o[2]);}

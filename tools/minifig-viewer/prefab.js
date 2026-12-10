@@ -177,6 +177,12 @@ const SLOT_FIELDS=['diffuse_0','diffuse_1','normal_0','specular_0','normal_1','s
 const BODY_TEX_IDS={head:[1]};   // the head print sits on material 1 only
 // material 7 colours both hands (8, like 2 for the head, is a spare slot every character leaves at the default skin tone)
 const BODY_IDS={head:[1,2],body_front:[3],body_back:[4],arm_l:[5],arm_r:[6],hand_l:[7,8],hand_r:[7,8],leg_l:[9],leg_r:[10],hips:[11]};
+// two-coloured hands: material 7 carries a mask (dualhandcolour_alpha) that gives one hand material 8's colour; Anakin's
+// right hand is his dark glove (7 skin, 8 at 0.12). Without the mask both hands are 7 and 8 is an unused slot.
+function dualHands(C){const o=C&&C.body&&C.body.overrides.find(x=>x.id==7);return !!(o&&o.slots.diffuse_1&&/dualhand/i.test(o.slots.diffuse_1.path||''));}
+function bodyIds(C){return dualHands(C)?{...BODY_IDS,hand_l:[7],hand_r:[8]}:BODY_IDS;}
+// (with the mask, the hands take their maps from 8, which has their normal maps and no mask)
+function bodyTexIds(C){return dualHands(C)?{...BODY_TEX_IDS,hand_l:[8],hand_r:[8]}:BODY_TEX_IDS;}
 function selfPath(d){const n=dv(d).getUint16(20,false);let e=22+n;while(e>22&&d[e-1]===0)e--;return latin(d,22,e);}
 function srgb(c){c=Math.max(0,Math.min(1,c));return Math.round(255*(c<=0.0031308?12.92*c:1.055*Math.pow(c,1/2.4)-0.055));}
 function lin(v){v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
@@ -365,10 +371,10 @@ function apply(d0,plan,ctx){
   const putHandle=(p,path,id)=>{noteSwap(p,path,id);edits.push([p,handleLen(d,p),path==null?EMPTY_HANDLE:handleBytes(path,id)]);};
   const setTint=(ov,rgb)=>{if(ov.tintEn==null)return;d[ov.tintEn]=1;rgb.forEach((c,i)=>v.setFloat32(ov.tint+4*i,c,true));};
   // body
-  if(C.body&&plan.body){for(const [slot,ch] of Object.entries(plan.body)){
-    for(const ov of C.body.overrides.filter(o=>(BODY_IDS[slot]||[]).includes(o.id))){
+  if(C.body&&plan.body){const BI=bodyIds(C),BT=bodyTexIds(C);for(const [slot,ch] of Object.entries(plan.body)){
+    for(const ov of C.body.overrides.filter(o=>(BI[slot]||[]).includes(o.id))){
       if(ch.tint)setTint(ov,ch.tint);
-      if(BODY_TEX_IDS[slot]&&!BODY_TEX_IDS[slot].includes(ov.id))continue;
+      if(BT[slot]&&!BT[slot].includes(ov.id))continue;
       for(const [field,tex] of Object.entries(ch.tex||{})){const s=ov.slots[field];if(!s)continue;putHandle(s.pos,tex&&tex.path,tex&&tex.id);}}}}
   // attachments
   const modelSwaps=[];
@@ -397,6 +403,7 @@ function apply(d0,plan,ctx){
   if(plan.neckLift!=null&&C.neck)v.setFloat32(C.neck.pos+4,plan.neckLift,true);
   // plain float writes (a saber's colours), at their place in the original file
   for(const f of plan.floats||[])f.values.forEach((x,i)=>v.setFloat32(f.pos+4*i,x,true));
+  for(const f of plan.flags||[])d[f.pos]=f.value;   // byte switches (an item override's colour_tint_enabled)
   // single handles pointed at another game file (an item's model or shot): the old file's load-list record is copied for it
   for(const h of plan.handleSwaps||[]){if(edits.some(e=>e[0]==h.pos))continue;const old=handlePath(d0,h.pos);putHandle(h.pos,h.path,h.id);
     if(old&&!modelSwaps.some(m=>m[0]==old&&m[1]==h.path))modelSwaps.push([old,h.path,h.id]);}
@@ -616,6 +623,6 @@ function objectNames(m){const seen=new Map();const isId=(c)=>(c>=48&&c<=57)||(c>
   return [...seen].filter(([,k])=>k.prefixed).sort((a,b)=>b[1].n-a[1].n||a[1].at-b[1].at).map(([s])=>s);}
 
 const unhex=(h)=>{const c=h.replace(/\s+/g,'');const o=new Uint8Array(c.length>>1);for(let i=0;i<o.length;i++)o[i]=parseInt(c.substr(2*i,2),16);return o;};
-return {unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
+return {bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
 })();
 if(typeof module!='undefined')module.exports=PF;
