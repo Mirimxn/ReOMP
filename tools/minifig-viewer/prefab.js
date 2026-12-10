@@ -167,7 +167,8 @@ function dropRecords(d,keepFn){const N=Deps(d);const keep=[];for(let k=0;k<N.nre
 
 // ---------- reading a character
 const handleLen=(d,p)=>d[p+4]?5+16+4+dv(d).getUint32(p+21,true):5;
-const handlePath=(d,p)=>{if(!d[p+4])return null;const L=dv(d).getUint32(p+21,true);return latin(d,p+25,p+25+L-1).replace(/\0+$/,'');};
+// (a length past the file or over 1 KB is not a path: some graph handles hold other data)
+const handlePath=(d,p)=>{if(!d[p+4])return null;const L=dv(d).getUint32(p+21,true);if(L>1024||p+25+L>d.length)return null;return latin(d,p+25,p+25+L-1).replace(/\0+$/,'');};
 const handleBytes=(path,id)=>{const b=enc(path+'\0');return cat([new Uint8Array([2,0,0,0,1]),id,u32le(b.length),b]);};
 const EMPTY_HANDLE=new Uint8Array([2,0,0,0,0]);
 // layer 0 is the mesh, layer 1 the decal (print): diffuse_1 its colour, normal_1 and specular_1 its normal and BRDF maps
@@ -305,16 +306,37 @@ function animSet(C){   // the component does not decode fully, so look for the h
       const path=latin(C.d,p+25,p+25+L-1);if(/^[\x20-\x7e]+_animation\.pod_baked$/i.test(path))return {pos:p,path};}}
   return null;}
 // carried items: Items/<name> entities with their drawn models and texture handles
+// an entity's world position (its apiTransformComponent: scale, rotation, position) and whether it and its parents are on
+function worldAt(C,path){const tr=C.O.find(y=>y.path==path&&y.class=='apiTransformComponent');if(!tr)return null;const v=dv(C.d||C.D.d);const p=tr.o+17+19;return [20,21,22].map(k=>v.getFloat32(p+4*k,true));}
+function shownPath(C,path){const d=C.d||C.D.d;const parts=path.split('/');for(let i=2;i<=parts.length;i++){const e=entityOf(C.O,parts.slice(0,i).join('/'));if(e&&d[e.o+17]!==1)return false;}return true;}
 function itemsOf(C){const items=[];
   for(const x of C.O){const m=/^Items\/([^/]+)$/.exec(x.path);if(!m||x.class!='apiEntity'||items.some(i=>i.path==x.path))continue;
     const renders=[];
     for(const y of C.O){if(y.class!='nttRenderTTExportObject'||!(y.path==x.path||y.path.startsWith(x.path+'/')))continue;const T=C.D.traceOf(y);if(C.D.bad)continue;
       const hs=[];const seen={};for(const [n,k,p] of T){if(k!='handle')continue;const path=handlePath(C.d,p);const i=seen[n]=(seen[n]||0)+1;hs.push({field:n,n:i,pos:p,path});}
-      const model=hs.find(h=>h.field=='Model Resource'&&h.path);if(model)renders.push({path:y.path,handles:hs,model:model.path});}
-    if(renders.length)items.push({name:m[1],path:x.path,renders,model:renders[0].model});}
+      const model=hs.find(h=>h.field=='Model Resource'&&h.path);if(model)renders.push({path:y.path,handles:hs,model:model.path,at:worldAt(C,y.path),shown:shownPath(C,y.path)});}
+    if(renders.length){const root=worldAt(C,x.path)||[0,0,0];for(const r of renders)r.at=r.at?r.at.map((c,i)=>c-root[i]):[0,0,0];
+      items.push({name:m[1],path:x.path,renders,model:renders[0].model});}}
   return items;}
 // every file handle of an item and its components, by field name: its model ("Model Resource"), its shot ("Projectile
 // Graph", in RangedAttack and the projectile launcher), sounds, effects
+// a lightsaber's colour: the blade's VFX shader colours ("Colour.Value @ Slot …" on the glow, "Color.Value @ Slot …" on the
+// core) and its light's Base Color, each three floats. Luke Starkiller: glow 1,0.91,0, core 1,0.945,0.361, light 0.533,0.506,0.094.
+function saberColours(d,C,item){const v=dv(d);const out={glow:[],core:[],light:[],colour:null};
+  const objs=C.O.filter(y=>y.path&&(y.path==item.path||y.path.startsWith(item.path+'/')));
+  const pat=[67,111,108,111];   // "Colo"
+  for(const y of objs){
+    if(y.class=='nttRenderLight'){const T=C.D.traceOf(y);if(!C.D.bad)for(const [n,k,p] of T)if(n=='Base Color')out.light.push(p);continue;}
+    if(y.class!='ApiRenderModel')continue;
+    for(let i=y.o;i<y.end-24;i++){if(d[i]!=67||d[i+1]!=111||d[i+2]!=108||d[i+3]!=111)continue;
+      let e=i;while(e<y.end&&d[e]!=0)e++;const str=latin(d,i,e);const m=/^Colou?r\.Value @ Slot \d+ : (.*)$/.exec(str);if(!m){i=e;continue;}
+      (/glow/i.test(m[1])?out.glow:out.core).push(e+8);i=e;}}
+  const first=out.glow[0]??out.core[0];if(first!=null)out.colour=[0,1,2].map(k=>v.getFloat32(first+4*k,true));
+  return out;}
+// the float writes that give a saber another colour (the core is lighter, the light dimmer, as in the game's own sabers)
+function saberWrites(sc,rgb){const out=[];const core=rgb.map(c=>1-(1-c)*0.64),light=rgb.map(c=>0.08+0.45*c);
+  for(const p of sc.glow)out.push({pos:p,values:rgb});for(const p of sc.core)out.push({pos:p,values:core});for(const p of sc.light)out.push({pos:p,values:light});
+  return out;}
 function itemHandles(C,item){const out=[];
   for(const y of C.O){if(!(y.path==item.path||y.path.startsWith(item.path+'/')))continue;const T=C.D.traceOf(y);if(C.D.bad)continue;
     for(const [n,k,p] of T){if(k!='handle')continue;out.push({field:n,pos:p,path:handlePath(C.d,p),cls:y.class,obj:y.path});}}
@@ -369,6 +391,8 @@ function apply(d0,plan,ctx){
         if(!tex&&!s.path)continue;putHandle(s.pos,tex&&tex.path,tex&&tex.id);}}
     if(pc.place&&r.transform){const p=r.transform.pos;pc.place.forEach((c,i)=>{const dl=c-r.transform.local[i];v.setFloat32(p+4*(8+i),c,true);v.setFloat32(p+4*(20+i),r.transform.world[i]+dl,true);});}}
   if(plan.neckLift!=null&&C.neck)v.setFloat32(C.neck.pos+4,plan.neckLift,true);
+  // plain float writes (a saber's colours), at their place in the original file
+  for(const f of plan.floats||[])f.values.forEach((x,i)=>v.setFloat32(f.pos+4*i,x,true));
   // single handles pointed at another game file (an item's model or shot): the old file's load-list record is copied for it
   for(const h of plan.handleSwaps||[]){if(edits.some(e=>e[0]==h.pos))continue;const old=handlePath(d0,h.pos);putHandle(h.pos,h.path,h.id);
     if(old&&!modelSwaps.some(m=>m[0]==old&&m[1]==h.path))modelSwaps.push([old,h.path,h.id]);}
@@ -463,18 +487,59 @@ function apply(d0,plan,ctx){
 
 // ---------- grafting: copy a whole top-level attachment entity (with its components) from a donor into the base as a new slot
 // the block is copied byte for byte; only its class numbers (each file numbers its own classes), its GUIDs and the counts and sizes around it change
-function classSig(S,ci,memo){memo=memo||new Map();if(memo.has(ci))return memo.get(ci);const c=S.classes[ci];if(!c)return '?';memo.set(ci,c.name);
+// a class's layout as a short string: its name, version and fields, nested classes by their own (hashed) layout, so deep
+// graphs (a lightsaber's FlowLogic) stay small; a class met again while it is being worked out stands as its name
+function classSig(S,ci,memo){S._sig=S._sig||new Map();if(S._sig.has(ci))return S._sig.get(ci);memo=memo||new Set();const c=S.classes[ci];if(!c)return '?';
+  if(memo.has(ci))return c.name;memo.add(ci);
   const s=c.name+'@'+c.version+'{'+c.fields.map(f=>{const cls=(f.flags&0x80000000)||f.type>=S.types.length;
     return f.name+':'+(cls?classSig(S,f.type,memo):S.types[f.type][0])+':'+(f.flags>>>0).toString(16)+':'+f.ref+':'+f.c;}).join(',')+'}';
-  memo.set(ci,s);return s;}
-function graftable(C,U,key){const e=U.O.find(x=>x.class=='apiEntity'&&x.entity==key&&!x.path);if(!e)return {why:'no top-level entity '+key+' in '+U.baseName};
+  memo.delete(ci);let h=2166136261;for(let k=0;k<s.length;k++){h^=s.charCodeAt(k);h=Math.imul(h,16777619);}
+  const r=c.name+'#'+(h>>>0).toString(16)+'/'+s.length;S._sig.set(ci,r);return r;}
+// ---------- class merging: a donor part can use component classes the base character's file never lists (its ClassList
+// only names the classes it uses). The missing classes are copied from the donor's ClassList, appended after the base's own
+// (existing class numbers stay), with class-typed fields renumbered; the 26 basic types are the same list in every file.
+function classRecords(d){const o=findRec(d,'ClassList');const r=new R(d,o);const [nm,p,e]=r.rec();r.p=p;const cntPos=r.p;const count=r.u32();const ranges=[];
+  for(let i=0;i<count;i++){const s=r.p;const [n2,p2,e2]=r.rec();ranges.push([s,e2]);r.p=e2;}return {o,e,cntPos,count,ranges};}
+function mergeClasses(d,ud,names){const S=Schema(d),U=Schema(ud);
+  if(JSON.stringify(S.types)!==JSON.stringify(U.types))throw new Error('the two files have different basic types');
+  const isCls=(S0,f)=>(f.flags&0x80000000)||f.type>=S0.types.length;
+  // a class the base lists in the same layout is reused; one it lacks, or lists with other fields (files keep only the fields
+  // their objects use: Luke Starkiller's InventoryItem has no Link Data, Rex's has), is added as a further entry of that name
+  const map=new Map();const add=[];
+  const want=(ui)=>{if(map.has(ui))return;const name=U.classes[ui].name;const sig=classSig(U,ui);
+    const bi=S.classes.findIndex((c,i)=>c.name==name&&classSig(S,i)===sig);if(bi>=0){map.set(ui,bi);return;}
+    map.set(ui,S.classes.length+add.length);add.push(ui);for(const f of U.classes[ui].fields)if(isCls(U,f)&&U.classes[f.type])want(f.type);};
+  for(const n of names){const ui=typeof n=='number'?n:U.classes.findIndex(c=>c.name==n);if(ui<0)throw new Error('no class '+n+' in the donor');want(ui);}
+  if(!add.length)return {data:d,added:[]};
+  const UR=classRecords(ud);const blocks=[];
+  for(const ui of add){const [s,e]=UR.ranges[ui];const blk=ud.slice(s,e);const bv=dv(blk);const r=new R(blk,0);const [rn,p0,e0]=r.rec();r.p=p0;const cn=r.str();
+    while(r.p<blk.length){const at=r.p;const [fn,p3,e3]=r.rec();if(e3<=at)throw new Error('bad class record '+cn);
+      if(fn=='Types'){r.p=p3;r.u8();const nf=r.u32();
+        for(let k=0;k<nf;k++){const tp=r.p;const t=r.u32();r.str();r.i32();r.i32();const flags=r.u32();r.i32();r.i32();
+          if((flags&0x80000000)||t>=U.types.length){if(!map.has(t))throw new Error('class '+cn+' needs class #'+t);bv.setUint32(tp,map.get(t),true);}}}
+      r.p=e3;}
+    blocks.push(blk);}
+  const BR=classRecords(d);const ins=cat(blocks);const out=cat([d.slice(0,BR.e),ins,d.slice(BR.e)]);const ov=dv(out),v=dv(d);
+  ov.setUint32(BR.o,v.getUint32(BR.o,true)+ins.length,true);ov.setUint32(BR.cntPos,BR.count+add.length,true);
+  return {data:out,added:add.map(ui=>U.classes[ui].name)};}
+function graftable(C,U,key,parent){const e=U.O.find(x=>x.class=='apiEntity'&&x.entity==key&&(parent?x.path==parent:!x.path));if(!e)return {why:'no '+(parent?parent+'/':'top-level entity ')+key+' in '+U.baseName};
   const sub=U.O.filter(x=>x.o>=e.o&&x.end<=e.end);const map=new Map();const missing=[],differ=[];
-  for(const x of sub){if(map.has(x.ci))continue;const nm=U.S.classes[x.ci].name;const ci=C.S.classes.findIndex(c=>c.name==nm);
-    if(ci<0){missing.push(nm);continue;}if(classSig(C.S,ci)!==classSig(U.S,x.ci))differ.push(nm);map.set(x.ci,ci);}
+  // a class is matched by name and layout: a file may list a class twice in different layouts (see mergeClasses)
+  for(const x of sub){if(map.has(x.ci))continue;const nm=U.S.classes[x.ci].name;const sig=classSig(U.S,x.ci);
+    const same=[];C.S.classes.forEach((c,i)=>{if(c.name==nm)same.push(i);});
+    if(!same.length){missing.push(nm);continue;}const ci=same.find(i=>classSig(C.S,i)===sig);
+    if(ci==null){differ.push(nm);map.set(x.ci,same[0]);continue;}map.set(x.ci,ci);}
   if(JSON.stringify(C.S.types)!==JSON.stringify(U.S.types))differ.push('TypeList');
   return {e,sub,map,missing,differ,why:missing.length?C.baseName+' has no '+missing.join(', '):differ.length?'different layout of '+differ.join(', '):null};}
-function graft(d0,ud,key,opt){opt=opt||{};const C=readCharacter(d0),U=readCharacter(ud);const g=graftable(C,U,key);if(g.why)throw new Error(g.why);
-  if(C.O.some(x=>x.class=='apiEntity'&&x.entity==key&&!x.path)&&!opt.allowSameName)throw new Error(C.baseName+' already has '+key);
+// opt.parent: graft under a top-level entity instead of the root (an item under "Items": Rex's left pistol into a one-pistol
+// character); the parent's child count sits 9 bytes before its first child, as the root's does
+function graft(d0,ud,key,opt){opt=opt||{};let C=readCharacter(d0);const U=readCharacter(ud);let g=graftable(C,U,key,opt.parent);
+  // classes the base lacks are brought over from the donor first (opt.merge), then the part is copied as usual
+  let merged=[];if(g.why&&g.sub&&opt.merge){const m=mergeClasses(d0,ud,[...new Set(g.sub.map(x=>x.ci))]);d0=m.data;merged=m.added;C=readCharacter(d0);g=graftable(C,U,key,opt.parent);}
+  if(g.why)throw new Error(g.why);
+  const done=(r)=>{if(merged.length)r.log.unshift('added '+merged.length+' component classes from '+U.baseName+': '+merged.join(', '));return r;};
+  if(C.O.some(x=>x.class=='apiEntity'&&x.entity==key&&(opt.parent?x.path==opt.parent:!x.path))&&!opt.allowSameName)throw new Error(C.baseName+' already has '+key);
+  if(opt.parent)return done(graftUnder(C,U,d0,ud,key,g,opt.parent));
   const {e,sub,map}=g;const v=dv(d0);
   // the block: class prefix + object, with class numbers remapped and fresh GUIDs on the entity and its components
   const s0=e.o-5;const blk=ud.slice(s0,e.end);const bv=dv(blk);
@@ -496,7 +561,26 @@ function graft(d0,ud,key,opt){opt=opt||{};const C=readCharacter(d0),U=readCharac
   const entries=[];const unlisted=[];
   for(const p of paths)for(const q of [p,p.replace(/_dx11\./,'_nxg.')]){if(known.has(q))continue;known.add(q);const r=recs.get(q);if(r)r.forEach(x=>entries.push([q,x]));else if(q==p)unlisted.push(p);}
   const out=entries.length?addDependencies(d,entries):d;
-  return {data:out,log:['grafted '+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')],paths:[...paths],unlisted};}
+  return done({data:out,log:['grafted '+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')],paths:[...paths],unlisted});}
+
+function graftUnder(C,U,d0,ud,key,g,parent){const {e,sub,map}=g;const v=dv(d0);
+  const P=C.O.find(x=>x.class=='apiEntity'&&x.entity==parent&&!x.path);if(!P)throw new Error(C.baseName+' has no '+parent);
+  const inside=C.O.filter(x=>x.o>P.o&&x.end<=P.end);const kids=inside.filter(x=>!inside.some(y=>y!==x&&y.o<x.o&&x.end<=y.end));
+  if(!kids.length)throw new Error(C.baseName+"'s "+parent+' is empty');
+  const cntPos=kids[0].o-9;if(v.getUint32(cntPos,true)!==kids.length)throw new Error('unexpected layout of '+parent+' in '+C.file);
+  const s0=e.o-5;const blk=ud.slice(s0,e.end);const bv=dv(blk);
+  for(const x of sub){bv.setUint32(x.o-4-s0,map.get(x.ci),true);if(U.D.isComp(x.ci))blk.set(rand16(),x.o+18-s0);}
+  const pos=kids[kids.length-1].end;const n=blk.length;const d=cat([d0.slice(0,pos),blk,d0.slice(pos)]);const ov=dv(d);
+  ov.setUint32(cntPos,kids.length+1,true);
+  const last=kids[kids.length-1];for(const x of C.O)if(x.o<last.o&&x.end>=last.end)ov.setUint32(x.o,v.getUint32(x.o,true)+n,true);   // the parent and the root, which hold the new item
+  ov.setUint32(C.olo,v.getUint32(C.olo,true)+n,true);
+  const paths=new Set();for(const x of sub){const T=U.D.traceOf(x);for(const [nm,k,p] of T)if(k=='handle'){const hp=handlePath(ud,p);if(hp)paths.add(hp.toLowerCase());}}
+  const H=Deps(d);const known=new Set();for(let k=0;k<H.nrec;k++)known.add(H.path(H.recNode(k)).toLowerCase());
+  const DU=Deps(ud);const recs=new Map();for(let k=0;k<DU.nrec;k++){const q=DU.path(DU.recNode(k)).toLowerCase();if(!recs.has(q))recs.set(q,[]);recs.get(q).push(DU.recs[k]);}
+  const entries=[];const unlisted=[];
+  for(const p of paths)for(const q of [p,p.replace(/_dx11\./,'_nxg.')]){if(known.has(q))continue;known.add(q);const r=recs.get(q);if(r)r.forEach(x=>entries.push([q,x]));else if(q==p)unlisted.push(p);}
+  const out=entries.length?addDependencies(d,entries):d;
+  return {data:out,log:['grafted '+parent+'/'+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')],paths:[...paths],unlisted};}
 
 // ---------- check: every top-level object decodes to its exact size
 function verify(d){const C=readCharacter(d);const D=new Dec(d,C.S);let bad=0;
@@ -528,6 +612,6 @@ function objectNames(m){const seen=new Map();const isId=(c)=>(c>=48&&c<=57)||(c>
   return [...seen].filter(([,k])=>k.prefixed).sort((a,b)=>b[1].n-a[1].n||a[1].at-b[1].at).map(([s])=>s);}
 
 const unhex=(h)=>{const c=h.replace(/\s+/g,'');const o=new Uint8Array(c.length>>1);for(let i=0;i<o.length;i++)o[i]=parseInt(c.substr(2*i,2),16);return o;};
-return {unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
+return {unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
 })();
 if(typeof module!='undefined')module.exports=PF;

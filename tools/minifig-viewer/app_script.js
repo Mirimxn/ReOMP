@@ -145,7 +145,9 @@ function drawFrame(){if(!gl||!prog)return;
     if(m.follows){const c=hexRGB(slots[m.follows].surface.color);drawMesh(m.g,mvp,mm,eye,null,[c[0],c[1],c[2],1]);}
     else drawMesh(m.g,mvp,mm,eye,slots[slotFor(m.slot)].surface);}
   for(const p of parts){if(!p.visible)continue;const mp=partMatrix(p,dy),mvp=M.mul(vp,mp);p.meshes.forEach((g,i)=>{const m=p.pieceMat&&p.pieceMat[i];if(m==='hide'||!pieceShown(p,i))return;drawMesh(g,mvp,mp,eye,m?m.surface:p.surface);});}
-  if(showItems())for(const pr of props){const mp=propMatrix(pr),mvp=M.mul(vp,mp);for(const g of pr.meshes)drawMesh(g,mvp,mp,eye,pr.surface);}}
+  if(showItems())for(const pr of props){const mp=propMatrix(pr),mvp=M.mul(vp,mp);
+    if(pr.saber){const c=CH&&saberRGB(pr.saber);if(c)drawMesh(pr.meshes[0],mvp,mp,eye,null,[c[0],c[1],c[2],1]);continue;}
+    for(const g of pr.meshes)drawMesh(g,mvp,mp,eye,pr.surface);}}
 function showItems(){const c=document.getElementById('showItems');return !c||c.checked;}
 // droid bodies carry several tops: show the one the character uses (custom_astromech_hat_a … in its prefab)
 function pieceShown(p,i){const pc=p.model&&p.model.pieces[i];if(!pc||!pc.variant)return true;const vs=p.model.variants;
@@ -660,9 +662,9 @@ const itemLabel=(it)=>cleanName(it.name)+' ('+it.model.split('/').pop().replace(
 function addDonor(name,bytes){if(!CH)return;let C;try{C=PF.readCharacter(bytes);}catch(e){say('Could not read '+name+': '+e.message,true);return;}
   if(C.baseName.toLowerCase()==CH.C.baseName.toLowerCase()){say(C.baseName+' is the base already.',true);return;}
   if(CH.donors.some(d=>d.C.baseName.toLowerCase()==C.baseName.toLowerCase())){say(C.baseName+' is in the list already.');return;}
-  CH.donors.push({name:C.baseName,C,items:PF.itemsOf(C),anim:PF.animSet(C),sounds:PF.soundPairs(CH.C,C)});
-  $('donorSearch').value='';$('donorHits').textContent='';renderCopy();say(C.baseName+' added: choose below what to copy from it.');}
-function removeDonor(i){CH.donors.splice(i,1);const fix=(v)=>v==i?-1:v>i?v-1:v;CH.copy.anim=fix(CH.copy.anim);CH.copy.sounds=fix(CH.copy.sounds);
+  CH.donors.push({name:C.baseName,C,bytes,items:PF.itemsOf(C),anim:PF.animSet(C),sounds:PF.soundPairs(CH.C,C)});
+  $('donorSearch').value='';$('donorHits').textContent='';renderCopy();renderItems();say(C.baseName+' added: choose below what to copy from it.');}
+function removeDonor(i){CH.donors.splice(i,1);CH.addItems=(CH.addItems||[]).filter(a=>a.donor!==i).map(a=>({...a,donor:a.donor>i?a.donor-1:a.donor}));renderItems();loadItemProps(CH);const fix=(v)=>v==i?-1:v>i?v-1:v;CH.copy.anim=fix(CH.copy.anim);CH.copy.sounds=fix(CH.copy.sounds);
   for(const k of Object.keys(CH.copy.items)){const c=CH.copy.items[k];if(!c)continue;if(c[0]==i)CH.copy.items[k]=null;else if(c[0]>i)c[0]--;}renderCopy();}
 function selectRow(label,opts,value,onchange){const l=document.createElement('label');l.textContent=label;const s=document.createElement('select');
   for(const [v,t,dis] of opts){const o=document.createElement('option');o.value=v;o.textContent=t;if(dis)o.disabled=true;s.append(o);}
@@ -695,9 +697,9 @@ function renderItems(){const sec=$('itemsSec'),box=$('itemRows');box.textContent
     const lab=(x)=>{const l=document.createElement('span');l.className='hint';l.textContent=x;return l;};
     // model
     const cur=document.createElement('span');cur.className='tex';cur.textContent=(ed.model?ed.model.path:it.model).split('/').pop()+(ed.model?' (new)':'');
-    const mb=btn(ed.model?'Undo':'Change…','icon',()=>{if(ed.model){ed.model=null;renderItems();return;}
+    const mb=btn(ed.model?'Undo':'Change…','icon',()=>{if(ed.model){ed.model=null;renderItems();loadItemProps(CH);return;}
       openPicker(row,/\.gsc$/i.test(it.model)?/^(additionalcontent\/[^/]+\/)?chars\/(items|super_character\/items)\/.*\.gsc$|^chars\/.*items.*\.gsc$/:/\.ghg$/,'Search items, for example blaster',async(p)=>{
-        try{ed.model=await gameFileRef(p);say(cleanName(it.name)+' will use '+p.split('/').pop()+'.');}catch(e){say(e.message,true);}renderItems();});},'Use another model for this item');
+        try{ed.model=await gameFileRef(p);say(cleanName(it.name)+' will use '+p.split('/').pop()+'.');}catch(e){say(e.message,true);}renderItems();loadItemProps(CH);});},'Use another model for this item');
     const mw=document.createElement('div');mw.style.cssText='display:flex;gap:6px;align-items:center;min-width:0';mw.append(cur,mb);row.append(lab('Model'),mw);
     // shot
     if(shots.length){const sel=document.createElement('select');sel.className='txt';
@@ -705,7 +707,29 @@ function renderItems(){const sec=$('itemsSec'),box=$('itemRows');box.textContent
       for(const p of [...new Set([shots[0],...list])]){const o=document.createElement('option');o.value=p;o.textContent=p.split('/').pop().replace(/\.prefab_baked$/,'')+(p==shots[0]?' (its own)':'');sel.append(o);}
       sel.value=curShot;sel.onchange=async()=>{if(sel.value==shots[0]){ed.shot=null;return;}try{ed.shot=await gameFileRef(sel.value);}catch(e){say(e.message,true);sel.value=shots[0];ed.shot=null;}};
       row.append(lab('Shot'),sel);}
-    box.append(row);}}
+    // a lightsaber's blade colour (its glow, core and light are set together)
+    const sc=saberOf(it);
+    if(sc){const col=document.createElement('input');col.type='color';const rgb=saberRGB(it);col.value=hexOf3(rgb);col.setAttribute('aria-label',cleanName(it.name)+' blade colour');
+      col.oninput=()=>{ed.saber=col.value;};const und=btn('Undo','icon',()=>{ed.saber=null;renderItems();},'Back to its own colour');und.hidden=!ed.saber;
+      col.onchange=()=>{und.hidden=false;};
+      const cw=document.createElement('div');cw.style.cssText='display:flex;gap:6px;align-items:center';cw.append(col,pipette(col),und);row.append(lab('Blade'),cw);}
+    box.append(row);}
+  renderAddItems(box);}
+// whole items from the characters under Copy from other characters (Rex's left pistol for a second weapon): copied into the
+// character's Items with any component classes its file lacks; the game decides whether it equips both
+function renderAddItems(box){CH.addItems=CH.addItems||[];
+  for(const [k,a] of CH.addItems.entries()){const d=CH.donors[a.donor];const row=document.createElement('div');row.className='item-row';
+    const t=document.createElement('b');t.textContent=cleanName(a.name)+' (from '+d.name+')';row.append(t,btn('Remove','icon',()=>{CH.addItems.splice(k,1);renderItems();loadItemProps(CH);},'Leave this item out'));box.append(row);}
+  const opts=[];CH.donors.forEach((d,i)=>{for(const it of d.items){if(CH.items.some(x=>x.name.toLowerCase()==it.name.toLowerCase()))continue;if(CH.addItems.some(a=>a.donor==i&&a.name==it.name))continue;opts.push([i,it]);}});
+  const row=document.createElement('div');row.className='item-row';const sel=document.createElement('select');sel.className='txt';
+  const o0=document.createElement('option');o0.value='';o0.textContent=CH.donors.length?'Add an item from another character…':'Add characters under Copy from other characters to take their items';sel.append(o0);
+  for(const [i,it] of opts){const o=document.createElement('option');o.value=i+'|'+it.name;o.textContent=itemLabel(it)+' · '+CH.donors[i].name;sel.append(o);}
+  sel.disabled=!opts.length;
+  sel.onchange=()=>{if(!sel.value)return;const j=sel.value.indexOf('|');const i=+sel.value.slice(0,j),name=sel.value.slice(j+1);
+    try{const g=PF.graftable(CH.C,CH.donors[i].C,name,'Items');if(g.differ&&g.differ.includes('TypeList'))throw new Error('its file has other basic types');}catch(e){say('Cannot add '+name+': '+e.message,true);sel.value='';return;}
+    CH.addItems.push({donor:i,name});say(cleanName(name)+' will be added to '+CH.C.baseName+'. Its classes are copied too if needed.');renderItems();loadItemProps(CH);};
+  row.append(sel);box.append(row);}
+const hexOf3=(c)=>'#'+c.map(x=>Math.round(Math.max(0,Math.min(1,x))*255).toString(16).padStart(2,'0')).join('');
 // a searchable list of game files under an item row; pick → cb(path)
 function openPicker(row,re,ph,cb){row.querySelector('.pick-wrap')?.remove();const w=document.createElement('div');w.className='pick-wrap';w.style.gridColumn='1/-1';
   const q=document.createElement('input');q.type='search';q.className='txt';q.placeholder=ph;const list=document.createElement('div');list.className='pick-list';
@@ -919,7 +943,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       r={path:`chars/super_character_texture/${folder}/${stem}.texture`.toLowerCase(),id:t.id};}
     else r={path:g.path.toLowerCase(),id:PF.headerId(b)};
     texList.push(r);cache.set(key,r);return r;}
-  const P=pname.toLowerCase();const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps()};
+  const P=pname.toLowerCase();const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps(),floats:saberFloats()};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
@@ -950,7 +974,10 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     if(p.rigid&&p.origPlace&&['x','y','z'].some(a=>Math.abs(p.place[a]-p.origPlace[a])>1e-5))pc.place=[p.place.x,p.place.y,p.place.z];
     plan.parts.push(pc);}
   say('Writing the prefab…');await tick();
-  const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root,inPlace:inScene});const dir=pre.selfPath.slice(0,pre.selfPath.lastIndexOf('/')+1).toUpperCase();
+  const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root,inPlace:inScene});
+  for(const a of CH.addItems||[]){const d=CH.donors[a.donor];if(!d)continue;const g=PF.graft(pre.data,d.bytes,a.name,{parent:'Items',merge:true});pre.data=g.data;
+    for(const l of g.log)say(l);if(g.unlisted.length)console.warn('not in the load list of '+d.name,g.unlisted);}
+  const dir=pre.selfPath.slice(0,pre.selfPath.lastIndexOf('/')+1).toUpperCase();
   const prefabRel=inScene?pre.selfPath.toUpperCase():dir+pname.toUpperCase()+'.PREFAB_BAKED';files.unshift([prefabRel,pre.data]);
   if(!replace)resources.unshift(prefabRel);
   let sceneRel=null;
@@ -1158,22 +1185,48 @@ async function autoLoadCharacter(){if(!CH||!GAME.entries.size)return;const me=CH
 const TOOL_ITEM=/grapple|datapad|binocular|hologram|scanner|telescope|tool|key|card|bread|banana|broom/i;
 function itemHands(items){const hold=new Map();const weapons=items.filter(i=>!TOOL_ITEM.test(i.name));
   const r=weapons.find(i=>/_R$/i.test(i.name)),l=r&&weapons.find(i=>i.name.toLowerCase()==r.name.toLowerCase().replace(/_r$/,'_l'));
-  if(r&&l){hold.set(r,'R');hold.set(l,'L');}else if(weapons.length)hold.set(weapons[0],'R');else if(items.length)hold.set(items[0],'R');
+  if(r&&l){hold.set(r,'R');hold.set(l,'L');}else if(weapons.length){const right=weapons.find(i=>!/_L$/i.test(i.name))||weapons[0];hold.set(right,'R');
+    const left=weapons.find(i=>i!==right&&/_L$/i.test(i.name));if(left)hold.set(left,'L');}else if(items.length)hold.set(items[0],'R');
   return hold;}
-async function loadItemProps(me){props=[];if(!CH||!CH.items)return;let k=0;const hold=itemHands(CH.items);
-  for(const it of CH.items){const hand=hold.get(it)||null;for(const r of it.renders){if(CH!==me)return;const e=findGame(r.model);if(!e)continue;
-    try{const model=parseModel((await readGame(e)).slice().buffer);if(!model.pieces.length)continue;
-      const surface=makeSurface('#a7a9ac',model.hasUV1);const tex=r.handles.find(h=>/^diffuse_[01]$/.test(h.field)&&h.path);
-      if(tex)surface.refs={color:{field:tex.field,path:tex.path}};uvDefaults(surface,model);
-      let mn=Infinity;for(const pc of model.pieces)mn=Math.min(mn,pc.mn[1]);
-      const prop={item:it.name,model,meshes:meshesOf(model),surface,hand,slot:k,floor:isFinite(mn)?-mn:0};props.push(prop);
-      if(tex){const te=findGame(tex.path);if(te)try{setMap(surface,'color',await loadImage(await gameFile(te)),te.path.split('/').pop(),{game:{path:te.path}});}catch(err){console.warn(err);}}
-    }catch(err){console.warn('item',r.model,err);}}
-    if(!hand)k++;}}
+// a reload started later wins over an earlier one still loading
+let propGen=0;
+async function loadItemProps(me){const gen=++propGen;const out=[];if(!CH||!CH.items){props=out;return;}let k=0;
+  const all=[...CH.items,...(CH.addItems||[]).map(a=>{const d=CH.donors[a.donor];const it=d&&d.items.find(x=>x.name==a.name);return it&&{...it,_src:{C:d.C,d:d.bytes}};}).filter(Boolean)];const hold=itemHands(all);
+  for(const it of all){const hand=hold.get(it)||null;const ed=CH.itemEdits&&CH.itemEdits[it.path];
+    const sc=saberOf(it);
+    for(const r of it.renders){if(CH!==me||gen!==propGen)return;
+      if(!r.shown||/(^|\/)loc(ator)?_[^/]*$/i.test(r.path))continue;          // locators carry a model but aren't drawn
+      if(sc&&/lightsaberblade/i.test(r.model))continue;                          // the VFX blade is drawn instead
+      // a model changed in the Items section shows in place of the one it replaces
+      const path=ed&&ed.model&&r.model.toLowerCase()==it.model.toLowerCase()?ed.model.path:r.model;
+      const e=findGame(path);if(!e)continue;
+      try{const model=parseModel((await readGame(e)).slice().buffer);if(!model.pieces.length)continue;
+        const surface=makeSurface('#a7a9ac',model.hasUV1);const tex=path==r.model&&r.handles.find(h=>/^diffuse_[01]$/.test(h.field)&&h.path);
+        if(tex)surface.refs={color:{field:tex.field,path:tex.path}};uvDefaults(surface,model);
+        let mn=Infinity;for(const pc of model.pieces)mn=Math.min(mn,pc.mn[1]);
+        out.push({item:it.name,model,meshes:meshesOf(model),surface,hand,slot:k,at:r.at||[0,0,0],floor:isFinite(mn)?-mn:0});
+        if(tex){const te=findGame(tex.path);if(te)try{setMap(surface,'color',await loadImage(await gameFile(te)),te.path.split('/').pop(),{game:{path:te.path}});}catch(err){console.warn(err);}}
+      }catch(err){console.warn('item',path,err);}}
+    if(sc)out.push({item:it.name,saber:it,meshes:[saberBlade()],hand,slot:k,at:[0,0,0],floor:0});
+    if(!hand)k++;}
+  if(gen===propGen)props=out;}
+// a lightsaber's blade, as the game's VFX draws it: from the hilt's emitter (y 0.088) to the tip (0.392), a thin rod
+let bladeGeom=null;
+function saberBlade(){if(bladeGeom)return bladeGeom;const N=12,r=0.0075,y0=0.07,y1=0.392;const pos=[],idx=[];
+  for(let i=0;i<N;i++){const a=i/N*Math.PI*2;pos.push(Math.cos(a)*r,y0,Math.sin(a)*r,Math.cos(a)*r,y1,Math.sin(a)*r);}
+  pos.push(0,y1+r,0);const top=N*2;
+  for(let i=0;i<N;i++){const a=i*2,b=((i+1)%N)*2;idx.push(a,b,a+1,b,b+1,a+1,a+1,b+1,top);}
+  const P=new Float32Array(pos);const uv=new Float32Array(P.length/3*2);return bladeGeom=geom(P,uv,uv,new Uint16Array(idx));}
+// the saber colours of an item (or null when it has no VFX blade); the colour box in Items overrides them
+function saberOf(it){if(!CH)return null;CH.sabers=CH.sabers||{};const src=it._src||{C:CH.C,d:CH.C.d};const key=(it._src?src.C.baseName+':':'')+it.path;
+  if(!(key in CH.sabers)){const sc=PF.saberColours(src.d,src.C,it);CH.sabers[key]=sc.colour?sc:null;}return CH.sabers[key];}
+function saberRGB(it){const ed=!it._src&&CH.itemEdits&&CH.itemEdits[it.path];const sc=saberOf(it);return ed&&ed.saber?hexRGB(ed.saber):sc?sc.colour:null;}
+function saberFloats(){const out=[];if(!CH)return out;for(const it of CH.items){const ed=CH.itemEdits&&CH.itemEdits[it.path];const sc=saberOf(it);if(sc&&ed&&ed.saber)out.push(...PF.saberWrites(sc,hexRGB(ed.saber)));}return out;}
 function propMatrix(pr){
-  if(pr.hand){const h=pr.hand=='R'?(HAND_R||{x:-0.112,y:0.172,z:-0.052}):(HAND_L||{x:0.112,y:0.172,z:-0.052});return M.model(figRot,h.x,h.y,h.z);}
+  const o=pr.at||[0,0,0];
+  if(pr.hand){const h=pr.hand=='R'?(HAND_R||{x:-0.112,y:0.172,z:-0.052}):(HAND_L||{x:0.112,y:0.172,z:-0.052});return M.model(figRot,h.x+o[0],h.y+o[1],h.z+o[2]);}
   // the others stand on the floor to the character's left, one after another
-  return M.model(figRot,0.22+0.14*pr.slot,pr.floor,0);}
+  return M.model(figRot,0.22+0.14*pr.slot+o[0],pr.floor+o[1],o[2]);}
 // the standard minifig's own normal and BRDF maps for the plain body and the example
 const STD_MAPS={head:['head_front','head_front'],body_front:['body_front','body_front'],body_back:['body_front','body_front'],arm_l:['left_arm','left_arm'],arm_r:['right_arm','right_arm'],
   hand_l:['left_hand','right_hand'],hand_r:['left_hand','right_hand'],hips:['hips','hips'],leg_l:['left_leg','left_leg'],leg_r:['right_leg','right_leg']};
