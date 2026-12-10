@@ -183,19 +183,10 @@ function lin(v){v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
 
 // root: read the character placed in a scene under that entity (a puzzle's "AI/CloneTrooper_Quest_new"), with
 // entity names relative to it like in the character's own prefab; r.full keeps the scene's own path
-function readCharacter(d,root){
-  const S=Schema(d);const {O,olo}=objtable(d,S);const D=new Dec(d,S);const v=dv(d);const hdrEnd=v.getUint32(0,false)+4;
-  const sp=selfPath(d);const file=sp.split('/').pop();const isScene=/\.scene_baked$/i.test(file);
-  const baseName=file.replace(/_cheapminifig\.scene_baked$/i,'').replace(/\.(prefab|scene)_baked$/i,'');
-  const renders=[];
-  // every drawn model of the character: the body, its attachments (nested ones too) and extra models on the root; not items, abilities, damage stages or locators
-  for(const x of O){if(x.class!='nttRenderTTExportObject')continue;
-    if(root!=null&&x.path!==root&&!x.path.startsWith(root+'/'))continue;
-    const rel=root!=null?(x.path===root?'':x.path.slice(root.length+1)):x.path;
-    if(/^(Items|Abilities|Locators)|Damage|IngameAnimation/i.test(rel))continue;
-    const T=D.traceOf(x);if(D.bad)continue;
-    const r={entity:rel,full:x.path,key:rel||'#'+x.i,obj:x,model:null,special:null,overrides:[]};let cur=null,inOv=false;
-    for(const [n,k,p] of T){
+// a drawn model's settings: its model, special name, and per-material overrides (tint, textures), by field name
+function renderOf(d,D,x,extra){const v=dv(d);const T=D.traceOf(x);if(D.bad)return null;
+  const r=Object.assign({obj:x,model:null,special:null,overrides:[]},extra||{});let cur=null,inOv=false;
+  for(const [n,k,p] of T){
       if(n=='Model Resource'&&r.model==null)r.model={pos:p,path:handlePath(d,p)};
       else if(n=='Special Name'&&r.special==null){const L=v.getUint32(p,true);r.special={pos:p,len:4+L,value:latin(d,p+4,p+4+Math.max(0,L-1))};}
       else if(n=='Material State Overrides')inOv=true;
@@ -206,6 +197,18 @@ function readCharacter(d,root){
       else if(cur&&n=='colour_tint_0'){cur.tint=p;cur.colour=[0,1,2].map(i=>v.getFloat32(p+4*i,true));}
       else if(cur&&k=='handle'&&SLOT_FIELDS.includes(n))cur.slots[n]={pos:p,path:handlePath(d,p)};
       else if(n=='Normal Strength')cur=null;}
+  return r;}
+function readCharacter(d,root){
+  const S=Schema(d);const {O,olo}=objtable(d,S);const D=new Dec(d,S);const v=dv(d);const hdrEnd=v.getUint32(0,false)+4;
+  const sp=selfPath(d);const file=sp.split('/').pop();const isScene=/\.scene_baked$/i.test(file);
+  const baseName=file.replace(/_cheapminifig\.scene_baked$/i,'').replace(/\.(prefab|scene)_baked$/i,'');
+  const renders=[];
+  // every drawn model of the character: the body, its attachments (nested ones too) and extra models on the root; not items, abilities, damage stages or locators
+  for(const x of O){if(x.class!='nttRenderTTExportObject')continue;
+    if(root!=null&&x.path!==root&&!x.path.startsWith(root+'/'))continue;
+    const rel=root!=null?(x.path===root?'':x.path.slice(root.length+1)):x.path;
+    if(/^(Items|Abilities|Locators)|Damage|IngameAnimation/i.test(rel))continue;
+    const r=renderOf(d,D,x,{entity:rel,full:x.path,key:rel||'#'+x.i});if(!r)continue;
     if(!r.model||!r.model.path)continue;
     const ent=x.path?entityOf(O,x.path):null;
     r.enabled=ent?d[ent.o+17]===1:true;
@@ -213,6 +216,7 @@ function readCharacter(d,root){
     if(tr){const p=tr.o+17+19;r.transform={local:[8,9,10].map(k=>v.getFloat32(p+4*k,true)),world:[20,21,22].map(k=>v.getFloat32(p+4*k,true)),pos:p};}
     if(renders.some(q=>q.key==r.key))r.key+='#'+x.i;
     renders.push(r);}
+  
   // the neck lift some characters carry (an attachment's AttachmentOffsetComponent on the Neck joint raises the head)
   // joint lifts: an attachment's AttachmentOffsetComponent moves a joint of the body (Neck raises the head, SpineBase everything above the hips)
   const offsets=[];
@@ -314,7 +318,7 @@ function itemsOf(C){const items=[];
     const renders=[];
     for(const y of C.O){if(y.class!='nttRenderTTExportObject'||!(y.path==x.path||y.path.startsWith(x.path+'/')))continue;const T=C.D.traceOf(y);if(C.D.bad)continue;
       const hs=[];const seen={};for(const [n,k,p] of T){if(k!='handle')continue;const path=handlePath(C.d,p);const i=seen[n]=(seen[n]||0)+1;hs.push({field:n,n:i,pos:p,path});}
-      const model=hs.find(h=>h.field=='Model Resource'&&h.path);if(model)renders.push({path:y.path,handles:hs,model:model.path,at:worldAt(C,y.path),shown:shownPath(C,y.path)});}
+      const model=hs.find(h=>h.field=='Model Resource'&&h.path);if(model){const ro=renderOf(C.D.d,C.D,y);renders.push({path:y.path,handles:hs,model:model.path,at:worldAt(C,y.path),shown:shownPath(C,y.path),overrides:ro?ro.overrides:[]});}}
     if(renders.length){const root=worldAt(C,x.path)||[0,0,0];for(const r of renders)r.at=r.at?r.at.map((c,i)=>c-root[i]):[0,0,0];
       items.push({name:m[1],path:x.path,renders,model:renders[0].model});}}
   return items;}

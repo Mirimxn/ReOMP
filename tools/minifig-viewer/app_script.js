@@ -147,7 +147,7 @@ function drawFrame(){if(!gl||!prog)return;
   for(const p of parts){if(!p.visible)continue;const mp=partMatrix(p,dy),mvp=M.mul(vp,mp);p.meshes.forEach((g,i)=>{const m=p.pieceMat&&p.pieceMat[i];if(m==='hide'||!pieceShown(p,i))return;drawMesh(g,mvp,mp,eye,m?m.surface:p.surface);});}
   if(showItems())for(const pr of props){const mp=propMatrix(pr),mvp=M.mul(vp,mp);
     if(pr.saber){const c=CH&&saberRGB(pr.saber);if(c)drawMesh(pr.meshes[0],mvp,mp,eye,null,[c[0],c[1],c[2],1]);continue;}
-    for(const g of pr.meshes)drawMesh(g,mvp,mp,eye,pr.surface);}}
+    pr.meshes.forEach((g,i)=>{const m=pr.pieceMat&&pr.pieceMat[i];if(m==='hide'||!pieceShown(pr,i))return;drawMesh(g,mvp,mp,eye,m?m.surface:pr.surface);});}}
 function showItems(){const c=document.getElementById('showItems');return !c||c.checked;}
 // droid bodies carry several tops: show the one the character uses (custom_astromech_hat_a … in its prefab)
 function pieceShown(p,i){const pc=p.model&&p.model.pieces[i];if(!pc||!pc.variant)return true;const vs=p.model.variants;
@@ -662,7 +662,7 @@ const itemLabel=(it)=>cleanName(it.name)+' ('+it.model.split('/').pop().replace(
 function addDonor(name,bytes){if(!CH)return;let C;try{C=PF.readCharacter(bytes);}catch(e){say('Could not read '+name+': '+e.message,true);return;}
   if(C.baseName.toLowerCase()==CH.C.baseName.toLowerCase()){say(C.baseName+' is the base already.',true);return;}
   if(CH.donors.some(d=>d.C.baseName.toLowerCase()==C.baseName.toLowerCase())){say(C.baseName+' is in the list already.');return;}
-  CH.donors.push({name:C.baseName,C,bytes,items:PF.itemsOf(C),anim:PF.animSet(C),sounds:PF.soundPairs(CH.C,C)});
+  C.d=bytes;CH.donors.push({name:C.baseName,C,bytes,items:PF.itemsOf(C),anim:PF.animSet(C),sounds:PF.soundPairs(CH.C,C)});
   $('donorSearch').value='';$('donorHits').textContent='';renderCopy();renderItems();say(C.baseName+' added: choose below what to copy from it.');}
 function removeDonor(i){CH.donors.splice(i,1);CH.addItems=(CH.addItems||[]).filter(a=>a.donor!==i).map(a=>({...a,donor:a.donor>i?a.donor-1:a.donor}));renderItems();loadItemProps(CH);const fix=(v)=>v==i?-1:v>i?v-1:v;CH.copy.anim=fix(CH.copy.anim);CH.copy.sounds=fix(CH.copy.sounds);
   for(const k of Object.keys(CH.copy.items)){const c=CH.copy.items[k];if(!c)continue;if(c[0]==i)CH.copy.items[k]=null;else if(c[0]>i)c[0]--;}renderCopy();}
@@ -696,11 +696,23 @@ function renderItems(){const sec=$('itemsSec'),box=$('itemRows');box.textContent
     const row=document.createElement('div');row.className='item-row';const t=document.createElement('b');t.textContent=cleanName(it.name);row.append(t);
     const lab=(x)=>{const l=document.createElement('span');l.className='hint';l.textContent=x;return l;};
     // model
-    const cur=document.createElement('span');cur.className='tex';cur.textContent=(ed.model?ed.model.path:it.model).split('/').pop()+(ed.model?' (new)':'');
-    const mb=btn(ed.model?'Undo':'Change…','icon',()=>{if(ed.model){ed.model=null;renderItems();loadItemProps(CH);return;}
+    const cur=document.createElement('span');cur.className='tex';cur.textContent=ed.custom?ed.custom.name+' (your file)':(ed.model?ed.model.path:it.model).split('/').pop()+(ed.model?' (new)':'');
+    const mb=btn(ed.model||ed.custom?'Undo':'Change…','icon',()=>{if(ed.model||ed.custom){ed.model=null;ed.custom=null;renderItems();loadItemProps(CH);return;}
       openPicker(row,/\.gsc$/i.test(it.model)?/^(additionalcontent\/[^/]+\/)?chars\/(items|super_character\/items)\/.*\.gsc$|^chars\/.*items.*\.gsc$/:/\.ghg$/,'Search items, for example blaster',async(p)=>{
         try{ed.model=await gameFileRef(p);say(cleanName(it.name)+' will use '+p.split('/').pop()+'.');}catch(e){say(e.message,true);}renderItems();loadItemProps(CH);});},'Use another model for this item');
-    const mw=document.createElement('div');mw.style.cssText='display:flex;gap:6px;align-items:center;min-width:0';mw.append(cur,mb);row.append(lab('Model'),mw);
+    // a .gsc from your computer, with its .nxg_textures and .pc_shaders (chosen together)
+    const fin=document.createElement('input');fin.type='file';fin.multiple=true;fin.accept='.gsc,.GSC,.nxg_textures,.NXG_TEXTURES,.pc_shaders,.PC_SHADERS';fin.hidden=true;
+    fin.onchange=async()=>{const fs=[...fin.files];fin.value='';const g=fs.find(f=>/\.gsc$/i.test(f.name));if(!g){say('Choose the item\'s .gsc (with its .nxg_textures and .pc_shaders).',true);return;}
+      try{const bytes=new Uint8Array(await g.arrayBuffer());const m=parseModel(bytes.slice().buffer);if(!m.pieces.length)throw new Error('no visible mesh in it');
+        ed.custom={name:g.name,bytes,selfPath:PF.selfPath(bytes)};ed.model=null;
+        const stem=g.name.replace(/\.[^.]+$/,'').toLowerCase();const got=[];
+        for(const f of fs)if(f!==g){const ext=f.name.split('.').pop().toLowerCase();extraFiles.set(stem+'.'+ext,{name:f.name,data:new Uint8Array(await f.arrayBuffer())});got.push(ext);}
+        const miss=['nxg_textures','pc_shaders'].filter(x=>!got.includes(x));
+        say(cleanName(it.name)+' will use '+g.name+'.'+(miss.length?' Without its .'+miss.join(' and .')+', the files of the model it replaces are used.':''));}
+      catch(e){say('Could not use '+g.name+': '+e.message,true);}
+      renderItems();loadItemProps(CH);};
+    const fb=btn('From file…','icon',()=>fin.click(),'Use a .gsc from your computer (choose its .nxg_textures and .pc_shaders with it)');
+    const mw=document.createElement('div');mw.style.cssText='display:flex;gap:6px;align-items:center;min-width:0;flex-wrap:wrap';mw.append(cur,mb,fb,fin);row.append(lab('Model'),mw);
     // shot
     if(shots.length){const sel=document.createElement('select');sel.className='txt';
       const list=gamePaths(/^assets\/projectiles[^/]*\/.*\.prefab_baked$/);const curShot=ed.shot?ed.shot.path:shots[0];
@@ -943,7 +955,14 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       r={path:`chars/super_character_texture/${folder}/${stem}.texture`.toLowerCase(),id:t.id};}
     else r={path:g.path.toLowerCase(),id:PF.headerId(b)};
     texList.push(r);cache.set(key,r);return r;}
-  const P=pname.toLowerCase();const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps(),floats:saberFloats()};
+  const P=pname.toLowerCase();
+  // items given a model from your computer: packed like a part's new model, in the folder of the model they replace
+  const customSwaps=[];
+  for(const [k,it] of CH.items.entries()){const ed=CH.itemEdits&&CH.itemEdits[it.path];if(!ed||!ed.custom)continue;
+    const pk=await packModel({newModel:{bytes:ed.custom.bytes,selfPath:ed.custom.selfPath,name:ed.custom.name},origModel:it.model},P,'i'+k,it.model);
+    files.push(...pk.files);resources.push(...pk.files.map(f=>f[0]));if(pk.missing.length)say(ed.custom.name+': no .'+pk.missing.join(' or .')+' found for it',true);
+    for(const h of PF.itemHandles(CH.C,it))if(h.field=='Model Resource'&&h.path&&h.path.toLowerCase()==it.model.toLowerCase())customSwaps.push({pos:h.pos,path:pk.path,id:pk.id});}
+  const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps),floats:saberFloats()};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
@@ -1192,20 +1211,34 @@ function itemHands(items){const hold=new Map();const weapons=items.filter(i=>!TO
 let propGen=0;
 async function loadItemProps(me){const gen=++propGen;const out=[];if(!CH||!CH.items){props=out;return;}let k=0;
   const all=[...CH.items,...(CH.addItems||[]).map(a=>{const d=CH.donors[a.donor];const it=d&&d.items.find(x=>x.name==a.name);return it&&{...it,_src:{C:d.C,d:d.bytes}};}).filter(Boolean)];const hold=itemHands(all);
-  for(const it of all){const hand=hold.get(it)||null;const ed=CH.itemEdits&&CH.itemEdits[it.path];
+  const texs=new Map();   // one load per texture file
+  const tex=(path)=>{const key=path.toLowerCase();if(!texs.has(key))texs.set(key,(async()=>{const e=findGame(path);if(!e)return null;try{return {img:await loadImage(await gameFile(e)),e};}catch(err){console.warn(err);return null;}})());return texs.get(key);};
+  for(const it of all){const hand=hold.get(it)||null;const ed=!it._src&&CH.itemEdits&&CH.itemEdits[it.path];
+    const src=it._src||{C:CH.C,d:CH.C.d};const C=src.C;if(!C.d)C.d=src.d;
     const sc=saberOf(it);
     for(const r of it.renders){if(CH!==me||gen!==propGen)return;
       if(!r.shown||/(^|\/)loc(ator)?_[^/]*$/i.test(r.path))continue;          // locators carry a model but aren't drawn
       if(sc&&/lightsaberblade/i.test(r.model))continue;                          // the VFX blade is drawn instead
-      // a model changed in the Items section shows in place of the one it replaces
-      const path=ed&&ed.model&&r.model.toLowerCase()==it.model.toLowerCase()?ed.model.path:r.model;
-      const e=findGame(path);if(!e)continue;
-      try{const model=parseModel((await readGame(e)).slice().buffer);if(!model.pieces.length)continue;
-        const surface=makeSurface('#a7a9ac',model.hasUV1);const tex=path==r.model&&r.handles.find(h=>/^diffuse_[01]$/.test(h.field)&&h.path);
-        if(tex)surface.refs={color:{field:tex.field,path:tex.path}};uvDefaults(surface,model);
-        let mn=Infinity;for(const pc of model.pieces)mn=Math.min(mn,pc.mn[1]);
-        out.push({item:it.name,model,meshes:meshesOf(model),surface,hand,slot:k,at:r.at||[0,0,0],floor:isFinite(mn)?-mn:0});
-        if(tex){const te=findGame(tex.path);if(te)try{setMap(surface,'color',await loadImage(await gameFile(te)),te.path.split('/').pop(),{game:{path:te.path}});}catch(err){console.warn(err);}}
+      // a model changed in the Items section (a game model, or one from your computer) shows in place of the one it replaces
+      const main=r.model.toLowerCase()==it.model.toLowerCase();
+      const custom=main&&ed&&ed.custom,path=main&&ed&&ed.model?ed.model.path:r.model;
+      try{let bytes;if(custom)bytes=ed.custom.bytes;else{const e=findGame(path);if(!e)continue;bytes=await readGame(e);}
+        const model=parseModel(bytes.slice().buffer);if(!model.pieces.length)continue;
+        // colours and textures as the item's render sets them (the same overrides as an attachment's); a new model keeps them
+        // only when it has the same materials, which setupMats matches by name
+        const ro={overrides:r.overrides||[]};
+        // with one material the item's look is its fullest override (the one with textures, else the last tinted one;
+        // ID 1 is usually a plain white layer): Rex's blaster has ID 2 at 0.07 grey with its normal and BRDF maps
+        const ovN=(o)=>Object.values(o.slots).filter(x=>x.path).length;
+        const main1=[...ro.overrides].filter(o=>o.id>=1).sort((a,b)=>ovN(b)-ovN(a)||b.id-a.id)[0];
+        const one=main1&&(!model.materials||model.materials.length<2)?{overrides:[main1]}:ro;
+        const pr={item:it.name,name:custom?ed.custom.name:path.split('/').pop(),model,meshes:meshesOf(model),hand,slot:k,at:r.at||[0,0,0],surface:makeSurface(tintOf(C,one)||'#a7a9ac',model.hasUV1)};
+        let mn=Infinity;for(const pc of model.pieces)mn=Math.min(mn,pc.mn[1]);pr.floor=isFinite(mn)?-mn:0;
+        pr.surface.refs=refsOf(C,one);pr.surface.tinted=!!tintOf(C,one);
+        pr.ovs=ro.overrides.filter(o=>o.id>=1).map(o=>({id:o.id,refs:refsOf(C,ro,[o.id]),tint:(o.tintEn!=null&&C.d[o.tintEn]===1)?hexOf(o.colour):null}));
+        uvDefaults(pr.surface,model);setupMats(pr);out.push(pr);
+        for(const s of [pr.surface,...(pr.mats||[]).map(m=>m.surface)])for(const [kk,ref] of Object.entries(s.refs||{})){
+          const t=await tex(ref.path);if(t&&s.maps[kk]&&!s.maps[kk].img)setMap(s,kk,t.img,t.e.path.split('/').pop(),{game:{path:t.e.path}});}
       }catch(err){console.warn('item',path,err);}}
     if(sc)out.push({item:it.name,saber:it,meshes:[saberBlade()],hand,slot:k,at:[0,0,0],floor:0});
     if(!hand)k++;}
