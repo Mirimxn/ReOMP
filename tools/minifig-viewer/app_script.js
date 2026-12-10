@@ -364,7 +364,8 @@ function matchMaterials(names,ovs){const res=new Array(names.length).fill(null);
 function setupMats(p){p.mats=null;p.pieceMat=null;const m=p.model;if(!m||!m.materials||m.materials.length<2)return;
   const hasUV1=m.hasUV1;let ovs;
   if(p.ovs&&p.ovs.length>1)ovs=p.ovs;else if(!p.ovs)ovs=m.materials.filter(n=>!HIDE_MAT.test(n)).map((n,i)=>({id:null,label:n,refs:{},tint:null}));else return;
-  const mats=ovs.map(o=>{const surface=makeSurface(o.tint||p.surface.color,hasUV1);surface.refs=o.refs;surface.origColor=surface.color;uvDefaults(surface,m);
+  // a material the character leaves untinted shows its picture as it is (white), not the part's tint from another material
+  const mats=ovs.map(o=>{const surface=makeSurface(o.tint||(o.id!=null&&p.ovs?'#ffffff':p.surface.color),hasUV1);surface.refs=o.refs;surface.origColor=surface.color;uvDefaults(surface,m);
     return {id:o.id,label:o.label||'',surface,ov:o};});
   const byOv=new Map(mats.map(x=>[x.ov,x]));
   const match=p.ovs?matchMaterials(m.materials,ovs):m.materials.map(n=>ovs.find(o=>o.label==n)||null);
@@ -373,7 +374,10 @@ function setupMats(p){p.mats=null;p.pieceMat=null;const m=p.model;if(!m||!m.mate
   const face=mats.length&&mats[0].surface.cutout;
   p.mats=mats;p.pieceMat=m.pieces.map((pc,i)=>pc.mat<0?null:HIDE_MAT.test(m.materials[pc.mat]||'')?'hide':(match[pc.mat]?byOv.get(match[pc.mat]):null));
   // a face piece the model gives no material is the mirrored half of the piece before it (the other brow); the face has no solid layer to fall back on
-  if(face)p.pieceMat.forEach((x,i)=>{if(m.pieces[i].mat<0)p.pieceMat[i]=i>0&&m.pieces[i-1].mat>=0?p.pieceMat[i-1]:'hide';});}
+  if(face)p.pieceMat.forEach((x,i)=>{if(m.pieces[i].mat<0)p.pieceMat[i]=i>0&&m.pieces[i-1].mat>=0?p.pieceMat[i-1]:'hide';});
+  // a piece without a material that has a twin (same size and place, e.g. a hat's antenna and its shadow copy) is drawn like the twin
+  const same=(a,b)=>a.pos.length==b.pos.length&&[0,1,2].every(k=>Math.abs(a.mn[k]-b.mn[k])<1e-4&&Math.abs(a.mx[k]-b.mx[k])<1e-4);
+  m.pieces.forEach((pc,i)=>{if(pc.mat>=0||face)return;const tw=m.pieces.findIndex((q,j)=>j!=i&&q.mat>=0&&same(pc,q));if(tw>=0)p.pieceMat[i]=p.pieceMat[tw];});}
 function allOwners(){const o=[...Object.values(slots),...parts];for(const p of parts)if(p.mats)o.push(...p.mats);return o;}
 // ---------- parts
 const parts=[];let partSeq=0;
