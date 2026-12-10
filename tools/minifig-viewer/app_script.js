@@ -24,12 +24,14 @@ const VS=`attribute vec3 p;attribute vec3 n;attribute vec2 t0;attribute vec2 t1;
 uniform mat4 mvp;uniform mat4 model;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
 void main(){vec4 w=model*vec4(p,1.);vw=w.xyz;vn=mat3(model)*n;vg0=vec4(mat3(model)*g0.xyz,g0.w);vg1=vec4(mat3(model)*g1.xyz,g1.w);vt0=t0;vt1=t1;gl_Position=mvp*vec4(p,1.);}`;
 const FS=`precision mediump float;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
-uniform sampler2D mC,mN,mB,mE,mDN,mDB,mP;uniform vec4 use;uniform vec4 uvs;uniform vec4 flp;uniform vec3 eye;uniform float flatc;uniform vec4 tint;uniform float dxn;uniform float unlit;
+uniform sampler2D mC,mN,mB,mE,mDN,mDB,mP;uniform vec4 use;uniform vec4 uvs;uniform vec4 flp;uniform vec3 eye;uniform float flatc;uniform vec4 tint;uniform float dxn;uniform float unlit;uniform float cut;
 uniform vec3 useD;uniform vec2 uvsD;uniform vec2 flpD;
 vec2 pick(float s,float f){vec2 u=s>0.5?vt1:vt0;return f>0.5?vec2(u.x,1.-u.y):u;}
 void main(){
   vec4 c=flatc>0.5?tint:texture2D(mC,pick(uvs.x,flp.x));vec3 base=pow(c.rgb,vec3(2.2));
-  if(unlit>0.5){gl_FragColor=vec4(c.rgb,flatc>0.5?tint.a:1.);return;}
+  // a face's layers (eyes, brows, lips…) are see-through where their picture is: the head shows through
+  float alpha=flatc>0.5?tint.a:(cut>0.5?c.a:1.);if(cut>0.5&&alpha<0.02)discard;
+  if(unlit>0.5){gl_FragColor=vec4(c.rgb,alpha);return;}
   vec3 N=normalize(vn);float side=gl_FrontFacing?1.:-1.;N*=side;
   if(use.y>0.5){vec4 g=uvs.y>0.5?vg1:vg0;vec3 T=normalize(g.xyz-N*dot(N,g.xyz));vec3 B=cross(N,T)*(g.w<0.?-1.:1.);
     vec3 tn=texture2D(mN,pick(uvs.y,flp.y)).xyz*2.-1.;if(dxn>0.5)tn.y=-tn.y;N=normalize(T*tn.x+B*tn.y+N*max(tn.z,.05));}
@@ -46,14 +48,14 @@ void main(){
   float fres=.04+.96*pow(1.-max(dot(N,V),0.),5.);
   col+=vec3(.9*spec)*pow(max(dot(N,H),0.),shin)*(shin+8.)/(8.*3.14159)*.25*max(dot(N,L1),0.);col+=vec3(.10*spec)*fres*(1.-rough);
   if(use.w>0.5)col+=pow(texture2D(mE,pick(uvs.w,flp.w)).rgb,vec3(2.2));
-  gl_FragColor=vec4(pow(col,vec3(1./2.2)),flatc>0.5?tint.a:1.);}`;
+  gl_FragColor=vec4(pow(col,vec3(1./2.2)),alpha);}`;
 let prog,loc,uni,whiteTex,flatNormalTex;
 function initGL(){
   const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;};
   prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
   if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
   loc={};for(const a of ['p','n','t0','t1','g0','g1'])loc[a]=gl.getAttribLocation(prog,a);
-  uni={};for(const u of ['mvp','model','eye','flatc','unlit','tint','mC','mN','mB','mE','mDN','mDB','mP','use','uvs','flp','dxn','useD','uvsD','flpD'])uni[u]=gl.getUniformLocation(prog,u);
+  uni={};for(const u of ['mvp','model','eye','flatc','unlit','cut','tint','mC','mN','mB','mE','mDN','mDB','mP','use','uvs','flp','dxn','useD','uvsD','flpD'])uni[u]=gl.getUniformLocation(prog,u);
   gl.uniform1i(uni.mC,0);gl.uniform1i(uni.mN,1);gl.uniform1i(uni.mB,2);gl.uniform1i(uni.mE,3);gl.uniform1i(uni.mDN,4);gl.uniform1i(uni.mDB,5);gl.uniform1i(uni.mP,6);
   const one=(rgba)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(rgba));return t;};
   whiteTex=one([255,255,255,255]);flatNormalTex=one([128,128,255,255]);
@@ -84,7 +86,7 @@ const cam={az:Math.PI+0.18,el:0.14,dist:1.2,tgt:[0,0.19,0]};let figRot=0,spinnin
 function view(dir){cam.az=dir>0?Math.PI+0.18:0.18;cam.el=0.14;cam.dist=1.2;cam.tgt=[0,0.19,0];figRot=0;}
 let disc=null;
 function hexRGB(h){const v=parseInt(h.slice(1),16);return [(v>>16&255)/255,(v>>8&255)/255,(v&255)/255];}
-function bindMaps(s){const use=[1,0,0,0],uvs=[0,0,0,0],flp=[0,0,0,0];
+function bindMaps(s){const use=[1,0,0,0],uvs=[0,0,0,0],flp=[0,0,0,0];gl.uniform1f(uni.cut,s.cutout?1:0);
   MAPS.slice(0,4).forEach(([k],i)=>{const m=s.maps[k];gl.activeTexture(gl.TEXTURE0+i);
     if(k=='color'){gl.bindTexture(gl.TEXTURE_2D,colorTex(s));}else if(m.img){gl.bindTexture(gl.TEXTURE_2D,mapTex(m));use[i]=1;}else gl.bindTexture(gl.TEXTURE_2D,k=='normal'?flatNormalTex:whiteTex);
     uvs[i]=m.uv;flp[i]=m.flip?1:0;});
@@ -98,7 +100,7 @@ function bindMaps(s){const use=[1,0,0,0],uvs=[0,0,0,0],flp=[0,0,0,0];
 function drawMesh(g,mvp,model,eye,surf,flatColor){if(!g)return;
   gl.uniformMatrix4fv(uni.mvp,false,mvp);gl.uniformMatrix4fv(uni.model,false,model);gl.uniform3fv(uni.eye,eye);
   if(surf){gl.uniform1f(uni.flatc,0);bindMaps(surf);}
-  else{gl.uniform1f(uni.flatc,1);gl.uniform4fv(uni.tint,flatColor);gl.uniform4fv(uni.use,[1,0,0,0]);}
+  else{gl.uniform1f(uni.flatc,1);gl.uniform1f(uni.cut,0);gl.uniform4fv(uni.tint,flatColor);gl.uniform4fv(uni.use,[1,0,0,0]);}
   for(const [k,sz] of [['p',3],['n',3],['t0',2],['t1',2],['g0',4],['g1',4]]){if(loc[k]<0)continue;gl.bindBuffer(gl.ARRAY_BUFFER,g[k]);gl.enableVertexAttribArray(loc[k]);gl.vertexAttribPointer(loc[k],sz,gl.FLOAT,false,0,0);}
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.i);gl.drawElements(gl.TRIANGLES,g.count,gl.UNSIGNED_SHORT,0);}
 function frame(){requestAnimationFrame(frame);drawFrame();drawOutline();readPick();}
@@ -225,7 +227,12 @@ const pot=(v)=>{let p=4;while(p<v&&p<1024)p*=2;return p;};
 function makeSurface(color,hasUV1){const maps={};for(const [k] of MAPS)maps[k]={img:null,name:'',uv:(k!='color'&&hasUV1)?1:0,uvDef:(k!='color'&&hasUV1)?1:0,flip:false,glTex:null,dirty:true,dx:true,src:null,game:null,cleared:false};
   const c=document.createElement('canvas');c.width=c.height=4;const s={color,maps,canvas:c,glTex:null,dirty:true};paintColor(s);return s;}
 function paintColor(s){const m=s.maps.color,w=m.img?pot(m.img.width):4,h=m.img?pot(m.img.height):4;s.canvas.width=w;s.canvas.height=h;
-  const g=s.canvas.getContext('2d');g.fillStyle=s.color;g.fillRect(0,0,w,h);if(m.img)g.drawImage(m.img,0,0,w,h);s.dirty=true;}
+  const g=s.canvas.getContext('2d');g.clearRect(0,0,w,h);
+  // a face layer keeps its picture's see-through parts (and shows nothing without a picture); other parts sit on their colour
+  if(!s.cutout){g.fillStyle=s.color;g.fillRect(0,0,w,h);}if(m.img)g.drawImage(m.img,0,0,w,h);
+  // a tinted face layer: the game multiplies its picture by the tint colour, keeping the picture's see-through parts
+  if(s.cutout&&s.tinted&&m.img){g.globalCompositeOperation='multiply';g.fillStyle=s.color;g.fillRect(0,0,w,h);g.globalCompositeOperation='destination-in';g.drawImage(m.img,0,0,w,h);g.globalCompositeOperation='source-over';}
+  s.dirty=true;}
 function upload(tex,src){gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);}
 function colorTex(s){if(!s.glTex)s.glTex=gl.createTexture();if(s.dirty){upload(s.glTex,s.canvas);s.dirty=false;}else gl.bindTexture(gl.TEXTURE_2D,s.glTex);return s.glTex;}
@@ -335,7 +342,8 @@ function levelOfPart(p){if(p.fit){const l=levelOfBone(p.fit.bone);if(l>0||!p.mod
     const ps=p.model.pieces;if(!ps.length)return l;const cy=ps.reduce((a,pc)=>a+(pc.mn[1]+pc.mx[1])/2,0)/ps.length;const B=p.model.bones||[];const hb=B.find(b=>/^hips(base)?$/i.test(b.name));
     return cy-(hb?hb.world[13]:0)>0.03?4:l;}if(followsHead(p))return 6;const y=p.place.y;return y>0.27?5:y>0.12?4:0;}
 // the joint lifts of visible attachments that reach this level
-function liftAt(level){if(!CH)return 0;let y=0;for(const o of CH.C.offsets){const owner=parts.find(q=>q.entityName==o.entity);if(owner&&!owner.visible)continue;
+// the neck lift itself is the head height switch (dy), so it is not counted again here
+function liftAt(level){if(!CH)return 0;let y=0;for(const o of CH.C.offsets){if(CH.C.neck&&o.pos===CH.C.neck.pos)continue;const owner=parts.find(q=>q.entityName==o.entity);if(owner&&!owner.visible)continue;
   if(level>=levelOfBone(o.joint))y+=o.off[1];}return y;}
 const HEAD_BONES=/^(head|neck|neckdriven|hat|hair|glasses)$/i;
 // parts that replace pieces of the body: a custom head (face models with their own head) or whole arms
@@ -361,7 +369,11 @@ function setupMats(p){p.mats=null;p.pieceMat=null;const m=p.model;if(!m||!m.mate
   const byOv=new Map(mats.map(x=>[x.ov,x]));
   const match=p.ovs?matchMaterials(m.materials,ovs):m.materials.map(n=>ovs.find(o=>o.label==n)||null);
   match.forEach((o,i)=>{if(o){const x=byOv.get(o);if(!x.label)x.label=m.materials[i];else if(!x.label.includes(m.materials[i]))x.label+=', '+m.materials[i];}});
-  p.mats=mats;p.pieceMat=m.pieces.map(pc=>pc.mat<0?null:HIDE_MAT.test(m.materials[pc.mat]||'')?'hide':(match[pc.mat]?byOv.get(match[pc.mat]):null));}
+  if(/super_face/i.test(p.origModel||p.name||'')||/super_face/i.test((p.newModel&&p.newModel.path)||''))for(const x of mats){x.surface.cutout=true;x.surface.tinted=!!(x.ov&&x.ov.tint);paintColor(x.surface);}
+  const face=mats.length&&mats[0].surface.cutout;
+  p.mats=mats;p.pieceMat=m.pieces.map((pc,i)=>pc.mat<0?null:HIDE_MAT.test(m.materials[pc.mat]||'')?'hide':(match[pc.mat]?byOv.get(match[pc.mat]):null));
+  // a face piece the model gives no material is the mirrored half of the piece before it (the other brow); the face has no solid layer to fall back on
+  if(face)p.pieceMat.forEach((x,i)=>{if(m.pieces[i].mat<0)p.pieceMat[i]=i>0&&m.pieces[i-1].mat>=0?p.pieceMat[i-1]:'hide';});}
 function allOwners(){const o=[...Object.values(slots),...parts];for(const p of parts)if(p.mats)o.push(...p.mats);return o;}
 // ---------- parts
 const parts=[];let partSeq=0;

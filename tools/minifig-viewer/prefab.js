@@ -174,7 +174,8 @@ const EMPTY_HANDLE=new Uint8Array([2,0,0,0,0]);
 const SLOT_FIELDS=['diffuse_0','diffuse_1','normal_0','specular_0','normal_1','specular_1'];
 // body material ids of the standard minifig (super_minifig_dx11.ghg)
 const BODY_TEX_IDS={head:[1]};   // the head print sits on material 1 only
-const BODY_IDS={head:[1,2],body_front:[3],body_back:[4],arm_l:[5],arm_r:[6],hand_l:[7],hand_r:[8],leg_l:[9],leg_r:[10],hips:[11]};
+// material 7 colours both hands (8, like 2 for the head, is a spare slot every character leaves at the default skin tone)
+const BODY_IDS={head:[1,2],body_front:[3],body_back:[4],arm_l:[5],arm_r:[6],hand_l:[7,8],hand_r:[7,8],leg_l:[9],leg_r:[10],hips:[11]};
 function selfPath(d){const n=dv(d).getUint16(20,false);let e=22+n;while(e>22&&d[e-1]===0)e--;return latin(d,22,e);}
 function srgb(c){c=Math.max(0,Math.min(1,c));return Math.round(255*(c<=0.0031308?12.92*c:1.055*Math.pow(c,1/2.4)-0.055));}
 function lin(v){v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
