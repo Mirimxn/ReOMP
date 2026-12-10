@@ -119,7 +119,7 @@ function drawOutline(){if(!gl||!lastView||!target||!target.ref||pendingPick)retu
     outLoc={p:gl.getAttribLocation(outProg,'p'),n:gl.getAttribLocation(outProg,'n')};outU={mvp:gl.getUniformLocation(outProg,'mvp'),w:gl.getUniformLocation(outProg,'w'),zp:gl.getUniformLocation(outProg,'zp')};}
   gl.useProgram(outProg);for(let i=0;i<8;i++)gl.disableVertexAttribArray(i);
   // depth: 8 mm behind at the eye's distance (near plane 0.01)
-  gl.uniform1f(outU.w,0.0035*Math.max(0.4,cam.dist));gl.uniform1f(outU.zp,2*0.01*0.008/(cam.dist*cam.dist));
+  gl.uniform1f(outU.w,0.0009*Math.max(0.4,cam.dist));gl.uniform1f(outU.zp,2*0.01*0.008/(cam.dist*cam.dist));
   for(const [g,model] of items){if(!g||!g.n)continue;gl.uniformMatrix4fv(outU.mvp,false,M.mul(vp,model));
     gl.bindBuffer(gl.ARRAY_BUFFER,g.p);gl.enableVertexAttribArray(outLoc.p);gl.vertexAttribPointer(outLoc.p,3,gl.FLOAT,false,0,0);
     gl.bindBuffer(gl.ARRAY_BUFFER,g.n);gl.enableVertexAttribArray(outLoc.n);gl.vertexAttribPointer(outLoc.n,3,gl.FLOAT,false,0,0);
