@@ -144,7 +144,9 @@ function drawFrame(){if(!gl||!prog)return;
     const mm=M.model(figRot,0,(onHead?dy:0)+liftAt(SLOT_LEVEL[m.slot]||0),0),mvp=M.mul(vp,mm);
     if(m.follows){const c=hexRGB(slots[m.follows].surface.color);drawMesh(m.g,mvp,mm,eye,null,[c[0],c[1],c[2],1]);}
     else drawMesh(m.g,mvp,mm,eye,slots[slotFor(m.slot)].surface);}
-  for(const p of parts){if(!p.visible)continue;const mp=partMatrix(p,dy),mvp=M.mul(vp,mp);p.meshes.forEach((g,i)=>{const m=p.pieceMat&&p.pieceMat[i];if(m==='hide'||!pieceShown(p,i))return;drawMesh(g,mvp,mp,eye,m?m.surface:p.surface);});}}
+  for(const p of parts){if(!p.visible)continue;const mp=partMatrix(p,dy),mvp=M.mul(vp,mp);p.meshes.forEach((g,i)=>{const m=p.pieceMat&&p.pieceMat[i];if(m==='hide'||!pieceShown(p,i))return;drawMesh(g,mvp,mp,eye,m?m.surface:p.surface);});}
+  if(showItems())for(const pr of props){const mp=propMatrix(pr),mvp=M.mul(vp,mp);for(const g of pr.meshes)drawMesh(g,mvp,mp,eye,pr.surface);}}
+function showItems(){const c=document.getElementById('showItems');return !c||c.checked;}
 // droid bodies carry several tops: show the one the character uses (custom_astromech_hat_a … in its prefab)
 function pieceShown(p,i){const pc=p.model&&p.model.pieces[i];if(!pc||!pc.variant)return true;const vs=p.model.variants;
   let want=(CH&&CH.droidTop)||'A';if(!vs.includes(want))want=vs[0];return pc.variant==want;}
@@ -226,13 +228,18 @@ $('front').onclick=()=>view(1);$('back').onclick=()=>view(-1);
 const pot=(v)=>{let p=4;while(p<v&&p<1024)p*=2;return p;};
 function makeSurface(color,hasUV1){const maps={};for(const [k] of MAPS)maps[k]={img:null,name:'',uv:(k!='color'&&hasUV1)?1:0,uvDef:(k!='color'&&hasUV1)?1:0,flip:false,glTex:null,dirty:true,dx:true,src:null,game:null,cleared:false};
   const c=document.createElement('canvas');c.width=c.height=4;const s={color,maps,canvas:c,glTex:null,dirty:true};paintColor(s);return s;}
+function opaque(img){if(img._opaque!=null)return img._opaque;const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d');g.drawImage(img,0,0,64,64);
+  const d=g.getImageData(0,0,64,64).data;let t=0;for(let i=3;i<d.length;i+=4)if(d[i]<250)t++;return img._opaque=t<41;}
 function paintColor(s){const m=s.maps.color,w=m.img?pot(m.img.width):4,h=m.img?pot(m.img.height):4;s.canvas.width=w;s.canvas.height=h;
   const g=s.canvas.getContext('2d');g.clearRect(0,0,w,h);
   // a face layer keeps its picture's see-through parts (and shows nothing without a picture); other parts sit on their colour
-  if(!s.cutout){g.fillStyle=s.color;g.fillRect(0,0,w,h);}if(m.img)g.drawImage(m.img,0,0,w,h);
+  if(!s.cutout){g.fillStyle=s.color;g.fillRect(0,0,w,h);}
+  // a tinted material with a solid picture (B2's shading, Grievous's colours) is the picture times the tint; a picture with see-through parts is a print over the colour
+  if(m.img&&!s.cutout&&s.tinted&&opaque(m.img)){g.globalCompositeOperation='multiply';g.drawImage(m.img,0,0,w,h);g.globalCompositeOperation='source-over';}
+  else if(m.img)g.drawImage(m.img,0,0,w,h);
   // a tinted face layer: the game multiplies its picture by the tint colour, keeping the picture's see-through parts
   if(s.cutout&&s.tinted&&m.img){g.globalCompositeOperation='multiply';g.fillStyle=s.color;g.fillRect(0,0,w,h);g.globalCompositeOperation='destination-in';g.drawImage(m.img,0,0,w,h);g.globalCompositeOperation='source-over';}
-  s.dirty=true;}
+  s.dirty=true;if(s.combos)s.combos.forEach(composeLayers);}
 function upload(tex,src){gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,src);gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);}
 function colorTex(s){if(!s.glTex)s.glTex=gl.createTexture();if(s.dirty){upload(s.glTex,s.canvas);s.dirty=false;}else gl.bindTexture(gl.TEXTURE_2D,s.glTex);return s.glTex;}
@@ -259,6 +266,7 @@ for(const b of document.querySelectorAll('#headSeg button'))b.onclick=()=>setHea
 const b64=(s)=>{const bin=atob(s);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u.buffer;};
 const slots={};for(const [id,label,color] of SLOT_INFO)slots[id]={id,label,surface:makeSurface(color,true),defColor:color};
 let bodyMeshes=[];const STD_BODY=bodyMeshes;
+let props=[],HAND_R=null,HAND_L=null;   // the character's items shown beside it, and where the right hand holds one
 // the character's left is +x in the game (LEFT_ARM_DX11 sits at x>0); the stored pieces were named by screen side
 const GAME_SIDE={arm_l:'arm_r',arm_r:'arm_l',leg_l:'leg_r',leg_r:'leg_l'};
 // pieces: {slot, pos, uv0, uv, idx} typed arrays, from the built-in copy or from the game's super_minifig_dx11.ghg (minifigBody)
@@ -267,7 +275,8 @@ function addStdBody(pieces){STD_BODY.length=0;for(const p0 of pieces){const p={.
   // the hands are one piece in the model: split it by side so each hand has its own material (materials 7 and 8)
   for(const [slot,left] of [['hand_l',true],['hand_r',false]]){const keep=[];
     for(let i=0;i<idx.length;i+=3){const cx=pos[idx[i]*3]+pos[idx[i+1]*3]+pos[idx[i+2]*3];if((cx>0)==left)keep.push(idx[i],idx[i+1],idx[i+2]);}
-    STD_BODY.push({g:geom(pos,uv0,uv,new Uint16Array(keep)),slot,follows:null});}}}
+    STD_BODY.push({g:geom(pos,uv0,uv,new Uint16Array(keep)),slot,follows:null});
+    if(keep.length){let x=0,y=0,z=0;for(const i of keep){x+=pos[i*3];y+=pos[i*3+1];z+=pos[i*3+2];}const c={x:x/keep.length,y:y/keep.length,z:z/keep.length};if(left)HAND_L=c;else HAND_R=c;}}}}
 if(typeof BODY!='undefined')addStdBody(BODY.map(p=>({slot:p.slot,pos:new Float32Array(b64(p.pos)),uv0:new Float32Array(b64(p.uv0)),uv:new Float32Array(b64(p.uv)),idx:new Uint16Array(b64(p.idx))})));
 // a character's own minifig-shaped body (customiser, small): each piece goes to the body slot it sits in, judged against its skeleton
 function customBody(model){const B={};for(const b of model.bones||[])B[b.name]=b.world;const y=(n,d)=>B[n]?B[n][13]:d;
@@ -365,7 +374,7 @@ function setupMats(p){p.mats=null;p.pieceMat=null;const m=p.model;if(!m||!m.mate
   const hasUV1=m.hasUV1;let ovs;
   if(p.ovs&&p.ovs.length>1)ovs=p.ovs;else if(!p.ovs)ovs=m.materials.filter(n=>!HIDE_MAT.test(n)).map((n,i)=>({id:null,label:n,refs:{},tint:null}));else return;
   // a material the character leaves untinted shows its picture as it is (white), not the part's tint from another material
-  const mats=ovs.map(o=>{const surface=makeSurface(o.tint||(o.id!=null&&p.ovs?'#ffffff':p.surface.color),hasUV1);surface.refs=o.refs;surface.origColor=surface.color;uvDefaults(surface,m);
+  const mats=ovs.map(o=>{const surface=makeSurface(o.tint||(o.id!=null&&p.ovs?'#ffffff':p.surface.color),hasUV1);surface.tinted=!!o.tint;surface.refs=o.refs;surface.origColor=surface.color;uvDefaults(surface,m);
     return {id:o.id,label:o.label||'',surface,ov:o};});
   const byOv=new Map(mats.map(x=>[x.ov,x]));
   const match=p.ovs?matchMaterials(m.materials,ovs):m.materials.map(n=>ovs.find(o=>o.label==n)||null);
@@ -377,7 +386,22 @@ function setupMats(p){p.mats=null;p.pieceMat=null;const m=p.model;if(!m||!m.mate
   if(face)p.pieceMat.forEach((x,i)=>{if(m.pieces[i].mat<0)p.pieceMat[i]=i>0&&m.pieces[i-1].mat>=0?p.pieceMat[i-1]:'hide';});
   // a piece without a material that has a twin (same size and place, e.g. a hat's antenna and its shadow copy) is drawn like the twin
   const same=(a,b)=>a.pos.length==b.pos.length&&[0,1,2].every(k=>Math.abs(a.mn[k]-b.mn[k])<1e-4&&Math.abs(a.mx[k]-b.mx[k])<1e-4);
-  m.pieces.forEach((pc,i)=>{if(pc.mat>=0||face)return;const tw=m.pieces.findIndex((q,j)=>j!=i&&q.mat>=0&&same(pc,q));if(tw>=0)p.pieceMat[i]=p.pieceMat[tw];});}
+  m.pieces.forEach((pc,i)=>{if(pc.mat>=0||face)return;const tw=m.pieces.findIndex((q,j)=>j!=i&&q.mat>=0&&same(pc,q));if(tw>=0)p.pieceMat[i]=p.pieceMat[tw];});
+  if(face)pairFaceLayers(p);}
+// The face's _R and _L materials are two layers worn by both eyes (brows, lashes) rather than one per side: in the game both eyes
+// look the same, so each piece of a pair draws the two pictures stacked, the lower override ID on top.
+function pairFaceLayers(p){const groups=new Map();
+  for(const x of p.mats){const k=(x.label||'').replace(/_?(MAT)?$/i,'').replace(/_[RL]$/i,'').toLowerCase();if(!k||!/_[RL](_MAT)?$/i.test(x.label||''))continue;
+    if(!groups.has(k))groups.set(k,[]);groups.get(k).push(x);}
+  for(const [k,g] of groups){if(g.length!=2)continue;g.sort((a,b)=>b.id-a.id);
+    const c=document.createElement('canvas');c.width=c.height=4;
+    const comb={cutout:true,color:'#ffffff',maps:g[g.length-1].surface.maps,canvas:c,glTex:null,dirty:true,layers:g.map(x=>x.surface)};
+    for(const x of g)(x.surface.combos=x.surface.combos||[]).push(comb);composeLayers(comb);
+    const shared={id:g[0].id,label:k,surface:comb,layers:g};
+    p.pieceMat=p.pieceMat.map(x=>g.includes(x)?shared:x);}}
+function composeLayers(comb){const w=Math.max(...comb.layers.map(s=>s.canvas.width)),h=Math.max(...comb.layers.map(s=>s.canvas.height));
+  comb.canvas.width=w;comb.canvas.height=h;const g=comb.canvas.getContext('2d');g.clearRect(0,0,w,h);
+  for(const s of comb.layers)if(s.maps.color.img)g.drawImage(s.canvas,0,0,w,h);comb.dirty=true;}
 function allOwners(){const o=[...Object.values(slots),...parts];for(const p of parts)if(p.mats)o.push(...p.mats);return o;}
 // ---------- parts
 const parts=[];let partSeq=0;
@@ -396,7 +420,15 @@ const baseLayer=(n)=>/PAULDRON|TORSOATTACHMENT|ADDITIONALMODEL|FACETEX/i.test(n)
 function meshesOf(model){return model.pieces.map(pc=>geom(pc.pos,pc.uv0,model.hasUV1?pc.uv1:pc.uv0,pc.idx));}
 // default UV sets: rigid models (.gsc, helmets) print on UV 2 and take their maps from UV 1; skinned ones (body parts) use
 // UV 1 for everything (their maps on UV 2 showed the leg and torso details in the wrong place, unlike the game)
-function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;for(const [k] of MAPS){const m=surface.maps[k];const d=model.hasUV1?((k=='color'||k=='dnormal'||k=='dbrdf')?(rigid?1:0):0):0;   // the decal's maps follow the print
+// Other skinned models (droids, Grievous, additional models) follow the game's layers: the decal layer (diffuse_1, normal_1,
+// specular_1) on UV 2 and the base layer on UV 1; checked on Grievous and Mister Bones, whose pictures only line up that way.
+const MINIFIG_PIECE=/^(BODY_FRONT|BODY_BACK|HIPS|LEFT_LEG|RIGHT_LEG|LEFT_ARM|RIGHT_ARM|HEAD|HANDS|NECK)_DX11$/i;
+function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;
+  const layered=!rigid&&!(model.materials||[]).some(n=>MINIFIG_PIECE.test(n||''));
+  const colourLayer1=!(surface.refs&&surface.refs.color&&surface.refs.color.field=='diffuse_0');
+  for(const [k] of MAPS){const m=surface.maps[k];
+    const decal=k=='dnormal'||k=='dbrdf'||(k=='color'&&(rigid||colourLayer1));
+    const d=model.hasUV1?(rigid?(decal?1:0):layered?(decal?1:0):0):0;   // the decal's maps follow the print
   if(m.uv===m.uvDef)m.uv=d;m.uvDef=d;}}
 function renderParts(){if(CH)CH.hidden=hiddenSlots();const box=$('partList');box.textContent='';$('noParts').hidden=parts.length>0;
   for(const p of parts){const el=document.createElement('div');el.className='part';const key='p'+p.id;
@@ -564,12 +596,14 @@ function loadCharacter(name,bytes){
     s.color=tintOf(C,C.body,ids)||slots[id].defColor;s.origColor=s.color;paintColor(s);}
   for(const r of C.attachments){const skinned=/\.ghg$/i.test(r.model.path);
     // every attachment sits where its entity puts it (faces on the head, skirts at the hips)
-    const place=r.transform?{x:r.transform.world[0],y:r.transform.world[1],z:r.transform.world[2]}:(r.entity?null:{x:0,y:0,z:0});
+    // a rigid part left at the origin hangs from its locator in the game (the 2019 stormtrooper helmet sits on Hat_Locator), so it takes the locator's usual height
+    const atOrigin=r.transform&&r.transform.world.every(v=>Math.abs(v)<1e-5);
+    const place=r.transform&&!(atOrigin&&!skinned)?{x:r.transform.world[0],y:r.transform.world[1],z:r.transform.world[2]}:(r.entity?null:{x:0,y:0,z:0});
     const p=addPart(baseFile(r.model.path),null,{color:tintOf(C,r)||'#f2f2f0',place,collapsed:true});
     if(!place)Object.assign(p.place,defaultPlacement(r.model.path,{skinned}));
     Object.assign(p,{entity:r.key,entityName:r.entity||'(character root)',ownBody:!r.entity,slotKind:slotKind(r),origModel:r.model.path,origSpecial:r.special&&r.special.value,special:r.special&&r.special.value,
       visible:r.enabled,origEnabled:r.enabled,rigid:!skinned,origPlace:{...p.place},origColor:p.surface.color});
-    p.surface.refs=refsOf(C,r);index(p.surface.refs);
+    p.surface.refs=refsOf(C,r);index(p.surface.refs);p.surface.tinted=!!tintOf(C,r);
     p.ovs=r.overrides.filter(o=>o.id>=1).map(o=>({id:o.id,refs:refsOf(C,r,[o.id]),tint:(o.tintEn!=null&&C.d[o.tintEn]===1)?hexOf(o.colour):null}));
     for(const o of p.ovs)index(o.refs);
 }
@@ -1116,7 +1150,30 @@ async function autoLoadCharacter(){if(!CH||!GAME.entries.size)return;const me=CH
     const files=[];for(const e of want.values()){if(CH!==me)return;try{files.push(await gameFile(e));}catch(err){console.warn(e.path,err);}}
     if(CH!==me)return;   // another character was opened meanwhile
     await handleFiles(files,null);if(CH!==me)return;}
-  if(total)say(CH.C.baseName+' loaded from the game files.');}
+  if(total)say(CH.C.baseName+' loaded from the game files.');
+  loadItemProps(me);}
+// ---------- the character's items, shown for reference (not exported): the first one in the right hand, the rest standing beside
+// which hand holds what: the first weapon goes in the right hand, and a left/right pair (Rex's pistols, Ahsoka's sabers) in
+// both hands; tools (grappling gun, datapad…) and the rest stand beside the character
+const TOOL_ITEM=/grapple|datapad|binocular|hologram|scanner|telescope|tool|key|card|bread|banana|broom/i;
+function itemHands(items){const hold=new Map();const weapons=items.filter(i=>!TOOL_ITEM.test(i.name));
+  const r=weapons.find(i=>/_R$/i.test(i.name)),l=r&&weapons.find(i=>i.name.toLowerCase()==r.name.toLowerCase().replace(/_r$/,'_l'));
+  if(r&&l){hold.set(r,'R');hold.set(l,'L');}else if(weapons.length)hold.set(weapons[0],'R');else if(items.length)hold.set(items[0],'R');
+  return hold;}
+async function loadItemProps(me){props=[];if(!CH||!CH.items)return;let k=0;const hold=itemHands(CH.items);
+  for(const it of CH.items){const hand=hold.get(it)||null;for(const r of it.renders){if(CH!==me)return;const e=findGame(r.model);if(!e)continue;
+    try{const model=parseModel((await readGame(e)).slice().buffer);if(!model.pieces.length)continue;
+      const surface=makeSurface('#a7a9ac',model.hasUV1);const tex=r.handles.find(h=>/^diffuse_[01]$/.test(h.field)&&h.path);
+      if(tex)surface.refs={color:{field:tex.field,path:tex.path}};uvDefaults(surface,model);
+      let mn=Infinity;for(const pc of model.pieces)mn=Math.min(mn,pc.mn[1]);
+      const prop={item:it.name,model,meshes:meshesOf(model),surface,hand,slot:k,floor:isFinite(mn)?-mn:0};props.push(prop);
+      if(tex){const te=findGame(tex.path);if(te)try{setMap(surface,'color',await loadImage(await gameFile(te)),te.path.split('/').pop(),{game:{path:te.path}});}catch(err){console.warn(err);}}
+    }catch(err){console.warn('item',r.model,err);}}
+    if(!hand)k++;}}
+function propMatrix(pr){
+  if(pr.hand){const h=pr.hand=='R'?(HAND_R||{x:-0.112,y:0.172,z:-0.052}):(HAND_L||{x:0.112,y:0.172,z:-0.052});return M.model(figRot,h.x,h.y,h.z);}
+  // the others stand on the floor to the character's left, one after another
+  return M.model(figRot,0.22+0.14*pr.slot,pr.floor,0);}
 // the standard minifig's own normal and BRDF maps for the plain body and the example
 const STD_MAPS={head:['head_front','head_front'],body_front:['body_front','body_front'],body_back:['body_front','body_front'],arm_l:['left_arm','left_arm'],arm_r:['right_arm','right_arm'],
   hand_l:['left_hand','right_hand'],hand_r:['left_hand','right_hand'],hips:['hips','hips'],leg_l:['left_leg','left_leg'],leg_r:['right_leg','right_leg']};
@@ -1140,7 +1197,7 @@ async function loadExample(){
   setMap(sat.surface,'normal',await imgFromURL(SAMPLE_TEX.satchel_nrm),'ADDITIONALMODEL_SATCHEL_NRM (example)');
   setMap(sat.surface,'brdf',await imgFromURL(SAMPLE_TEX.satchel_brdf),'ADDITIONALMODEL_SATCHEL_BRDF (example)');
   expanded.clear();renderBodyRows();renderParts();}
-function resetAll(){parts.length=0;target=null;expanded.clear();CH=null;bodyMeshes=STD_BODY;extraFiles.clear();$('bodySec').hidden=false;$('ownBodyNote').hidden=true;
+function resetAll(){parts.length=0;props=[];target=null;expanded.clear();CH=null;bodyMeshes=STD_BODY;extraFiles.clear();$('bodySec').hidden=false;$('ownBodyNote').hidden=true;
   for(const [id] of SLOT_INFO){const s=slots[id].surface;s.refs=null;for(const [k] of MAPS){Object.assign(s.maps[k],{img:null,name:'',dirty:true,src:null,game:null,cleared:false});}s.color=slots[id].defColor;paintColor(s);}
   renderCharacter();}
 $('clearAll').onclick=()=>{resetAll();setHead('normal');renderBodyRows();renderParts();say('Plain minifig. Load textures, parts or a character prefab.');loadStdMaps();};

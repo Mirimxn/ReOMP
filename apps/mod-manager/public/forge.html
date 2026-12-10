@@ -1113,10 +1113,10 @@ function render() {
     if (S.wire) { gl.uniform1i(U.uWire, 1); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.bindVertexArray(d.wvao); gl.drawElements(gl.LINES, d.wcount, gl.UNSIGNED_INT, 0); gl.disable(gl.BLEND); }
   }
-  // the mannequin: a see-through black minifig, placed so the mesh sits on its locator
+  // the mannequin: a see-through grey minifig (black disappeared against the dark view), placed so the mesh sits on its locator
   if (S.dummy && S.showDummy) {
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-    gl.uniform1i(U.uMode, 0); gl.uniform1i(U.uWire, 0); gl.uniform1f(U.uFocus, 0); gl.uniform3fv(U.uCol, [0.06, 0.06, 0.07]); gl.uniform1f(U.uAlpha, 0.45);
+    gl.uniform1i(U.uMode, 0); gl.uniform1i(U.uWire, 0); gl.uniform1f(U.uFocus, 0); gl.uniform3fv(U.uCol, [0.62, 0.65, 0.7]); gl.uniform1f(U.uAlpha, 0.35);
     for (const d of S.dummy) { gl.bindVertexArray(d.vao); gl.drawElements(gl.TRIANGLES, d.count, gl.UNSIGNED_INT, 0); }
     gl.depthMask(true); gl.disable(gl.BLEND); gl.uniform1f(U.uAlpha, 1);
   }
@@ -1436,11 +1436,19 @@ window.FORGE = (() => {
     minifig = minifigBody(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
     return minifig;
   }
+  // a replaced game mesh shows the mannequin where its kind of part sits (a hat on the head, an item in the hand)
+  function dummyKind() {
+    if (kindSel.value !== "replace") return KINDS[kindSel.value];
+    const n = (S.gamePath || S.gscName || "").toLowerCase();
+    return /\/items\/|lightsaber|blaster/.test(n) ? KINDS.item : /hat|helmet|hair|hood/.test(n) ? KINDS.hat : KINDS.body;
+  }
+  let dummyKey = "";
+  function syncDummy() { const key = [!!S.gsc, kindSel.value, S.gamePath || S.gscName || "", $("optDummy").checked].join("|"); if (key !== dummyKey) { dummyKey = key; placeDummy(); } }
   async function placeDummy() {
     for (const d of S.dummy || []) freeDrawable(d);
     S.dummy = null;
-    const k = KINDS[kindSel.value];
-    if (!k || !$("optDummy").checked) { draw(); return; }
+    const k = dummyKind();
+    if (!k || !$("optDummy").checked || !S.gsc) { draw(); return; }
     try {
       const body = await loadMinifig(); if (!body) return;
       S.dummy = body.map(p => {
@@ -1454,6 +1462,7 @@ window.FORGE = (() => {
     draw();
   }
   function refresh() {
+    syncDummy();
     modSec.hidden = !S.gsc;
     const k = kindSel.value, replace = k === "replace";
     meshIn.disabled = replace;
@@ -1503,10 +1512,10 @@ window.FORGE = (() => {
     else { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([zip])); a.download = mod + ".zip"; a.click(); }
   }
   $("makeMod").onclick = () => makeMod().catch(e => log("Could not make the mod: " + e.message, "e"));
-  kindSel.onchange = () => { refresh(); placeDummy(); };
+  kindSel.onchange = () => refresh();
   meshIn.oninput = refresh;
   modIn.oninput = () => { modIn.dataset.touched = 1; };
-  $("optDummy").onchange = placeDummy;
+  $("optDummy").onchange = () => refresh();
   // game meshes, opened with their companions
   (async () => {
     if (!window.REOMP) return;
