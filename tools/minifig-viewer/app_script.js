@@ -761,8 +761,17 @@ function renderSlots(){if(!CH)return;const l=parts.filter(p=>p.entity&&!p.ownBod
 $('charFiles').onclick=async()=>{if(!CH)return;const files=[[CH.C.selfPath,CH.bytes]];if(CH.scene)files.push([CH.scene.C.selfPath,CH.scene.bytes]);
   const paths=new Set();for(const p of parts)if(p.origModel)paths.add(p.origModel);
   for(const o of allOwners())if(o.surface.refs)for(const r of Object.values(o.surface.refs))paths.add(r.path);
-  let missing=0;for(const ref of paths){const e=GAME.entries.size?findGame(ref):null;if(!e){missing++;continue;}try{files.push([e.path,await readGame(e)]);}catch(err){missing++;}}
-  await saveFile(CH.C.baseName+'-files.zip',PF.zip(files));say('Saved '+files.length+' files'+(missing?' ('+missing+' not found in the game folder)':'')+'.');};
+  // its sound events too (audio_event files), for working on its sounds
+  for(const ref of soundEventPaths(CH.bytes))paths.add(ref);
+  say('Collecting '+CH.C.baseName+'\'s files…');
+  try{let missing=0;for(const ref of paths){const e=GAME.entries.size?findGame(ref):null;if(!e){missing++;continue;}try{files.push([e.path,await readGame(e)]);}catch(err){missing++;}}
+    const name=CH.C.baseName+'-files.zip',zip=PF.zip(files);
+    // a plain ZIP, not a mod: a save dialog in the Mod Manager (its mod import would refuse it)
+    if(self.MM){if(!await MM.saveRaw(name,zip))return say('Not saved.');}else await saveFile(name,zip);
+    say('Saved '+files.length+' files'+(missing?' ('+missing+' not found in the game folder)':'')+'.');}
+  catch(err){say('Could not save its files: '+(err&&err.message||err),true);}};
+// the sound event files a character names (audio/metadata/serialized/*.audio_event)
+function soundEventPaths(bytes){const t=new TextDecoder('latin1').decode(bytes);return [...new Set((t.match(/audio\/metadata\/[\w\/ .-]+?\.audio_event/gi)||[]).map(x=>x.toLowerCase()))];}
 // ---------- export
 const potX=(v)=>{let p=4;while(p<v&&p<2048)p*=2;return p;};
 async function buildTexture(m,gamePath,keepId){const f=m.src,n=f.name.toLowerCase();const buf=new Uint8Array(await f.arrayBuffer());

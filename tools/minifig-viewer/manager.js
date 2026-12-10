@@ -68,6 +68,12 @@ window.MM=(()=>{
         catch(e){say('Could not read '+name+': '+(e&&e.message||e),true);return;}}
       await dropFiles(files,msg.x,msg.y);
     },
+    // a plain file (not a mod) where the player picks: true when saved
+    async saveRaw(filename,data){
+      const o=await invoke('save_bytes',data,{headers:{'file-name':filename}});
+      if(!o.ok)throw failure(o);
+      return (o.details||[]).length>0;
+    },
     async save(filename,data){
       const o=await invoke('package_bytes',data,{headers:{'file-name':filename,'to-library':dest=='library'?'1':'0'}});
       if(!o.ok)throw failure(o);
