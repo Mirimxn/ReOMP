@@ -152,7 +152,8 @@ function showItems(){const c=document.getElementById('showItems');return !c||c.c
 // droid bodies carry several tops: show the one the character uses (custom_astromech_hat_a … in its prefab)
 function pieceShown(p,i){const pc=p.model&&p.model.pieces[i];if(!pc||!pc.variant)return true;const vs=p.model.variants;
   let want=(CH&&CH.droidTop)||'A';if(!vs.includes(want))want=vs[0];return pc.variant==want;}
-function partMatrix(p,dy){const m=M.model(figRot,p.place.x,p.place.y+(followsHead(p)?dy:0)+liftAt(levelOfPart(p)),p.place.z);return p.fit?M.mul(m,p.fit.mat):m;}
+function partLift(p,dy){return (followsHead(p)?dy:0)+liftAt(levelOfPart(p));}
+function partMatrix(p,dy){const m=M.model(figRot,p.place.x,p.place.y-(p.bakedLift||0)+partLift(p,dy),p.place.z);return p.fit?M.mul(m,p.fit.mat):m;}
 // ---------- pipette: next to each colour box. It takes a colour from the 3D view (the colours themselves, without
 // light and shade), from anything in the menus (another colour box, a swatch) or, where the browser offers its screen
 // pipette (EyeDropper), from anywhere on the screen, outside the window too.
@@ -353,8 +354,8 @@ function levelOfPart(p){if(p.fit){const l=levelOfBone(p.fit.bone);if(l>0||!p.mod
     const ps=p.model.pieces;if(!ps.length)return l;const cy=ps.reduce((a,pc)=>a+(pc.mn[1]+pc.mx[1])/2,0)/ps.length;const B=p.model.bones||[];const hb=B.find(b=>/^hips(base)?$/i.test(b.name));
     return cy-(hb?hb.world[13]:0)>0.03?4:l;}if(followsHead(p))return 6;const y=p.place.y;return y>0.27?5:y>0.12?4:0;}
 // the joint lifts of visible attachments that reach this level
-// the neck lift itself is the head height switch (dy), so it is not counted again here
-function liftAt(level){if(!CH)return 0;let y=0;for(const o of CH.C.offsets){if(CH.C.neck&&o.pos===CH.C.neck.pos)continue;const owner=parts.find(q=>q.entityName==o.entity);if(owner&&!owner.visible)continue;
+// a 1 cm neck lift is the head height switch (dy) and is not counted again; a smaller one (Anakin's cape, 5 mm) is
+function liftAt(level){if(!CH)return 0;let y=0;for(const o of CH.C.offsets){if(CH.C.neck&&o.pos===CH.C.neck.pos&&Math.abs(CH.C.neck.y-HEAD_UP)<0.002)continue;const owner=parts.find(q=>q.entityName==o.entity);if(owner&&!owner.visible)continue;
   if(level>=levelOfBone(o.joint))y+=o.off[1];}return y;}
 const HEAD_BONES=/^(head|neck|neckdriven|hat|hair|glasses)$/i;
 // parts that replace pieces of the body: a custom head (face models with their own head) or whole arms
@@ -576,8 +577,12 @@ function refsOf(C,r,ids){const out={};
   for(const ov of r.overrides){if(ids&&!ids.includes(ov.id))continue;
     for(const [f,s] of Object.entries(ov.slots)){if(!s.path)continue;
       const k=f.startsWith('diffuse')?'color':f=='normal_0'?'normal':f=='specular_0'?'brdf':f=='normal_1'?'dnormal':f=='specular_1'?'dbrdf':null;
-      if(k&&!out[k])out[k]={field:f,path:s.path,id:C.d.slice(s.pos+5,s.pos+21)};}}
+      if(k&&!out[k])out[k]={field:f,path:s.path,id:C.d.slice(s.pos+5,s.pos+21)};
+      // with two diffuse layers the colour is the print, not a shading or glow layer: the clone commander's backpack has
+      // diffuse_0 = snowtrooper AO and diffuse_1 = the clone print; the MagnaGuard has diffuse_0 = its colours, diffuse_1 = glow
+      else if(k=='color'&&out.color&&NOT_COLOUR.test(out.color.path)&&!NOT_COLOUR.test(s.path))out.color={field:f,path:s.path,id:C.d.slice(s.pos+5,s.pos+21)};}}
   return out;}
+const NOT_COLOUR=/(^|[_/])ao[_.]|_ao$|glow|emissive|_ao_dx11/i;
 function tintOf(C,r,ids){const ov=r.overrides.find(o=>(!ids||ids.includes(o.id))&&o.tintEn!=null&&C.d[o.tintEn]===1);return ov?hexOf(ov.colour):null;}
 
 // a character built into a puzzle scene (NPC editor): read from the scene, under its own entity
@@ -611,6 +616,9 @@ function loadCharacter(name,bytes){
     for(const o of p.ovs)index(o.refs);
 }
   setHead(C.neck&&Math.abs(C.neck.y-HEAD_UP)<0.002?'up':'normal');CH.origHead=headMode;
+  // the prefab's positions already include the lifts (Luke Starkiller's hair at 0.3842 = 0.3742 + his 1 cm neck lift,
+  // Rex's hat 3.3 mm up for the pauldron): keep what is in them, so only later changes move a part
+  for(const p of parts)p.bakedLift=p.rigid&&Math.abs(p.place.y)>1e-6?partLift(p,headMode=='up'?HEAD_UP:0):0;   // skinned parts sit at 0 and carry no lift
   $('bodySec').hidden=!C.body;$('ownBodyNote').hidden=!!C.body;
   // the game's own minifig maps are useful to see but are not what a mod changes
   renderBodyRows();renderParts();renderCharacter();
