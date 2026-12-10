@@ -1257,7 +1257,11 @@ function saberRGB(it){const ed=!it._src&&CH.itemEdits&&CH.itemEdits[it.path];con
 function saberFloats(){const out=[];if(!CH)return out;for(const it of CH.items){const ed=CH.itemEdits&&CH.itemEdits[it.path];const sc=saberOf(it);if(sc&&ed&&ed.saber)out.push(...PF.saberWrites(sc,hexRGB(ed.saber)));}return out;}
 function propMatrix(pr){
   const o=pr.at||[0,0,0];
-  if(pr.hand){const h=pr.hand=='R'?(HAND_R||{x:-0.112,y:0.172,z:-0.052}):(HAND_L||{x:0.112,y:0.172,z:-0.052});return M.model(figRot,h.x+o[0],h.y+o[1],h.z+o[2]);}
+  // held items hang from the skeleton's RightWeapon/LeftWeapon bone as in the game, turned with the hand (the item's
+  // parts, a saber's hilt and blade, sit at their offsets inside it)
+  if(pr.hand){const B=charBones();const w=B[pr.hand=='R'?'RightWeapon':'LeftWeapon'];
+    if(w)return M.mul(M.mul(M.model(figRot,0,0,0),w instanceof Float32Array?w:new Float32Array(w)),M.model(0,o[0],o[1],o[2]));
+    const h=pr.hand=='R'?(HAND_R||{x:-0.112,y:0.172,z:-0.052}):(HAND_L||{x:0.112,y:0.172,z:-0.052});return M.model(figRot,h.x+o[0],h.y+o[1],h.z+o[2]);}
   // the others stand on the floor to the character's left, one after another
   return M.model(figRot,0.22+0.14*pr.slot+o[0],pr.floor+o[1],o[2]);}
 // the standard minifig's own normal and BRDF maps for the plain body and the example
