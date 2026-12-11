@@ -710,7 +710,11 @@ function renderItems(){const sec=$('itemsSec'),box=$('itemRows');box.textContent
     const cur=document.createElement('span');cur.className='tex';cur.textContent=ed.custom?ed.custom.name+' (your file)':(ed.model?ed.model.path:it.model).split('/').pop()+(ed.model?' (new)':'');
     const mb=btn(ed.model||ed.custom?'Undo':'Change…','icon',()=>{if(ed.model||ed.custom){ed.model=null;ed.custom=null;renderItems();loadItemProps(CH);return;}
       openPicker(row,/\.gsc$/i.test(it.model)?/^(additionalcontent\/[^/]+\/)?chars\/(items|super_character\/items)\/.*\.gsc$|^chars\/.*items.*\.gsc$/:/\.ghg$/,'Search items, for example blaster',async(p)=>{
-        try{ed.model=await gameFileRef(p);say(cleanName(it.name)+' will use '+p.split('/').pop()+'.');}catch(e){say(e.message,true);}renderItems();loadItemProps(CH);});},'Use another model for this item');
+        try{ed.model=await gameFileRef(p);say(cleanName(it.name)+' will use '+p.split('/').pop()+'.');
+          // a modded model outside the folder its header names for its shaders draws nothing in the game
+          const e=findGame(p);const cd=e&&PF.companionDir(await readGame(e));const own=p.slice(0,p.lastIndexOf('/')+1).toUpperCase();
+          if(cd&&cd!==own)say(p.split('/').pop()+' is in '+own.toLowerCase()+' but looks for its shaders and textures in '+cd.toLowerCase()+', so the game will show nothing. Import it again in Forge (Import as a new mod) and choose that one.',true);}
+        catch(e){say(e.message,true);}renderItems();loadItemProps(CH);});},'Use another model for this item');
     // a .gsc from your computer, with its .nxg_textures and .pc_shaders (chosen together)
     const fin=document.createElement('input');fin.type='file';fin.multiple=true;fin.accept='.gsc,.GSC,.nxg_textures,.NXG_TEXTURES,.pc_shaders,.PC_SHADERS';fin.hidden=true;
     fin.onchange=async()=>{const fs=[...fin.files];fin.value='';const g=fs.find(f=>/\.gsc$/i.test(f.name));if(!g){say('Choose the item\'s .gsc (with its .nxg_textures and .pc_shaders).',true);return;}
@@ -793,7 +797,7 @@ function sceneItemSync(sceneBytes,done){if(!CH)return [];
   const want=finals.filter(f=>!seen.has(f.model));
   for(const p of left){const stem=p.split('/').pop().replace(/_dx11\.gsc$/,'');
     let f=want.filter(w=>w.name.startsWith(stem));
-    if(f.length!=1){const custom=want.filter(w=>/\/custom\//.test(w.model));if(left.length==1&&custom.length==1)f=custom;}
+    if(f.length!=1){const custom=want.filter(w=>/\/custom\//.test(w.model)||!findGame(w.model));if(left.length==1&&custom.length==1)f=custom;}
     if(f.length==1)out.push({from:p,path:f[0].model,id:f[0].id});}
   return out;}
 function itemSwaps(){const out=[];if(!CH||!CH.itemEdits)return out;
@@ -841,7 +845,8 @@ function sameLen(s,L,salt){s=s.toLowerCase().replace(/[^a-z0-9_]/g,'');const h=P
 // dirFrom: the folder to pack it in (a puzzle scene's copy goes next to the model it replaces, so the scene's load
 // list only renames that file)
 async function packModel(p,P,tag,dirFrom){const B=p.newModel.bytes,sp=p.newModel.selfPath;const ext=sp.split('.').pop().toUpperCase();
-  const ds=dirFrom||sp;const dir=ds.slice(0,ds.lastIndexOf('/')+1).toUpperCase();const fileStem=p.newModel.name.replace(/\.[^.]+$/,'').toLowerCase();
+  // the folder its header names for its companions (chars/items for a blaster), or the game finds no shaders for it
+  const ds=dirFrom||sp;const dir=PF.companionDir(B)||ds.slice(0,ds.lastIndexOf('/')+1).toUpperCase();const fileStem=p.newModel.name.replace(/\.[^.]+$/,'').toLowerCase();
   const ref=(PF.modelStem(B)||sp.split('/').pop().replace(/_dx11\.[^.]+$/i,'')).toLowerCase();
   let U=sameLen(ref.split('_')[0]+'_'+P+(tag||''),ref.length,P+'|'+ref+'|'+tag);if(U===ref)U=U.slice(0,-1)+(U.endsWith('z')?'y':'z');
   const id=new Uint8Array(16);crypto.getRandomValues(id);

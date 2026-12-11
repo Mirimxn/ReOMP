@@ -1503,7 +1503,7 @@ window.FORGE = (() => {
     hair: { folder: "CHARS/SUPER_CHARACTER/HAIR", at: [0, 0.374, 0], label: "hair" },
     head: { folder: "CHARS/SUPER_CHARACTER/ATTACHMENT", at: [0, 0.374, 0], label: "head accessory" },
     body: { folder: "CHARS/SUPER_CHARACTER/ATTACHMENT", at: [0, 0, 0], label: "body accessory" },
-    item: { folder: "CHARS/ITEMS/CUSTOM", at: [-0.116, 0.164, -0.062], label: "item" },
+    item: { folder: "CHARS/ITEMS", at: [-0.116, 0.164, -0.062], label: "item" },
   };
   const gameSec = $("gameSec"), modSec = $("modSec"), kindSel = $("modKind"), meshIn = $("modMesh"), modIn = $("modId"), note = $("modNote");
   S.showDummy = true;
@@ -1601,7 +1601,9 @@ window.FORGE = (() => {
     if (!modIn.dataset.touched) modIn.value = slugify((replace ? (S.gscName || "").replace(/(_dx11)?\.gsc$/i, "") : meshIn.value || "new-mesh") + "-forge");
   }
   const stemOf = () => (PF.modelStem(S.gscBytes) || S.gscName.replace(/(_dx11)?\.gsc$/i, "")).toLowerCase();
-  const newPath = ref => KINDS[kindSel.value].folder + "/" + fitName(meshIn.value || "new", ref.length).toUpperCase() + "_DX11.GSC";
+  // the new mesh goes in the folder its header names for its companions: the game looks for them only there
+  const dirOf = () => (S.gscBytes && PF.companionDir(S.gscBytes) || KINDS[kindSel.value].folder + "/").replace(/\/$/, "");
+  const newPath = ref => dirOf() + "/" + fitName(meshIn.value || "new", ref.length).toUpperCase() + "_DX11.GSC";
   // an old modded GSC: its header names the files it was copied from (a renamed blaster_classic still says
   // blaster_classic_dx11.nxg_textures), and its companions may name yet another model. Import renames all three to one new
   // name; companions not opened with it come from the game's files of the model it names.
@@ -1625,6 +1627,8 @@ window.FORGE = (() => {
     const el = $("gscIssues"); if (!el) return; el.textContent = "";
     if (!S.gsc) return;
     const ref = stemOf(), file = (S.gscName || "").replace(/(_dx11)?\.gsc$/i, "").toLowerCase(), list = [];
+    const own = (PF.selfPath(S.gscBytes) || "").replace(/[^/]*$/, "").toUpperCase(), cd = PF.companionDir(S.gscBytes);
+    if (own && cd && own !== cd) list.push("It sits in " + own.toLowerCase() + " but looks for its shaders and textures in " + cd.toLowerCase() + ": the game finds none there and draws nothing. Imported, it goes in " + cd.toLowerCase() + ".");
     if (file && ref !== file) list.push("Its file is " + file + " but its header names " + ref + "'s files: in the game it would be paired with " + ref + "'s shaders and textures.");
     list.push(...(await companionsFor(ref)).notes);
     for (const t of list) { const li = document.createElement("li"); li.textContent = t; el.append(li); }
@@ -1638,7 +1642,7 @@ window.FORGE = (() => {
     const kind = kindSel.value;
     if (kind === "replace") reg(S.gamePath.toUpperCase(), r.data);
     else {
-      const ref = stemOf(), U = fitName(meshIn.value || (asIs && (S.gscName || "").replace(/(_dx11)?\.gsc$/i, "")) || "new", ref.length), dir = KINDS[kind].folder;
+      const ref = stemOf(), U = fitName(meshIn.value || (asIs && (S.gscName || "").replace(/(_dx11)?\.gsc$/i, "")) || "new", ref.length), dir = dirOf();
       const id = new Uint8Array(16); crypto.getRandomValues(id);
       const gp = dir + "/" + U.toUpperCase() + "_DX11.GSC";
       reg(gp, PF.retargetHeader(PF.renameInHeader(r.data, ref, U), gp, id));

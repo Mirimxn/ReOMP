@@ -107,6 +107,10 @@ function Deps(d){const v=dv(d);const D={};const n=v.getUint16(20,false);D.base=2
   D.path=(i)=>{const parts=[],seen=new Set();while(i&&!seen.has(i)){seen.add(i);parts.push(D.name(i));i=D.nodes[i][3];}return parts.reverse().join('/');};
   D.recNode=(k)=>dv(D.recs[k]).getUint32(4,false);
   return D;}
+// the folder a model's header looks in for its .pc_shaders and .nxg_textures (its dependency tree: chars/items for a
+// blaster). The game loads the companions from there whatever folder the model itself is in, so a model must sit there
+function companionDir(d){try{const D=Deps(d);for(let k=0;k<D.nrec;k++){const p=D.path(D.recNode(k));
+  if(/\.(nxg_textures|pc_shaders)$/i.test(p)&&p.includes('/'))return p.slice(0,p.lastIndexOf('/')+1).toUpperCase();}}catch(e){}return null;}
 function addDependencies(d,entries){const D=Deps(d);let blob=[...D.blob];const nodes=D.nodes.map(n=>n.slice());let nfiles=D.nfiles;const recs=D.recs.slice();
   const nameAt=(off)=>{let e=off;while(blob[e]!==0)e++;return String.fromCharCode(...blob.slice(off,e));};
   const child=(par,name)=>{for(let i=1;i<nodes.length;i++){const n=nodes[i];if(n[3]==par&&n[2]>=0&&nameAt(n[2])==name)return i;}return null;};
@@ -633,6 +637,6 @@ function objectNames(m){const seen=new Map();const isId=(c)=>(c>=48&&c<=57)||(c>
   return [...seen].filter(([,k])=>k.prefixed).sort((a,b)=>b[1].n-a[1].n||a[1].at-b[1].at).map(([s])=>s);}
 
 const unhex=(h)=>{const c=h.replace(/\s+/g,'');const o=new Uint8Array(c.length>>1);for(let i=0;i<o.length;i++)o[i]=parseInt(c.substr(2*i,2),16);return o;};
-return {bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
+return {companionDir,bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
 })();
 if(typeof module!='undefined')module.exports=PF;
