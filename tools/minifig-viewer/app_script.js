@@ -1223,7 +1223,15 @@ async function autoLoadCharacter(){if(!CH||!GAME.entries.size)return;const me=CH
     if(CH!==me)return;   // another character was opened meanwhile
     await handleFiles(files,null);if(CH!==me)return;}
   if(total)say(CH.C.baseName+' loaded from the game files.');
+  skeletonFromParts();
   loadItemProps(me);}
+// a character with no body slot (MagnaGuard, droids) draws its body as an attachment; that model's skeleton is the one its
+// cape and other skinned parts hang from (the cape's bones are turned like the droid's, not like the minifig's)
+function skeletonFromParts(){if(!CH||CH.bodyModel)return;
+  const body=parts.filter(p=>p.model&&p.model.skinned&&p.model.bones&&!/cape|hair|skirt|hood|face/i.test(p.name||'')&&p.model.bones.some(b=>/^spine$/i.test(b.name)))
+    .sort((a,b)=>b.model.bones.length-a.model.bones.length)[0];
+  if(!body)return;CH.bodyModel=body.model;
+  for(const q of parts)if(q!==body&&q.model){q.fit=boneFit(q.model);if(q.fit)q.place={x:0,y:0,z:0};}}
 // ---------- the character's items, shown for reference (not exported): the first one in the right hand, the rest standing beside
 // which hand holds what: the first weapon goes in the right hand, and a left/right pair (Rex's pistols, Ahsoka's sabers) in
 // both hands; tools (grappling gun, datapad…) and the rest stand beside the character
