@@ -110,6 +110,11 @@
       <div class="file" id="gscName">No GSC loaded</div>
       <div class="file" id="fbxNames"></div>
     </div>
+    <div class="sec" id="vcSec" hidden>
+      <h2><span>Vertex colours</span><button class="small" id="vcReset" title="Put back the GSC's own colours">Undo all</button></h2>
+      <div id="vcList" class="uvgrid"></div>
+      <div class="sub" style="margin-top:6px">Each colour painted on the GSC's vertices: change one and every vertex with it changes, in the saved GSC and in a mod made from it. See them with Vertex colour at the top.</div>
+    </div>
     <div class="sec">
       <h2>FBX options</h2>
       <div class="row">
@@ -959,7 +964,7 @@ const Core = (() => {
     return { data, log };
   }
 
-  return { loadFBX, fbxMeshes, finishMesh, loadGSC, decodePart, writeGSC, uvSets, describeList };
+  return { loadFBX, fbxMeshes, finishMesh, loadGSC, decodePart, writeGSC, uvSets, describeList, stride };
 })();
 
 
@@ -979,6 +984,7 @@ const S = {
   focus: null,        // highlighted key
   mode: 0, src: "new", wire: false,
   uvMap: [0, 1, 2],   // GSC slot -> FBX UV map index (-1 none)
+  vc: new Map(),      // vertex colour edits: original #rrggbb -> new #rrggbb
 };
 const $ = id => document.getElementById(id);
 const log = (msg, cls) => { const d = document.createElement("div"); if (cls) d.className = cls; d.textContent = msg; $("log").appendChild(d); $("log").scrollTop = 1e9; };
@@ -1009,7 +1015,7 @@ void main(){
   vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
   float d = 0.25 + 0.55*abs(dot(n, uL1)) + 0.25*abs(dot(n,uL2));
   vec3 c;
-  if (uMode==0) c = uCol*d;
+  if (uMode==0) c = uCol*vC.rgb*d;   // painted vertices show their colour
   else if (uMode==1) c = normalize(vN)*0.5+0.5;
   else if (uMode==2) c = checker(vU0)*(0.55+0.45*d);
   else if (uMode==3) c = checker(vU1)*(0.55+0.45*d);
@@ -1167,12 +1173,62 @@ canvas.addEventListener("wheel", e => { e.preventDefault(); cam.dist *= Math.exp
 
 // ======================================================================== loading
 async function readFile(file) { return new Uint8Array(await file.arrayBuffer()); }
+// vertex colours (colour set 0, stored blue green red alpha): every place a colour is written, by colour
+const hex2 = v => v.toString(16).padStart(2, "0");
+function vcScan(bytes) {
+  const g = Core.loadGSC(bytes), found = new Map(), seen = new Set();
+  for (const p of g.parts) for (const r of p.vrefs) {
+    const vl = g.refs.get(r); if (!vl) continue;
+    const d = vl.defs.find(x => x[0] === 2 && x[1] === 9); if (!d) continue;
+    const st = Core.stride(vl.defs);
+    for (let i = 0; i < p.vtxCount; i++) {
+      const vi = p.vtxOff + i; if (vi >= vl.count) break;
+      const o = vl.dataOff + vi * st + d[2]; if (seen.has(o) || o + 4 > bytes.length) continue; seen.add(o);
+      const k = "#" + hex2(bytes[o + 2]) + hex2(bytes[o + 1]) + hex2(bytes[o]);
+      if (!found.has(k)) found.set(k, []); found.get(k).push(o);
+    }
+  }
+  return found;
+}
+// a copy with the edited colours written in (alpha kept)
+function vcApply(bytes) {
+  if (!S.vc.size) return bytes;
+  const out = bytes.slice();
+  for (const [k, offs] of vcScan(bytes)) {
+    const to = S.vc.get(k); if (!to) continue;
+    const v = parseInt(to.slice(1), 16);
+    for (const o of offs) { out[o + 2] = v >> 16 & 255; out[o + 1] = v >> 8 & 255; out[o] = v & 255; }
+  }
+  return out;
+}
+function vcRedraw() {
+  if (!S.gsc) return;
+  const g = Core.loadGSC(vcApply(S.gscBytes));
+  for (const p of g.parts) {
+    const k = "o" + p.idx; if (!S.draw.has(k)) continue;
+    try { const d = Core.decodePart(g, p); if (!d.hasNormals) d.n = flatNormals(d); freeDrawable(S.draw.get(k)); S.draw.set(k, makeDrawable(d)); } catch (e) {}
+  }
+  draw();
+}
+function vcPanel() {
+  const sec = $("vcSec"), L = $("vcList"); L.innerHTML = "";
+  const found = S.gsc ? vcScan(S.gscBytes) : new Map();
+  const list = [...found].filter(([k]) => k !== "#ffffff" || found.size > 1).sort((a, b) => b[1].length - a[1].length);
+  sec.hidden = !list.length;
+  for (const [k, offs] of list) {
+    const lab = document.createElement("span"); lab.textContent = k + " · " + offs.length + " vertices"; lab.className = "sub";
+    const inp = document.createElement("input"); inp.type = "color"; inp.value = S.vc.get(k) || k; inp.title = "Original " + k;
+    inp.oninput = () => { if (inp.value.toLowerCase() === k) S.vc.delete(k); else S.vc.set(k, inp.value.toLowerCase()); vcRedraw(); refresh(); };
+    L.append(lab, inp);
+  }
+}
+$("vcReset").onclick = () => { S.vc.clear(); vcPanel(); vcRedraw(); refresh(); };
 async function openGsc(file) {
   try {
     const bytes = await readFile(file);
     const gsc = Core.loadGSC(bytes);
     for (const k of [...S.draw.keys()]) if (k[0] === "o" || k[0] === "n") { freeDrawable(S.draw.get(k)); S.draw.delete(k); }
-    S.gsc = gsc; S.gscBytes = bytes; S.gscName = file.name; S.assign.clear(); S.finished.clear(); S.sel.clear(); S.focus = null;
+    S.gsc = gsc; S.gscBytes = bytes; S.gscName = file.name; S.assign.clear(); S.finished.clear(); S.sel.clear(); S.focus = null; S.vc.clear();
     let bad = 0;
     for (const p of gsc.parts) {
       try { const g = Core.decodePart(gsc, p); if (!g.hasNormals) g.n = flatNormals(g); S.draw.set("o" + p.idx, makeDrawable(g)); }
@@ -1182,6 +1238,7 @@ async function openGsc(file) {
     // FBX meshes go hidden by default once a GSC is shown
     for (const m of S.meshes) S.hidden.add("f" + m.id);
     autoAssign();
+    vcPanel();
     refresh(); fit();
   } catch (e) { log("Could not open " + file.name + ": " + e.message, "e"); }
 }
@@ -1318,7 +1375,7 @@ function refresh() {
   bulkBar();
   const n = S.assign.size;
   $("assignSummary").textContent = n ? `${n} part(s) will be replaced` : "Nothing assigned yet";
-  $("save").disabled = !(S.gsc && n);
+  $("save").disabled = !(S.gsc && (n || S.vc.size));
 }
 function uvSlotUI() {
   const maxL = Math.max(0, ...S.meshes.map(m => m.raw.uvLayers));
@@ -1363,7 +1420,7 @@ function resetApp() {
   }
   disarmReset();
   for (const d of S.draw.values()) freeDrawable(d);
-  S.draw.clear(); S.gsc = null; S.gscName = ""; S.gscBytes = null; S.fbx = []; S.meshes = [];
+  S.draw.clear(); S.gsc = null; S.gscName = ""; S.gscBytes = null; S.vc.clear(); $("vcSec").hidden = true; S.fbx = []; S.meshes = [];
   S.assign.clear(); S.finished.clear(); S.hidden.clear(); S.sel.clear(); S.focus = null; S.uvMap = [0, 1, 2];
   $("optT").checked = true; $("optFlip").checked = false; $("optScale").value = "";
   cam.yaw = 0.7; cam.pitch = 0.35; cam.dist = 5; cam.target = [0, 0, 0];
@@ -1414,6 +1471,7 @@ $("save").onclick = async () => {
     const t0 = performance.now();
     const r = Core.writeGSC(S.gscBytes, S.finished);
     r.log.forEach(l => log(l, "w"));
+    r.data = vcApply(r.data);
     if (window.REOMP) {   // inside the Mod Manager: a save dialog
       const parts = [...S.finished.keys()].sort((a, b) => a - b);
       const where = await REOMP.save(S.gscName, r.data);
@@ -1525,7 +1583,7 @@ window.FORGE = (() => {
     modSec.hidden = !S.gsc;
     const k = kindSel.value, replace = k === "replace";
     meshIn.disabled = replace;
-    const ready = !!S.gsc && S.assign.size > 0;
+    const ready = !!S.gsc && (S.assign.size > 0 || S.vc.size > 0);   // new parts, or only new vertex colours
     let why = "";
     if (!S.gsc) why = "";
     else if (replace) why = S.gamePath ? "Replaces " + S.gamePath + " for every character that uses it." : "Open the mesh from Game meshes (or type its game path below) so the mod knows what it replaces.";
@@ -1535,7 +1593,7 @@ window.FORGE = (() => {
       why = "A new " + KINDS[k].label + " made from " + S.gscName + " (its materials), saved as " + newPath(ref) + ". The character maker lists it once the mod is on." +
         (missing.length ? " Missing: its ." + missing.join(" and .") + " (open the mesh from Game meshes, or drop them)." : "");
     }
-    if (S.gsc && !ready) why += " Assign an FBX mesh to at least one part first.";
+    if (S.gsc && !ready) why += " Assign an FBX mesh to at least one part, or change a vertex colour, first.";
     note.textContent = why;
     $("makeMod").disabled = !ready || (replace ? !S.gamePath : !(S.companions && S.companions.pc_shaders && S.companions.nxg_textures) && !window.REOMP);
     $("importMod").disabled = !S.gsc || replace;
@@ -1573,6 +1631,7 @@ window.FORGE = (() => {
   }
   async function makeMod(asIs) {
     const r = asIs ? { data: S.gscBytes, log: [] } : Core.writeGSC(S.gscBytes, S.finished);
+    r.data = vcApply(r.data);   // the vertex colours you changed
     r.log.forEach(l => log(l, "w"));
     const files = [], actions = [];
     const reg = (path, data) => { files.push([path, data]); actions.push({ typeId: "asset-replacement/register", payload: { path: path.toLowerCase(), srcPath: path } }); };
