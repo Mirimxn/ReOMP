@@ -1113,11 +1113,14 @@ function render() {
   gl.clearColor(0.085, 0.094, 0.11, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
   gl.useProgram(prog);
-  const e = eye();
+  // with a held item the view is the character's (body upright): everything drawn in mesh space goes through the hand's frame
+  const W = S.world || null, tgt = W ? [W[0]*cam.target[0]+W[4]*cam.target[1]+W[8]*cam.target[2]+W[12], W[1]*cam.target[0]+W[5]*cam.target[1]+W[9]*cam.target[2]+W[13], W[2]*cam.target[0]+W[6]*cam.target[1]+W[10]*cam.target[2]+W[14]] : cam.target;
+  const cp0 = Math.cos(cam.pitch), e = [tgt[0] + cam.dist * cp0 * Math.sin(cam.yaw), tgt[1] + cam.dist * Math.sin(cam.pitch), tgt[2] + cam.dist * cp0 * Math.cos(cam.yaw)];
   // the game's x runs the other way from this view's: mirroring it puts the right hand on the right, as in the character maker
-  const mvp = m4mul(m4mul(persp(0.8, w / Math.max(1, h), cam.dist * 0.01, cam.dist * 50), lookAt(e, cam.target, [0, 1, 0])), [-1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+  let mvp = m4mul(m4mul(persp(0.8, w / Math.max(1, h), cam.dist * 0.01, cam.dist * 50), lookAt(e, tgt, [0, 1, 0])), [-1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+  if (W) mvp = m4mul(mvp, W);
   gl.uniformMatrix4fv(U.uMVP, false, mvp);
-  const fwd = norm(sub(cam.target, e));
+  const fwd = norm(sub(tgt, e));
   gl.uniform3fv(U.uL1, norm([-fwd[0] + 0.3, -fwd[1] + 0.6, -fwd[2]]));
   gl.uniform3fv(U.uL2, [0, 1, 0]);
   gl.uniform1i(U.uMode, S.mode);
@@ -1470,8 +1473,20 @@ window.FORGE = (() => {
   const rotX = a => { const c = Math.cos(a), s = Math.sin(a); return [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]; };
   const tr = (x, y, z) => [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1];
   // 75° forward from hanging (developer: 90° was too high, then 15° lower)
-  const armRaise = () => m4mul(m4mul(tr(...SHOULDER_R), rotX(Math.PI * 75 / 180)), tr(-SHOULDER_R[0], -SHOULDER_R[1], -SHOULDER_R[2]));
-  const itemFrame = () => m4mul(m4mul(armRaise(), RIGHT_WEAPON), rotX(Math.PI * 1.5));
+  // the right arm swings forward round the shoulder just far enough that the mesh's long axis (a barrel) lies level
+  const armRaiseBy = a => m4mul(m4mul(tr(...SHOULDER_R), rotX(a)), tr(-SHOULDER_R[0], -SHOULDER_R[1], -SHOULDER_R[2]));
+  const frameBy = a => m4mul(m4mul(armRaiseBy(a), RIGHT_WEAPON), rotX(Math.PI * 1.5));
+  function levelAngle() {
+    let mn = [1e30, 1e30, 1e30], mx = [-1e30, -1e30, -1e30];
+    for (const [, d] of visibleDrawables()) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], d.bmin[k]); mx[k] = Math.max(mx[k], d.bmax[k]); }
+    const ext = mx.map((v, k) => v - mn[k]); const ax = ext.indexOf(Math.max(...ext)); if (!isFinite(ext[ax])) return Math.PI / 2;
+    let best = Math.PI / 2, bestY = 1e9;
+    for (let deg = 0; deg <= 150; deg++) { const F = frameBy(deg * Math.PI / 180); const y = Math.abs(F[ax * 4 + 1]); if (y < bestY - 1e-4) { bestY = y; best = deg * Math.PI / 180; } }
+    return best;
+  }
+  let raiseA = Math.PI / 2;
+  const armRaise = () => armRaiseBy(raiseA);
+  const itemFrame = () => frameBy(raiseA);
   function invRigid(m) { const r = new Array(16).fill(0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r[i * 4 + j] = m[j * 4 + i];
     for (let j = 0; j < 3; j++) r[12 + j] = -(m[12] * r[j] + m[13] * r[4 + j] + m[14] * r[8 + j]); r[15] = 1; return r; }
   const apply4 = (m, x, y, z) => [m[0]*x+m[4]*y+m[8]*z+m[12], m[1]*x+m[5]*y+m[9]*z+m[13], m[2]*x+m[6]*y+m[10]*z+m[14]];
@@ -1479,12 +1494,14 @@ window.FORGE = (() => {
   function syncDummy() { const key = [!!S.gsc, kindSel.value, S.gamePath || S.gscName || "", $("optDummy").checked].join("|"); if (key !== dummyKey) { dummyKey = key; placeDummy(); } }
   async function placeDummy() {
     for (const d of S.dummy || []) freeDrawable(d);
-    S.dummy = null;
+    S.dummy = null; S.world = null;
     const k = dummyKind();
     if (!k || !$("optDummy").checked || !S.gsc) { draw(); return; }
     try {
       const body = await loadMinifig(); if (!body) return;
-      const held = k === KINDS.item, toItem = held ? invRigid(itemFrame()) : null, raise = held ? armRaise() : null;
+      const held = k === KINDS.item; if (held) raiseA = levelAngle();
+      const toItem = held ? invRigid(itemFrame()) : null, raise = held ? armRaise() : null;
+      S.world = held ? itemFrame() : null;
       S.dummy = body.map(p => {
         const nv = p.pos.length / 3, pos = new Float32Array(p.pos.length);
         // the character's right arm and hand (x < 0; the mesh calls that arm "arm_l") swing forward round the shoulder
