@@ -94,7 +94,9 @@
       </div>
       <label class="chk" style="margin-top:6px"><input type="checkbox" id="optDummy" checked> Show the mannequin</label>
       <div class="sub" id="modNote" style="margin-top:6px"></div>
-      <div class="row" style="margin-top:6px"><button class="primary" id="makeMod" disabled>Add to my mods</button></div>
+      <div class="row" style="margin-top:6px"><button class="primary" id="makeMod" disabled>Add to my mods</button>
+        <button id="importMod" disabled title="Add this GSC as it is, without an FBX: renamed with its .pc_shaders and .nxg_textures so they match (old modded meshes often don't)">Import as a new mod</button></div>
+      <ul class="sub" id="gscIssues" style="margin:6px 0 0 16px;padding:0"></ul>
     </div>
     <div class="sec">
       <h2>Files</h2>
@@ -1535,25 +1537,56 @@ window.FORGE = (() => {
     }
     if (S.gsc && !ready) why += " Assign an FBX mesh to at least one part first.";
     note.textContent = why;
-    $("makeMod").disabled = !ready || (replace ? !S.gamePath : !(S.companions && S.companions.pc_shaders && S.companions.nxg_textures));
+    $("makeMod").disabled = !ready || (replace ? !S.gamePath : !(S.companions && S.companions.pc_shaders && S.companions.nxg_textures) && !window.REOMP);
+    $("importMod").disabled = !S.gsc || replace;
+    const ik = [S.gscName, S.companions && Object.keys(S.companions).join()].join("|"); if (ik !== gscIssues.key) { gscIssues.key = ik; gscIssues(); }
     if (!modIn.dataset.touched) modIn.value = slugify((replace ? (S.gscName || "").replace(/(_dx11)?\.gsc$/i, "") : meshIn.value || "new-mesh") + "-forge");
   }
   const stemOf = () => (PF.modelStem(S.gscBytes) || S.gscName.replace(/(_dx11)?\.gsc$/i, "")).toLowerCase();
   const newPath = ref => KINDS[kindSel.value].folder + "/" + fitName(meshIn.value || "new", ref.length).toUpperCase() + "_DX11.GSC";
-  async function makeMod() {
-    const r = Core.writeGSC(S.gscBytes, S.finished);
+  // an old modded GSC: its header names the files it was copied from (a renamed blaster_classic still says
+  // blaster_classic_dx11.nxg_textures), and its companions may name yet another model. Import renames all three to one new
+  // name; companions not opened with it come from the game's files of the model it names.
+  async function companionsFor(ref) {
+    const out = {}, notes = [];
+    for (const e of ["pc_shaders", "nxg_textures"]) {
+      let c = S.companions && S.companions[e];
+      if (c) { const own = (PF.selfPath(c).split("/").pop() || "").replace(/_dx11\.[^.]+$/i, "").toLowerCase();
+        const names = PF.latin(c, 0, Math.min(c.length, 4096)).toLowerCase();
+        if (!names.includes(ref)) notes.push("Its ." + e + " belongs to " + (own || "another model") + ", not " + ref + ": it may not match the mesh.");
+        else if (own && own !== ref) notes.push("Its ." + e + " is named " + own + " but made for " + ref + ": it will be renamed to match.");
+      } else if (window.REOMP) {
+        const hit = (await REOMP.gameFiles(new RegExp("/" + ref + "_dx11\\." + e + "$", "i")))[0];
+        if (hit) { c = await REOMP.readGame(hit); notes.push("No ." + e + " opened: the game's " + hit.path.split("/").pop() + " is used."); }
+      }
+      if (c) out[e] = c; else notes.push("No ." + e + " for " + ref + ": open it with the GSC.");
+    }
+    return { out, notes };
+  }
+  async function gscIssues() {
+    const el = $("gscIssues"); if (!el) return; el.textContent = "";
+    if (!S.gsc) return;
+    const ref = stemOf(), file = (S.gscName || "").replace(/(_dx11)?\.gsc$/i, "").toLowerCase(), list = [];
+    if (file && ref !== file) list.push("Its file is " + file + " but its header names " + ref + "'s files: in the game it would be paired with " + ref + "'s shaders and textures.");
+    list.push(...(await companionsFor(ref)).notes);
+    for (const t of list) { const li = document.createElement("li"); li.textContent = t; el.append(li); }
+  }
+  async function makeMod(asIs) {
+    const r = asIs ? { data: S.gscBytes, log: [] } : Core.writeGSC(S.gscBytes, S.finished);
     r.log.forEach(l => log(l, "w"));
     const files = [], actions = [];
     const reg = (path, data) => { files.push([path, data]); actions.push({ typeId: "asset-replacement/register", payload: { path: path.toLowerCase(), srcPath: path } }); };
     const kind = kindSel.value;
     if (kind === "replace") reg(S.gamePath.toUpperCase(), r.data);
     else {
-      const ref = stemOf(), U = fitName(meshIn.value || "new", ref.length), dir = KINDS[kind].folder;
+      const ref = stemOf(), U = fitName(meshIn.value || (asIs && (S.gscName || "").replace(/(_dx11)?\.gsc$/i, "")) || "new", ref.length), dir = KINDS[kind].folder;
       const id = new Uint8Array(16); crypto.getRandomValues(id);
       const gp = dir + "/" + U.toUpperCase() + "_DX11.GSC";
       reg(gp, PF.retargetHeader(PF.renameInHeader(r.data, ref, U), gp, id));
+      const comp = (await companionsFor(ref)).out;
+      if (!comp.pc_shaders || !comp.nxg_textures) throw new Error("open the GSC with its .pc_shaders and .nxg_textures");
       for (const e of ["pc_shaders", "nxg_textures"]) {
-        let c = S.companions[e];
+        let c = comp[e];
         // the companion names the model it belongs to (a shaders file names its GSC), whatever its own file is called
         c = PF.renameInHeader(c, ref, U);
         const cp = dir + "/" + U.toUpperCase() + "_DX11." + e.toUpperCase();
@@ -1568,7 +1601,8 @@ window.FORGE = (() => {
     if (window.REOMP) { const msg = await REOMP.addToLibrary(mod + ".zip", zip); log(msg, "o"); }
     else { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([zip])); a.download = mod + ".zip"; a.click(); }
   }
-  $("makeMod").onclick = () => makeMod().catch(e => log("Could not make the mod: " + e.message, "e"));
+  $("makeMod").onclick = () => makeMod(false).catch(e => log("Could not make the mod: " + e.message, "e"));
+  $("importMod").onclick = () => { if (kindSel.value === "replace") { log("Choose what it is under Use (hat, item…) to import it as a new mod.", "w"); return; } makeMod(true).catch(e => log("Could not import it: " + e.message, "e")); };
   kindSel.onchange = () => refresh();
   meshIn.oninput = refresh;
   modIn.oninput = () => { modIn.dataset.touched = 1; };

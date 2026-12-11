@@ -40,7 +40,8 @@ public static partial class V1
 
             // Characters: make the entry its own roster slot (not an outfit of the template's character).
             // Same columns OMP's register-custom-character-action sets: 7 Base, 8 CurrentlySelectedOutfit, 10 BaseNameId.
-            if (string.Equals(payload.TableName, "Characters", StringComparison.OrdinalIgnoreCase))
+            // An outfit (OutfitOf) takes these from its character instead, when the row is made.
+            if (string.Equals(payload.TableName, "Characters", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(payload.OutfitOf))
             {
                 overrides.TryAdd("7", $"OMP_{payload.Id}");
                 overrides.TryAdd("8", "true");
@@ -65,6 +66,7 @@ public static partial class V1
                     DryRun = payload.DryRun,
                     PreviewBase = payload.PreviewBase,
                     PreviewKeepHeader = payload.PreviewKeepHeader,
+                    OutfitOf = payload.OutfitOf,
                     PreviewScenePath = string.IsNullOrEmpty(payload.PreviewScene) ? null : System.IO.Path.GetFullPath(System.IO.Path.Combine(modDirPath, payload.PreviewScene)),
                 }
             );

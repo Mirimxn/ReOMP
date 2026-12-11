@@ -71,6 +71,13 @@ public static partial class V1
         [JsonProperty("previewBase")]
         public string? PreviewBase { get; set; }
 
+        /// <summary>
+        /// Characters only: the roster entry (e.g. "Stormtrooper", "Luke_Black" or another mod's "OMP_CLASSICSTORM") this
+        /// character is an outfit of. It then shares that character's roster slot and is picked as one of its outfits,
+        /// instead of getting a slot of its own.
+        /// </summary>
+        public string? OutfitOf { get; set; }
+
         // Serve the preview scene exactly as it is, without renaming its header to the borrowed slot.
         [JsonProperty("previewKeepHeader")]
         public bool PreviewKeepHeader { get; set; } = false;

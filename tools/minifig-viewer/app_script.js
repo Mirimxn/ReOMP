@@ -1104,8 +1104,11 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   const payload={id,tableName:'Characters',templateMatch:templateOf(C),prefabResourcePath:pre.selfPath.toLowerCase(),name,description:desc||name};
   if(icon)payload.icon=icon;
   if(sceneRel){payload.previewScene=sceneRel;const pb=$('expPreview').value.trim();if(pb)payload.previewBase=pb;}
+  // an outfit of another roster entry (v1 0.3.2): shown under that character, as costumes are
+  const outfit=$('expOutfit').value.trim();if(outfit)payload.outfitOf=outfit;
+  const manifestDeps=outfit&&self.MM?MOD_DEPS().map(d=>d.id==='v1'?{...d,minVersion:'0.3.2'}:d):MOD_DEPS();
   const fac=$('expFaction').value;if(fac!=='')payload.columnOverrides={CharacterClass:fac};
-  const manifest={name,version:'1.0.0',description:desc||name,dependencies:MOD_DEPS(),
+  const manifest={name,version:'1.0.0',description:desc||name,dependencies:manifestDeps,
     actions:[...resources.map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}})),{typeId:'v1/register-custom-vehicle-action',payload}]};
   files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
   const zipped=PF.zip(files.map(([n,d])=>[mod+'/'+n,d]));
@@ -1117,6 +1120,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     const at=((e&&e.stack)||'').split('\n').slice(1).map(l=>(/at (?:async )?(?:Object\.)?([\w.$]+) \(/.exec(l)||[])[1]).filter(Boolean).slice(0,3).join(' ← ');
     say('Export failed: '+(e&&e.message||e)+(at?' [in '+at+']':''),true);console.error(e);}
   finally{btnE.disabled=false;}}
+$('expOutfitBase').onclick=()=>{if(CH)$('expOutfit').value=templateOf(CH.C);};
 $('exportBtn').onclick=exportMod;
 const MODE_NOTE={npc:'The mod changes this background character in one area only: a copy of the character under a new name, and the area\'s population file pointed at it while the game unpacks it. Faction, character ID, icon and preview base are not used.',replace:'The mod replaces the base character in the game: same roster slot, name and preview. Faction, character ID, icon and preview base are not used.',
   update:self.MM?'Saves your edits as the next version of the installed mod the character came from: its prefab, preview and textures are replaced, new files are added to its mod.json, and the Mod Manager installs the new version. Name, faction, ID, icon, preview base and mod folder are not used.':'Saves the edits into the mod the character came from: the same prefab and preview files, their textures, and its mod.json with any new files added. Unzip it over that mod folder. Name, faction, ID, icon, preview base and mod folder are not used.'};

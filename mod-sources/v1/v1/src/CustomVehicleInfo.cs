@@ -20,6 +20,7 @@ public static partial class V1
         public string? PreviewScenePath { get; set; }
         public string? PreviewBase { get; set; }
         public bool PreviewKeepHeader { get; set; }
+        public string? OutfitOf { get; set; }
     }
 
     static readonly List<CustomVehicleInfo> _customVehiclesInfo = [];
