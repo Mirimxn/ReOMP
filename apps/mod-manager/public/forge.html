@@ -1469,7 +1469,8 @@ window.FORGE = (() => {
   const SHOULDER_R = [-0.064, 0.257, 0];
   const rotX = a => { const c = Math.cos(a), s = Math.sin(a); return [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]; };
   const tr = (x, y, z) => [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1];
-  const armRaise = () => m4mul(m4mul(tr(...SHOULDER_R), rotX(Math.PI / 2)), tr(-SHOULDER_R[0], -SHOULDER_R[1], -SHOULDER_R[2]));
+  // 60° forward from hanging (90° looked 30° too high)
+  const armRaise = () => m4mul(m4mul(tr(...SHOULDER_R), rotX(Math.PI / 3)), tr(-SHOULDER_R[0], -SHOULDER_R[1], -SHOULDER_R[2]));
   const itemFrame = () => m4mul(m4mul(armRaise(), RIGHT_WEAPON), rotX(Math.PI * 1.5));
   function invRigid(m) { const r = new Array(16).fill(0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r[i * 4 + j] = m[j * 4 + i];
     for (let j = 0; j < 3; j++) r[12 + j] = -(m[12] * r[j] + m[13] * r[4 + j] + m[14] * r[8 + j]); r[15] = 1; return r; }
