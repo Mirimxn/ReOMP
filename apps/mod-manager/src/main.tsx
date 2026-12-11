@@ -1315,7 +1315,7 @@ type Tab = "mods" | "files" | "characters" | "npcs" | "meshes" | "cutscenes" | "
 const TABS: [Tab, string][] = [
   ["mods", "Mods"],
   ["files", "Game files"],
-  ["characters", "Characters"],
+  ["characters", "Bacta Tank"],
   ["npcs", "NPC editor"],
   ["meshes", "Forge"],
   ["cutscenes", "Cutscene editor"],

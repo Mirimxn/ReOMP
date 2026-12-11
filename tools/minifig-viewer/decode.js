@@ -101,3 +101,12 @@ function parseGameTexture(buf){
   return {w:W,h:H,rgba:decodeImage(fmt,u8,off,W,H),fmt};
 }
 if(typeof module!='undefined')module.exports={parseDDS,parseGameTexture,decodeImage};
+// the pictures packed in a model's .nxg_textures: a list of texture names, then one DDS per name. Most are small engine
+// stand-ins (32×32 lightmap dummies, 8×8 colour swatches); an item with its own print carries it here (the empire
+// datapad's 512×512 screen). Returns them largest first.
+function nxgPictures(bytes){const u8=bytes instanceof Uint8Array?bytes:new Uint8Array(bytes);const out=[];
+  for(let o=0;o+128<=u8.length;o++){if(u8[o]!==0x44||u8[o+1]!==0x44||u8[o+2]!==0x53||u8[o+3]!==0x20)continue;
+    try{const r=parseDDS(Uint8Array.prototype.slice.call(u8,o).buffer);out.push({...r,at:o});}catch(e){}}
+  return out.sort((a,b)=>b.w*b.h-a.w*a.h);}
+// the one picture worth showing on a model with no texture of its own named elsewhere (null when it has only stand-ins)
+function nxgPrint(bytes){const p=nxgPictures(bytes)[0];return p&&p.w>=64&&p.h>=64?p:null;}

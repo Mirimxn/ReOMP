@@ -154,7 +154,9 @@
         <button data-m="3" title="diffuse">UV1</button>
         <button data-m="4">UV2</button>
         <button data-m="5">Vertex colour</button>
+        <button data-m="6" title="the print in its .nxg_textures">Texture</button>
       </div>
+      <span id="texNote" class="hint" style="font-size:12px"></span>
       <div class="seg" id="srcs">
         <button data-s="new" class="on">Result</button>
         <button data-s="old">Original</button>
@@ -996,6 +998,7 @@ const FS = `#version 300 es
 precision highp float;
 in vec3 vN; in vec2 vU0; in vec2 vU1; in vec2 vU2; in vec4 vC;
 uniform int uMode; uniform vec3 uCol; uniform float uFocus; uniform vec3 uL1; uniform vec3 uL2; uniform int uWire; uniform float uAlpha;
+uniform sampler2D uTex; uniform int uTexUV;
 out vec4 o;
 vec3 checker(vec2 uv){ vec2 g = floor(uv*8.0); float c = mod(g.x+g.y,2.0); vec3 tint = vec3(fract(uv.x), fract(uv.y), 0.35);
   vec3 base = mix(vec3(0.18), vec3(0.92), c); return mix(base, tint, 0.45); }
@@ -1009,6 +1012,7 @@ void main(){
   else if (uMode==2) c = checker(vU0)*(0.55+0.45*d);
   else if (uMode==3) c = checker(vU1)*(0.55+0.45*d);
   else if (uMode==4) c = checker(vU2)*(0.55+0.45*d);
+  else if (uMode==6) { vec4 t = texture(uTex, uTexUV==1 ? vU1 : vU0); c = mix(uCol, t.rgb, t.a)*d; }
   else c = vC.rgb*(0.6+0.4*d);
   c = mix(c, vec3(0.31,0.64,1.0), uFocus*0.35);
   o = vec4(pow(c, vec3(0.95)), uAlpha);
@@ -1017,11 +1021,11 @@ let prog, U = {};
 if (gl) {
   const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
   prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
-  for (const n of ["uMVP", "uMode", "uCol", "uFocus", "uL1", "uL2", "uWire", "uAlpha"]) U[n] = gl.getUniformLocation(prog, n);
+  for (const n of ["uMVP", "uMode", "uCol", "uFocus", "uL1", "uL2", "uWire", "uAlpha", "uTex", "uTexUV"]) U[n] = gl.getUniformLocation(prog, n);
 }
 function makeDrawable(g) {
   // g: {pos Float32Array, n, uv[3], col, idx Uint32Array}
-  const d = { count: g.idx.length, bmin: [1e30, 1e30, 1e30], bmax: [-1e30, -1e30, -1e30] };
+  const d = { count: g.idx.length, bmin: [1e30, 1e30, 1e30], bmax: [-1e30, -1e30, -1e30], uv1: !!g.uv[1] && g.uv[1].some(x => x !== 0) };
   for (let i = 0; i < g.pos.length; i += 3) for (let k = 0; k < 3; k++) { d.bmin[k] = Math.min(d.bmin[k], g.pos[i + k]); d.bmax[k] = Math.max(d.bmax[k], g.pos[i + k]); }
   if (!gl) return d;
   d.vao = gl.createVertexArray(); gl.bindVertexArray(d.vao);
@@ -1086,6 +1090,20 @@ function* visibleDrawables() {
 }
 let raf = 0;
 function draw() { if (!raf) raf = requestAnimationFrame(render); }
+// the mesh's own print, from its .nxg_textures (the largest picture there that isn't an engine stand-in); grey when none
+let printKey = null, printGl = null;
+function printTex() {
+  const nx = S.companions && S.companions.nxg_textures;
+  if (printGl && printKey === nx) return printGl;
+  printKey = nx; if (!printGl) printGl = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, printGl);
+  let pic = null; try { pic = nx && nxgPrint(nx); } catch (e) { log("Texture: " + e.message, "w"); }
+  if (pic) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, pic.w, pic.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, pic.rgba);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
+  gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  const el = $("texNote"); if (el) el.textContent = pic ? "Its print: " + pic.w + "×" + pic.h + " from the .nxg_textures." : nx ? "No print of its own in the .nxg_textures (only stand-ins)." : "Open its .nxg_textures to see its print.";
+  return printGl;
+}
 function render() {
   raf = 0;
   if (!gl) return;
@@ -1096,15 +1114,17 @@ function render() {
   gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
   gl.useProgram(prog);
   const e = eye();
-  const mvp = m4mul(persp(0.8, w / Math.max(1, h), cam.dist * 0.01, cam.dist * 50), lookAt(e, cam.target, [0, 1, 0]));
+  // the game's x runs the other way from this view's: mirroring it puts the right hand on the right, as in the character maker
+  const mvp = m4mul(m4mul(persp(0.8, w / Math.max(1, h), cam.dist * 0.01, cam.dist * 50), lookAt(e, cam.target, [0, 1, 0])), [-1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
   gl.uniformMatrix4fv(U.uMVP, false, mvp);
   const fwd = norm(sub(cam.target, e));
   gl.uniform3fv(U.uL1, norm([-fwd[0] + 0.3, -fwd[1] + 0.6, -fwd[2]]));
   gl.uniform3fv(U.uL2, [0, 1, 0]);
   gl.uniform1i(U.uMode, S.mode);
   gl.uniform1f(U.uAlpha, 1);
+  if (S.mode === 6) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, printTex()); gl.uniform1i(U.uTex, 0); }
   for (const [key, d, ci] of visibleDrawables()) {
-    gl.uniform1i(U.uWire, 0);
+    gl.uniform1i(U.uWire, 0); gl.uniform1i(U.uTexUV, S.texUV ?? 0);
     gl.uniform3fv(U.uCol, ci >= 0 ? partColor(ci) : [0.95, 0.62, 0.3]);
     gl.uniform1f(U.uFocus, S.focus === key ? 1 : 0);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
@@ -1437,11 +1457,23 @@ window.FORGE = (() => {
     return minifig;
   }
   // a replaced game mesh shows the mannequin where its kind of part sits (a hat on the head, an item in the hand)
+  // (a .gsc of no known kind is taken as an item, a .ghg as a body part: rigid meshes are mostly held, skinned ones worn)
   function dummyKind() {
     if (kindSel.value !== "replace") return KINDS[kindSel.value];
     const n = (S.gamePath || S.gscName || "").toLowerCase();
-    return /\/items\/|lightsaber|blaster/.test(n) ? KINDS.item : /hat|helmet|hair|hood/.test(n) ? KINDS.hat : KINDS.body;
+    return /hat|helmet|hair|hood/.test(n) ? KINDS.hat : /\/items\/|lightsaber|blaster|\.gsc$/.test(n) ? KINDS.item : KINDS.body;
   }
+  // an item sits on the right hand's weapon bone (as the game holds it), turned as the character maker shows it, with the
+  // mannequin's right arm raised to point forward; the mannequin is moved into the item's own space
+  const RIGHT_WEAPON = [0.873,-0.487,0,0, 0.41,0.736,0.539,0, -0.263,-0.471,0.842,0, -0.116,0.164,-0.062,1];
+  const SHOULDER_R = [-0.064, 0.257, 0];
+  const rotX = a => { const c = Math.cos(a), s = Math.sin(a); return [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]; };
+  const tr = (x, y, z) => [1,0,0,0, 0,1,0,0, 0,0,1,0, x,y,z,1];
+  const armRaise = () => m4mul(m4mul(tr(...SHOULDER_R), rotX(Math.PI / 2)), tr(-SHOULDER_R[0], -SHOULDER_R[1], -SHOULDER_R[2]));
+  const itemFrame = () => m4mul(m4mul(armRaise(), RIGHT_WEAPON), rotX(Math.PI * 1.5));
+  function invRigid(m) { const r = new Array(16).fill(0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r[i * 4 + j] = m[j * 4 + i];
+    for (let j = 0; j < 3; j++) r[12 + j] = -(m[12] * r[j] + m[13] * r[4 + j] + m[14] * r[8 + j]); r[15] = 1; return r; }
+  const apply4 = (m, x, y, z) => [m[0]*x+m[4]*y+m[8]*z+m[12], m[1]*x+m[5]*y+m[9]*z+m[13], m[2]*x+m[6]*y+m[10]*z+m[14]];
   let dummyKey = "";
   function syncDummy() { const key = [!!S.gsc, kindSel.value, S.gamePath || S.gscName || "", $("optDummy").checked].join("|"); if (key !== dummyKey) { dummyKey = key; placeDummy(); } }
   async function placeDummy() {
@@ -1451,9 +1483,16 @@ window.FORGE = (() => {
     if (!k || !$("optDummy").checked || !S.gsc) { draw(); return; }
     try {
       const body = await loadMinifig(); if (!body) return;
+      const held = k === KINDS.item, toItem = held ? invRigid(itemFrame()) : null, raise = held ? armRaise() : null;
       S.dummy = body.map(p => {
         const nv = p.pos.length / 3, pos = new Float32Array(p.pos.length);
-        for (let i = 0; i < nv; i++) for (let c = 0; c < 3; c++) pos[i * 3 + c] = p.pos[i * 3 + c] - k.at[c];
+        // the character's right arm and hand (x < 0; the mesh calls that arm "arm_l") swing forward round the shoulder
+        for (let i = 0; i < nv; i++) {
+          let v = [p.pos[i * 3], p.pos[i * 3 + 1], p.pos[i * 3 + 2]];
+          if (held) { if (p.slot === "arm_l" || (p.slot === "hands" && v[0] < 0)) v = apply4(raise, ...v); v = apply4(toItem, ...v); }
+          else v = v.map((c, j) => c - k.at[j]);
+          pos.set(v, i * 3);
+        }
         const g = { pos, uv: [new Float32Array(nv * 2), new Float32Array(nv * 2), new Float32Array(nv * 2)], col: new Float32Array(nv * 4).fill(1), idx: Uint32Array.from(p.idx) };
         g.n = flatNormals(g);
         return makeDrawable(g);

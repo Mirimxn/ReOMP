@@ -1278,10 +1278,19 @@ async function loadItemProps(me){const gen=++propGen;const out=[];if(!CH||!CH.it
           for(const e of pr.edit)if(saved[e.key]){e.surface.color=saved[e.key];e.surface.tinted=true;paintColor(e.surface);}}
         for(const s of [pr.surface,...(pr.mats||[]).map(m=>m.surface)])for(const [kk,ref] of Object.entries(s.refs||{})){
           const t=await tex(ref.path);if(t&&s.maps[kk]&&!s.maps[kk].img)setMap(s,kk,t.img,t.e.path.split('/').pop(),{game:{path:t.e.path}});}
+        // no picture named in the prefab: the model's own print in its .nxg_textures (a clone grenade's, a datapad's screen)
+        if(!pr.surface.maps.color.img){const nx=await companionBytes(custom?ed.custom.name:path,'nxg_textures');const pic=nx&&nxgPrint(nx);
+          if(pic){const c=document.createElement('canvas');c.width=pic.w;c.height=pic.h;c.getContext('2d').putImageData(new ImageData(pic.rgba,pic.w,pic.h),0,0);
+            for(const s of [pr.surface,...(pr.mats||[]).map(m=>m.surface)])if(!s.maps.color.img)setMap(s,'color',c,'own print',{});}}
       }catch(err){console.warn('item',path,err);}}
     if(sc)out.push({item:it.name,saber:it,meshes:[saberBlade()],hand,slot:k,at:[0,0,0],floor:0});
     if(!hand)k++;}
   if(gen===propGen){props=out;fillItemColours();}}
+// a model's companion file: one chosen with it (From file…), else the game's beside the model
+async function companionBytes(name,ext){const stem=name.split('/').pop().replace(/\.[^.]+$/,'').toLowerCase();
+  const own=extraFiles.get(stem+'.'+ext);if(own)return own.data;
+  if(name.includes('/')){const e=findGame(name.replace(/\.[^.]+$/,'.'+ext));if(e)try{return await readGame(e);}catch(err){}}
+  return null;}
 // a lightsaber's blade, as the game's VFX draws it: from the hilt's emitter (y 0.088) to the tip (0.392), a thin rod
 let bladeGeom=null;
 function saberBlade(){if(bladeGeom)return bladeGeom;const N=12,r=0.0075,y0=0.07,y1=0.392;const pos=[],idx=[];
