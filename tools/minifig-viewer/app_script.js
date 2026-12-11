@@ -829,7 +829,8 @@ async function packModel(p,P,tag,dirFrom){const B=p.newModel.bytes,sp=p.newModel
     // not dropped: the files of the game model it was made from, then those of the model it replaces
     for(const g of [dir.toLowerCase()+ref+'_dx11.'+e2,p.origModel.replace(/\.[^./]+$/,'.'+e2)]){if(src)break;const e=findGame(g);if(e){try{src=await readGame(e);}catch(err){}}}
     if(!src){missing.push(e2);continue;}
-    const sref=(PF.selfPath(src).split('/').pop().replace(/_dx11\.[^.]+$/i,'')).toLowerCase();let c=src;if(sref.length===ref.length&&sref===ref)c=PF.renameInHeader(c,ref,U);
+    // the companion names the model it belongs to (a shaders file names its GSC): that name follows the model's new one
+    let c=PF.renameInHeader(src,ref,U);
     files.push([dir+U.toUpperCase()+'_DX11.'+e2.toUpperCase(),PF.retargetHeader(c,dir+U.toUpperCase()+'_DX11.'+e2)]);}
   return {path:(dir+U+'_dx11.'+ext).toLowerCase(),id,files,missing};}
 // NPC editor: the area's scene is patched in place, so the copy's name keeps the base's length: the base with its
@@ -987,6 +988,9 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     const pk=await packModel({newModel:{bytes:ed.custom.bytes,selfPath:ed.custom.selfPath,name:ed.custom.name},origModel:it.model},P,'i'+k,it.model);
     files.push(...pk.files);resources.push(...pk.files.map(f=>f[0]));if(pk.missing.length)say(ed.custom.name+': no .'+pk.missing.join(' or .')+' found for it',true);
     for(const h of PF.itemHandles(CH.C,it))if(h.field=='Model Resource'&&h.path&&h.path.toLowerCase()==it.model.toLowerCase())customSwaps.push({pos:h.pos,path:pk.path,id:pk.id});}
+  // the preview scene shows the items too: their changed models are swapped there by path
+  const itemPathSwaps=[...itemSwaps(),...customSwaps].filter(h=>/\.(gsc|ghg)$/i.test(h.path)).map(h=>{const it=CH.items.find(i=>PF.itemHandles(CH.C,i).some(x=>x.pos==h.pos));return it&&{from:it.model,path:h.path,id:h.id};}).filter(Boolean)
+    .filter((x,i,a)=>a.findIndex(y=>y.from==x.from)==i);
   const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps),floats:saberFloats().concat(itemTintWrites().floats),flags:itemTintWrites().flags};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
@@ -1026,7 +1030,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(!replace)resources.unshift(prefabRel);
   let sceneRel=null;
   let scenePath=null;
-  if(CH.scene&&!npc){const sc=PF.apply(CH.scene.bytes,{...plan,handleSwaps:[],floats:[],flags:[]},{textures:texList});   // item changes hold places in the prefab, not in the preview scene
+  if(CH.scene&&!npc){const sc=PF.apply(CH.scene.bytes,{...plan,handleSwaps:[],floats:[],flags:[],pathSwaps:itemPathSwaps},{textures:texList});   // item changes hold places in the prefab, not in the preview scene
     sceneRel=dir+pname.toUpperCase()+'_CHEAPMINIFIG.SCENE_BAKED';scenePath=sc.selfPath;files.push([sceneRel,sc.data]);}
   // a population character's new files take over the resource ids of the files they replace (PF.apply's idMap)
   {const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');const ids=Object.keys(pre.idMap||{});

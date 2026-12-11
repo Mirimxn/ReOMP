@@ -254,7 +254,10 @@ function retargetHeader(b,newPath,newId){const v=dv(b);const n=v.getUint16(20,fa
   const out=cat([b.slice(0,20),new Uint8Array([sp.length>>8,sp.length&255]),sp,newId||b.slice(22+n,22+n+16),b.slice(22+n+16)]);dv(out).setUint32(0,hdr+sp.length-n,false);return out;}
 const headerId=(b)=>{const n=dv(b).getUint16(20,false);return b.slice(22+n,22+n+16);};
 // the name a model gives its shader and texture-list files ("hat_x.shaders", "hat_x_dx11.nxg_textures" in its header)
-function modelStem(b){const h=dv(b).getUint32(0,false)+4;const t=latin(b,0,Math.min(h,b.length));const m=/([a-z0-9_]+)\.shaders\0/i.exec(t);return m?m[1]:null;}
+// a model's own name, as its header lists its files: "<name>.shaders", else "<name>_dx11.nxg_textures" (an item GSC
+// copied under another file name still lists its source's: or_classic's says blaster_classic_dx11.nxg_textures)
+function modelStem(b){const h=dv(b).getUint32(0,false)+4;const t=latin(b,0,Math.min(h,b.length));const m=/([a-z0-9_]+)\.shaders\0/i.exec(t);if(m)return m[1];
+  const n=/([a-z0-9_]+?)_dx11\.nxg_textures\0/i.exec(t);return n?n[1]:null;}
 // swap every spelling of one name for another of the same length inside a header (names only, so sizes stay)
 function renameInHeader(b,from,to){if(from.length!==to.length)throw new Error('names must keep their length');const out=b.slice();const h=Math.min(dv(b).getUint32(0,false)+4,b.length);
   for(const [f,t] of [[from.toLowerCase(),to.toLowerCase()],[from.toUpperCase(),to.toUpperCase()]])for(const p of findAll(out.subarray(0,h),enc(f)))out.set(enc(t),p);return out;}
@@ -405,6 +408,12 @@ function apply(d0,plan,ctx){
   for(const f of plan.floats||[])f.values.forEach((x,i)=>v.setFloat32(f.pos+4*i,x,true));
   for(const f of plan.flags||[])d[f.pos]=f.value;   // byte switches (an item override's colour_tint_enabled)
   // single handles pointed at another game file (an item's model or shot): the old file's load-list record is copied for it
+  // swaps by path, for a file whose handle places aren't known (an item's model in the preview scene): every handle to
+  // the old path in the file points at the new one
+  for(const sw of plan.pathSwaps||[]){const want=sw.from.toLowerCase();
+    for(const p of findAll(d0,enc(want)).concat(want!==sw.from?findAll(d0,enc(sw.from)):[])){const h=p-25;if(h<0)continue;
+      if(d0[h]!==2||d0[h+1]!==0||d0[h+2]!==0||d0[h+3]!==0||d0[h+4]!==1)continue;
+      const hp=handlePath(d0,h);if(!hp||hp.toLowerCase()!==want||edits.some(e=>e[0]==h))continue;putHandle(h,sw.path,sw.id);}}
   for(const h of plan.handleSwaps||[]){if(edits.some(e=>e[0]==h.pos))continue;const old=handlePath(d0,h.pos);putHandle(h.pos,h.path,h.id);
     if(old&&!modelSwaps.some(m=>m[0]==old&&m[1]==h.path))modelSwaps.push([old,h.path,h.id]);}
   // donors: swap handles for the donor's (same resource ids), and remember their load-list records

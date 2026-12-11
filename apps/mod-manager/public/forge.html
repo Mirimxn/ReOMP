@@ -1554,8 +1554,8 @@ window.FORGE = (() => {
       reg(gp, PF.retargetHeader(PF.renameInHeader(r.data, ref, U), gp, id));
       for (const e of ["pc_shaders", "nxg_textures"]) {
         let c = S.companions[e];
-        const sref = (PF.selfPath(c).split("/").pop().replace(/_dx11\.[^.]+$/i, "")).toLowerCase();
-        if (sref === ref) c = PF.renameInHeader(c, ref, U);
+        // the companion names the model it belongs to (a shaders file names its GSC), whatever its own file is called
+        c = PF.renameInHeader(c, ref, U);
         const cp = dir + "/" + U.toUpperCase() + "_DX11." + e.toUpperCase();
         reg(cp, PF.retargetHeader(c, cp));
       }
