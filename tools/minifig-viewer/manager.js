@@ -41,6 +41,20 @@ window.MM=(()=>{
       const bytes=await readGame(body);
       addStdBody(minifigBody(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)));
       finishScan();
+      // NPC editor: open the background character it sent
+      // (a quest variant can be only changes to its base character: then the base is opened)
+      // a puzzle character is opened from its scene, under its own entity
+      if(typeof NPC!='undefined'&&NPC&&NPC.builtIn&&NPC.scene){const e=findGame(NPC.scene);
+        if(!e)say(NPC.scene+' is not in the game files.',true);
+        else{const bytes=await readGame(e);const roots=sceneCharacters(bytes);const root=pickRoot(roots,NPC.prefab);
+          if(!root)say('No character was found in '+NPC.scene.split('/').pop()+'.',true);
+          else{NPC.root=root;await loadFromGame([e]);
+            say('Opened '+root+' from '+NPC.scene.split('/').pop()+(roots.length>1?' (the scene also has '+roots.filter(r=>r!==root).join(', ')+')':'')+'. Its export changes this character in that scene only.');}}}
+      else if(typeof NPC!='undefined'&&NPC){const tries=[NPC.prefab,...(NPC.alternates||[])];let opened=null;
+        for(const path of tries){const e=findGame(path);if(!e)continue;await loadFromGame([e]);opened=path;
+          if(CH&&parts.some(p=>p.entity))break;}
+        if(!opened)say(tries.join(' or ')+' is not in the game files.',true);
+        else if(opened!==NPC.prefab)say('Opened '+opened.split('/').pop()+': '+NPC.prefab.split('/').pop()+' has no parts of its own.');}
     },
     async read(m){return new Uint8Array(await invoke('assets_read',{path:m.path,source:m.source}));},
     // The Mod Manager's window receives dropped files; on this tab it passes them here with
@@ -53,6 +67,12 @@ window.MM=(()=>{
         try{files.push(new File([await invoke('read_dropped',{path})],name));}
         catch(e){say('Could not read '+name+': '+(e&&e.message||e),true);return;}}
       await dropFiles(files,msg.x,msg.y);
+    },
+    // a plain file (not a mod) where the player picks: true when saved
+    async saveRaw(filename,data){
+      const o=await invoke('save_bytes',data,{headers:{'file-name':filename}});
+      if(!o.ok)throw failure(o);
+      return (o.details||[]).length>0;
     },
     async save(filename,data){
       const o=await invoke('package_bytes',data,{headers:{'file-name':filename,'to-library':dest=='library'?'1':'0'}});
@@ -71,6 +91,8 @@ window.MM=(()=>{
     },
     // the installed version's mod.json, and a new version of the mod made from it with the changed files
     async manifest(id){return invoke('mod_manifest',{id});},
+    // the character names in the game's background-character palette (CHARACTERPALETTEDATA.PRJ)
+    async paletteCharacters(){return invoke('palette_characters');},
     async update(id,zip){
       const o=await invoke('package_update',zip,{headers:{'mod-id':id}});
       if(!o.ok)throw failure(o);
@@ -79,3 +101,13 @@ window.MM=(()=>{
     done(mod){return dest=='library'?'Added '+mod+' to your mods':this.cancelled?'Not saved ('+mod+'.zip)':'Saved '+mod+'.zip';},
   };
 })();
+
+// the characters placed in a scene: the entities whose own model is a minifig-shaped body
+function sceneCharacters(bytes){const C=PF.readCharacter(bytes);
+  return [...new Set(C.renders.filter(r=>r.entity&&/super_(minifig|minifig_customiser|small)_dx11/i.test(r.model.path)&&/\.ghg$/i.test(r.model.path)).map(r=>r.entity))];}
+// the one named most like the prefab it was made from (clonetrooper_quest → AI/CloneTrooper_Quest_new)
+function pickRoot(roots,prefab){const stem=prefab.split('/').pop().replace(/\.prefab(_baked)?$/i,'').toLowerCase();
+  const toks=stem.split(/[_\W]+/).filter(Boolean);let best=null,score=-1;
+  for(const r of roots){const n=r.split('/').pop().toLowerCase();const s=toks.filter(t=>n.includes(t)).length*10-Math.abs(n.length-stem.length)/10;
+    if(s>score){score=s;best=r;}}
+  return best;}

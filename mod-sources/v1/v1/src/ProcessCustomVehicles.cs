@@ -16,20 +16,45 @@ public static partial class V1
 
     static void VehicleDebug(string message)
     {
-        if (_vehicleDebugLog) VehicleLog(message);
+        if (_vehicleDebugLog) QueueVehicleLogLine(message); // file only: these come thousands per area
     }
 
-    static bool _vehicleLogStarted = false;
+    // The log is written by a background thread, so a line costs the game thread only a queue push. With
+    // debugLog on, every file the game opens is logged, thousands per area; opening and closing the file for
+    // each line (as before 0.3.1) stalled streaming and dropped frames in busy areas.
+    static readonly System.Collections.Concurrent.BlockingCollection<string> _vehicleLogQueue = new();
+    static int _vehicleLogWriterStarted;
 
     static void VehicleLog(string message)
     {
         Console.WriteLine($"[custom-vehicles] {message}");
+        QueueVehicleLogLine(message);
+    }
+
+    static void QueueVehicleLogLine(string message)
+    {
         try
         {
-            var line = $"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}";
-            if (_vehicleLogStarted) File.AppendAllText(_vehicleLogPath, line);
-            else File.WriteAllText(_vehicleLogPath, line); // new log every game session
-            _vehicleLogStarted = true;
+            if (System.Threading.Interlocked.Exchange(ref _vehicleLogWriterStarted, 1) == 0)
+            {
+                var thread = new System.Threading.Thread(WriteVehicleLog) { IsBackground = true, Name = "omp-custom-vehicles-log" };
+                thread.Start();
+            }
+            _vehicleLogQueue.Add($"[{DateTime.Now:HH:mm:ss}] {message}");
+        }
+        catch { }
+    }
+
+    static void WriteVehicleLog()
+    {
+        try
+        {
+            using var writer = new StreamWriter(_vehicleLogPath, append: false); // new log every game session
+            foreach (var line in _vehicleLogQueue.GetConsumingEnumerable())
+            {
+                writer.WriteLine(line);
+                if (_vehicleLogQueue.Count == 0) writer.Flush();
+            }
         }
         catch { }
     }

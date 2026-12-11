@@ -6,9 +6,14 @@
     <title>ReOMP Mod Manager</title>
     <style>
       :root { color-scheme: light dark; font-family: system-ui, sans-serif; font-size: 15px; }
+      /* no scroll anchoring: a mod moving up to the active ones when switched on must not drag the page with it */
+      html, body { overflow-anchor: none; }
       body { margin: 0; }
       .app { padding: 1.25rem 1.5rem; min-height: 100vh; box-sizing: border-box; position: relative; }
-      header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+      /* the bar with the title, tabs and buttons stays at the top while the page scrolls */
+      header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem;
+               position: sticky; top: 0; z-index: 5; margin: -1.25rem -1.5rem 0; padding: 0.9rem 1.5rem;
+               background: Canvas; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
       h1 { margin: 0; font-size: 1.5rem; }
       h2 { font-size: 1.05rem; margin-top: 1.5rem; }
       button, select { font: inherit; padding: 0.35rem 0.75rem; border-radius: 6px; }
@@ -33,11 +38,39 @@
                 padding: 0.7rem 0.4rem; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
       .target .toggle { display: flex; align-items: center; gap: 0.6rem; font-weight: 600; }
       .target-state { opacity: 0.7; font-size: 0.9em; }
-      .tabs { display: flex; gap: 0.25rem; margin-right: auto; margin-left: 1.5rem; }
+      .tabs { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-right: auto; margin-left: 1.5rem; }
       .tabs button { border: 1px solid transparent; background: none; }
       .tabs button.active { border-color: currentColor; font-weight: 600; }
       .characters { display: flex; flex-direction: column; gap: 0.5rem; }
+      .npcs .asset-bar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.5rem; }
+      .npc-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr)); gap: 0.75rem; }
+      .npc { display: flex; gap: 0.75rem; padding: 0.6rem; border: 1px solid color-mix(in srgb, currentColor 15%, transparent); border-radius: 6px; }
+      .npc-cells { display: flex; flex-direction: column; gap: 0.25rem; }
+      .atlas-cell { margin: 0; text-align: center; font-size: 0.75rem; }
+      .atlas-cell canvas { width: 96px; height: 96px; image-rendering: pixelated; display: block; background: #888; }
+      .npc dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 0.6rem; font-size: 0.9rem; min-width: 0; }
+      .npc dt { opacity: 0.7; }
+      .far-views { display: flex; gap: 0.25rem; }
+      .maker-wrap { position: relative; }
+      .atlas-problem { display: block; color: #f0a44b; font-size: 0.7rem; max-width: 180px; white-space: normal; }
+      .far-preview[data-problem] { outline: 1px solid #f0a44b; }
+      /* the front view stacked on the rear one in the bottom right corner, clear of the character maker's menus */
+      .far-corner { position: absolute; bottom: 12px; right: 12px; z-index: 2; pointer-events: none; display: flex; flex-direction: column; gap: 6px; }
+      .far-corner .far-preview { width: 96px; height: 144px; opacity: 0.95; box-shadow: 0 2px 8px #0008; }
+      .far-preview { width: 72px; height: 108px; background: #555; border-radius: 4px; }
+      .far-look { border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 8px; padding: 0.75rem; margin: 0.5rem 0 1rem; }
+      .far-look-body { display: flex; gap: 1rem; flex-wrap: wrap; }
+      .atlas-pick { position: relative; width: 384px; }
+      .atlas-pick canvas { width: 384px; height: auto; cursor: crosshair; image-rendering: pixelated; display: block; }
+      .atlas-mark { position: absolute; width: 12.5%; height: 10%; outline: 3px solid #f59e0b; pointer-events: none; box-sizing: border-box; }
+      .far-look-side { display: flex; flex-direction: column; gap: 0.5rem; min-width: 14rem; }
+      .file-pick { cursor: pointer; text-decoration: underline; }
+      .npc-actions { display: flex; gap: 0.5rem; align-items: center; white-space: normal !important; }
+      .badge { font-size: 0.75rem; padding: 0.1rem 0.4rem; border-radius: 999px; background: color-mix(in srgb, #3b82f6 25%, transparent); }
+      .npc-banner { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+      .npc dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .characters .asset-bar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+      iframe.tool-page { width: 100%; height: calc(100vh - 9rem); border: 1px solid #8884; border-radius: 6px; background: #14161a; }
       iframe.character-maker { width: 100%; height: calc(100vh - 9rem); border: 1px solid #8884; border-radius: 6px; background: #eef0f2; }
       .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 0.75rem 0; }
       .search { flex: 1; min-width: 16rem; font: inherit; padding: 0.35rem 0.6rem; border-radius: 6px; }

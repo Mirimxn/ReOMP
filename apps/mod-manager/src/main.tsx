@@ -6,7 +6,9 @@ type Unlisten = () => void;
 declare global {
   interface Window {
     __TAURI__: {
-      core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> };
+      core: {
+        invoke<T>(command: string, args?: Record<string, unknown> | ArrayBuffer, options?: { headers: Record<string, string> }): Promise<T>;
+      };
       event: { listen<T>(event: string, handler: (event: { payload: T }) => void): Promise<Unlisten> };
     };
   }
@@ -422,13 +424,32 @@ function DraftPanel({
 
 /// Sends a message to the character maker page, if the Characters tab shows it.
 function toCharacterMaker(message: object) {
-  document.querySelector<HTMLIFrameElement>("iframe.character-maker")?.contentWindow?.postMessage(message, "*");
+  document.querySelector<HTMLIFrameElement>("iframe.character-maker, iframe.tool-page")?.contentWindow?.postMessage(message, "*");
 }
 
 /// The character maker (tools/minifig-viewer, built into public/character-maker.html).
 /// It reads the game through the same index as the Game files tab, so that is opened
 /// first, and its finished mods go through the normal import.
-function Characters({ targets }: { targets: TargetView[] }) {
+/// What the character maker needs to export a background character for one area (NPC editor stage 2).
+type NpcEdit = {
+  prefab: string;
+  /// prefabs to open instead when the first shows no parts
+  alternates: string[];
+  /// a puzzle character: the character maker opens it from its scene and its export changes that scene
+  builtIn: boolean;
+  scene: string;
+  area: string;
+  uid: number;
+  alias: string;
+  closeUpHandle: string;
+  /// bytes before the handle in closeUpHandle (4: a population entry's UID; 0: a placed character)
+  prefix: number;
+  palette: string | null;
+  /// its far-away figure, shown in the corners of the character maker
+  far: { head: string | null; body: string | null; atlas: string; cell: number } | null;
+};
+
+function Characters({ targets, npc, onLeaveNpc }: { targets: TargetView[]; npc: NpcEdit | null; onLeaveNpc: () => void }) {
   const available = targets.filter((t) => t.path);
   const [kind, setKind] = useState(available[0]?.kind ?? "steam");
   const [opened, setOpened] = useState<string | null>(null);
@@ -488,8 +509,625 @@ function Characters({ targets }: { targets: TargetView[] }) {
         </button>
         <span className="hint">Drop textures or models onto the page. Dropped onto a part of the body, they go to that part.</span>
       </div>
+      {npc && (
+        <p className="hint npc-banner">
+          Editing <b>{npc.alias}</b> for {npc.area}: the export changes this background character in that area only.{" "}
+          <button onClick={onLeaveNpc}>Edit other characters instead</button>
+        </p>
+      )}
       {error && <p className="problem">{error}</p>}
-      {opened && <iframe key={opened} className="character-maker" src="character-maker.html" title="Character maker" />}
+      {opened && (
+        <div className="maker-wrap">
+          <iframe
+            key={`${opened}-${npc ? npc.scene + npc.uid : ""}`}
+            className="character-maker"
+            src={npc ? `character-maker.html#npc=${encodeURIComponent(JSON.stringify(npc))}` : "character-maker.html"}
+            title="Character maker"
+          />
+          {npc?.far && (
+            <div className="far-corner" title="Far away, from the front and from behind (the game's far-away figure)">
+              <FarView {...npc.far} turn={30} />
+              <FarView {...npc.far} turn={210} />
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+type NpcArea = { path: string; name: string };
+type NpcView = {
+  uid: number;
+  standing: boolean;
+  placed: boolean;
+  prefix: number;
+  modded: boolean;
+  scene: string;
+  closeUpHandle: string;
+  /// a quest or puzzle character the scene builds in: its close up can be looked at, not exported for this area
+  builtIn: boolean;
+  alternates: string[];
+  alias: string | null;
+  lightweight: string | null;
+  head: string | null;
+  body: string | null;
+  palette: string | null;
+  atlases: [string, number][];
+};
+
+const fileName = (p: string | null) => (p ? p.split("/").pop()!.replace(/\.prefab(_baked)?$/i, "") : "—");
+
+/// The far-away look: the agent type's cell of the atlas picture, drawn from the game's texture.
+function AtlasCell({ atlas, cell }: { atlas: string; cell: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    setProblem(null);
+    invoke<ArrayBuffer>("npc_cell", { atlas, cell })
+      .then((rgba) => {
+        const canvas = ref.current;
+        if (!live || !canvas) return;
+        const image = new ImageData(new Uint8ClampedArray(rgba), 128, 128);
+        canvas.getContext("2d")!.putImageData(image, 0, 0);
+      })
+      .catch((e) => live && setProblem(String(e)));
+    return () => {
+      live = false;
+    };
+  }, [atlas, cell]);
+  // the reason shows under the cell, so a picture the manager cannot read is told apart from a grey one
+  const picture = fileName(atlas).replace(/_dx11\.texture$/i, "");
+  return (
+    <figure className="atlas-cell" title={problem ?? `${picture}, cell ${cell}`}>
+      <canvas ref={ref} width={128} height={128} />
+      <figcaption>
+        {picture} #{cell}
+        {problem && <span className="atlas-problem">{problem}</span>}
+      </figcaption>
+    </figure>
+  );
+}
+
+/// A far-away ("bulk") model: positions (half floats), the atlas UV (the last pair of variable 5) and triangles.
+type BulkModel = { pos: Float32Array; uv: Float32Array; idx: Uint16Array };
+
+function half(h: number) {
+  const s = h & 0x8000 ? -1 : 1;
+  const e = (h >> 10) & 31;
+  const f = h & 1023;
+  return e === 0 ? s * f * 2 ** -24 : e === 31 ? s * Infinity : s * (1 + f / 1024) * 2 ** (e - 15);
+}
+
+/// Reads a bulk `.model`: vertex lists ("DXTV" with a big-endian count before and a list of (variable, type,
+/// offset) after), then a big-endian index count, the value 2, and 16-bit indices.
+function readBulkModel(bytes: ArrayBuffer): BulkModel {
+  const d = new Uint8Array(bytes);
+  const v = new DataView(bytes);
+  const size: Record<number, number> = { 2: 8, 5: 4, 6: 8, 8: 4, 9: 4 };
+  let p = 0;
+  let count = 0;
+  let pos: Float32Array | null = null;
+  let uv: Float32Array | null = null;
+  for (;;) {
+    let i = -1;
+    for (let k = p; k < d.length - 4; k++) if (d[k] === 0x44 && d[k + 1] === 0x58 && d[k + 2] === 0x54 && d[k + 3] === 0x56) { i = k; break; }
+    if (i < 0) break;
+    const n = v.getUint32(i - 4);
+    const nd = v.getUint32(i + 8);
+    const defs: [number, number, number][] = [];
+    for (let k = 0; k < nd; k++) defs.push([d[i + 12 + 3 * k], d[i + 13 + 3 * k], d[i + 14 + 3 * k]]);
+    const stride = Math.max(...defs.map(([, t, o]) => o + (size[t] ?? 4)));
+    const start = i + 12 + 3 * nd + 6;
+    count = n;
+    for (const [vr, t, o] of defs) {
+      if (vr === 0) {
+        pos = new Float32Array(n * 3);
+        for (let j = 0; j < n; j++) for (let c = 0; c < 3; c++) pos[j * 3 + c] = half(v.getUint16(start + j * stride + o + 2 * c, true));
+      }
+      if (vr === 5) {
+        // the atlas UV: the only pair (half2), or the second pair (half4)
+        const at = t === 6 ? 4 : 0;
+        uv = new Float32Array(n * 2);
+        for (let j = 0; j < n; j++) for (let c = 0; c < 2; c++) uv[j * 2 + c] = half(v.getUint16(start + j * stride + o + at + 2 * c, true));
+      }
+    }
+    p = start + n * stride;
+  }
+  if (!pos || !uv) throw new Error("not a far-away model");
+  for (let q = p; q < d.length - 8; q++) {
+    const n = v.getUint32(q);
+    if (v.getUint32(q + 4) !== 2 || n < 3 || n % 3 !== 0 || q + 8 + 2 * n > d.length) continue;
+    const idx = new Uint16Array(n);
+    let ok = true;
+    for (let k = 0; k < n && ok; k++) {
+      idx[k] = v.getUint16(q + 8 + 2 * k, true);
+      ok = idx[k] < count;
+    }
+    if (ok) return { pos, uv, idx };
+  }
+  throw new Error("the far-away model has no triangles");
+}
+
+const latin1 = (b: ArrayBuffer) => Array.from(new Uint8Array(b), (c) => String.fromCharCode(c)).join("");
+
+/// The model a far-away prefab draws: a body's standing frame, or a head's own model.
+async function bulkModelOf(prefab: string): Promise<BulkModel> {
+  const text = latin1(await invoke<ArrayBuffer>("npc_file", { path: prefab }));
+  const all = [...text.matchAll(/chars\/population\/bulk\/[a-z0-9_\/]+\.model/gi)].map((m) => m[0].toLowerCase());
+  const model = all.find((m) => /idleframes\/stand_[a-z]+\.model$/.test(m)) ?? all.find((m) => !/_lod\d/.test(m));
+  if (!model) throw new Error("no model in " + prefab);
+  return readBulkModel(await invoke<ArrayBuffer>("npc_file", { path: model.replace(/\.model$/, "_dx11.model") }));
+}
+
+/// Small front and rear views of the far-away figure, turned 30° about the vertical axis: body and head models
+/// textured with the cell, drawn in software.
+function FarPreview(props: { head: string | null; body: string | null; atlas: string; cell: number }) {
+  return (
+    <div className="far-views">
+      <FarView {...props} turn={30} />
+      <FarView {...props} turn={210} />
+    </div>
+  );
+}
+
+function FarView({ head, body, atlas, cell, turn }: { head: string | null; body: string | null; atlas: string; cell: number; turn: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      if (!body) return;
+      const [b, h, tex] = await Promise.all([
+        bulkModelOf(body),
+        head ? bulkModelOf(head).catch(() => null) : Promise.resolve(null),
+        // without its picture the figure is still drawn, in plain grey
+        invoke<ArrayBuffer>("npc_cell", { atlas, cell })
+          .then((x) => new Uint8Array(x))
+          .catch((e) => {
+            if (live) setProblem("Far-away picture: " + String(e));
+            return null;
+          }),
+      ]);
+      const canvas = ref.current;
+      if (!live || !canvas) return;
+      const W = canvas.width;
+      const H = canvas.height;
+      const img = new ImageData(W, H);
+      const z = new Float32Array(W * H).fill(-1e9);
+      const scale = H / 0.48;
+      const a = (turn * Math.PI) / 180;
+      const [cs, sn] = [Math.cos(a), Math.sin(a)];
+      const draw = (m: BulkModel, lift: number) => {
+        // seen from the front (-z) with the figure turned about the vertical axis
+        const X = (j: number) => W / 2 - (m.pos[j * 3] * cs + m.pos[j * 3 + 2] * sn) * scale;
+        const Y = (j: number) => H * 0.98 - (m.pos[j * 3 + 1] + lift) * scale;
+        const Z = (j: number) => -(m.pos[j * 3 + 2] * cs - m.pos[j * 3] * sn);
+        for (let t = 0; t < m.idx.length; t += 3) {
+          const [a, bb, c] = [m.idx[t], m.idx[t + 1], m.idx[t + 2]];
+          const xs = [X(a), X(bb), X(c)];
+          const ys = [Y(a), Y(bb), Y(c)];
+          const den = (ys[1] - ys[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (ys[0] - ys[2]);
+          if (Math.abs(den) < 1e-9) continue;
+          const x0 = Math.max(0, Math.floor(Math.min(...xs)));
+          const x1 = Math.min(W - 1, Math.ceil(Math.max(...xs)));
+          const y0 = Math.max(0, Math.floor(Math.min(...ys)));
+          const y1 = Math.min(H - 1, Math.ceil(Math.max(...ys)));
+          for (let py = y0; py <= y1; py++)
+            for (let px = x0; px <= x1; px++) {
+              const l0 = ((ys[1] - ys[2]) * (px - xs[2]) + (xs[2] - xs[1]) * (py - ys[2])) / den;
+              const l1 = ((ys[2] - ys[0]) * (px - xs[2]) + (xs[0] - xs[2]) * (py - ys[2])) / den;
+              const l2 = 1 - l0 - l1;
+              if (l0 < 0 || l1 < 0 || l2 < 0) continue;
+              const zv = l0 * Z(a) + l1 * Z(bb) + l2 * Z(c);
+              if (zv < z[py * W + px]) continue;
+              z[py * W + px] = zv;
+              const u = l0 * m.uv[a * 2] + l1 * m.uv[bb * 2] + l2 * m.uv[c * 2];
+              const vv = l0 * m.uv[a * 2 + 1] + l1 * m.uv[bb * 2 + 1] + l2 * m.uv[c * 2 + 1];
+              const tx = Math.min(127, Math.max(0, Math.floor(u * 128)));
+              const ty = Math.min(127, Math.max(0, Math.floor(vv * 128)));
+              const s = (ty * 128 + tx) * 4;
+              const o = (py * W + px) * 4;
+              img.data[o] = tex ? tex[s] : 176;
+              img.data[o + 1] = tex ? tex[s + 1] : 176;
+              img.data[o + 2] = tex ? tex[s + 2] : 176;
+              img.data[o + 3] = 255;
+            }
+        }
+      };
+      draw(b, 0);
+      // a head model's origin is its neck: it goes on the body's top (taken from its middle, so raised arms
+      // don't count) for minifigs, small figures and droids alike; long hair hangs below the origin
+      if (h) {
+        let half = 0;
+        for (let j = 0; j < b.pos.length; j += 3) half = Math.max(half, Math.abs(b.pos[j]));
+        let top = -Infinity;
+        for (let j = 0; j < b.pos.length; j += 3) if (Math.abs(b.pos[j]) <= half * 0.5) top = Math.max(top, b.pos[j + 1]);
+        draw(h, top);
+      }
+      canvas.getContext("2d")!.putImageData(img, 0, 0);
+    })().catch((e) => live && setProblem(String(e)));
+    return () => {
+      live = false;
+    };
+  }, [head, body, atlas, cell, turn]);
+  return (
+    <canvas
+      data-problem={problem ? "1" : undefined}
+      ref={ref}
+      className="far-preview"
+      width={96}
+      height={144}
+      title={problem ?? (turn < 180 ? "Far away, from the front" : "Far away, from behind")}
+    />
+  );
+}
+
+/// Pick another cell of the same atlas picture, and/or paint your own 128 x 128 picture into the cell; the
+/// result is a mod added to the library.
+function FarLookEditor({ npc, area, onClose }: { npc: NpcView; area: string; onClose: () => void }) {
+  const [atlas, current] = npc.atlases[0];
+  const [cell, setCell] = useState(current);
+  const [image, setImage] = useState<Uint8Array | null>(null);
+  const [modId, setModId] = useState(
+    `${(npc.alias ?? "npc").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-far`.replace(/^-+/, ""),
+  );
+  const [note, setNote] = useState<string | null>(null);
+  const ref = useRef<HTMLCanvasElement>(null);
+  // the picture's size: cells are always 128 pixels, so a 512-wide picture has 4 columns
+  const [size, setSize] = useState<[number, number]>([1024, 1280]);
+  useEffect(() => {
+    invoke<ArrayBuffer>("npc_atlas", { atlas })
+      .then((bytes) => {
+        const canvas = ref.current;
+        if (!canvas) return;
+        const head = new DataView(bytes);
+        const [w, h] = [head.getUint32(0, true), head.getUint32(4, true)];
+        canvas.width = w;
+        canvas.height = h;
+        setSize([w, h]);
+        canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(bytes, 8), w, h), 0, 0);
+      })
+      .catch((e) => setNote(String(e)));
+  }, [atlas]);
+  const pick = (e: { currentTarget: HTMLCanvasElement; clientX: number; clientY: number }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const [cols, rows] = [size[0] / 128, size[1] / 128];
+    const x = Math.floor(((e.clientX - r.left) / r.width) * cols);
+    const y = Math.floor(((e.clientY - r.top) / r.height) * rows);
+    setCell(Math.max(0, Math.min(cols * rows - 1, y * cols + x)));
+  };
+  const load = async (f: File) => {
+    const bitmap = await createImageBitmap(f);
+    if (bitmap.width !== 128 || bitmap.height !== 128) {
+      setNote(`The picture must be 128 x 128 pixels, the size of a cell (this one is ${bitmap.width} x ${bitmap.height}).`);
+      return;
+    }
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const g = c.getContext("2d")!;
+    g.drawImage(bitmap, 0, 0);
+    setImage(new Uint8Array(g.getImageData(0, 0, 128, 128).data.buffer));
+    setNote(null);
+  };
+  const save = async () => {
+    try {
+      const zip = await invoke<ArrayBuffer>("npc_far_mod", {
+        look: {
+          modId,
+          name: "",
+          area,
+          character: npc.alias ?? "character",
+          palette: npc.palette ?? "",
+          atlas,
+          currentCell: current,
+          cell,
+          image: image ? Array.from(image) : null,
+        },
+      });
+      const o = await window.__TAURI__.core.invoke<{ ok: boolean; title?: string; details?: string[] }>("package_bytes", zip, {
+        headers: { "file-name": `${modId}.zip`, "to-library": "1" },
+      });
+      setNote(o.ok ? `Added ${modId} to your mods. Enable it in the Mods tab.` : (o.title ?? "Couldn't add the mod"));
+    } catch (e) {
+      setNote(String(e));
+    }
+  };
+  // to paint outside: the chosen cell as a 128 x 128 PNG, and a UV template of the far-away head and body
+  const savePng = async (c: HTMLCanvasElement, name: string) => {
+    const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
+    if (!blob) return setNote("Couldn't make the picture.");
+    const o = await window.__TAURI__.core.invoke<{ ok: boolean; title?: string; details?: string[] }>(
+      "save_bytes",
+      await blob.arrayBuffer(),
+      { headers: { "file-name": name } },
+    );
+    setNote(o.ok ? (o.details ?? []).join(" ") || null : (o.title ?? "Couldn't save the picture"));
+  };
+  const stem = fileName(atlas).replace(/(_dx11)?\.texture$/i, "");
+  const downloadCell = async () => {
+    try {
+      const rgba = new Uint8ClampedArray(await invoke<ArrayBuffer>("npc_cell", { atlas, cell }));
+      const c = document.createElement("canvas");
+      c.width = c.height = 128;
+      c.getContext("2d")!.putImageData(new ImageData(rgba, 128, 128), 0, 0);
+      await savePng(c, `${stem}_cell${cell}.png`);
+    } catch (e) {
+      setNote(String(e));
+    }
+  };
+  const downloadTemplate = async () => {
+    try {
+      // 4 times the cell's size so the lines stay readable; scale it to 128 x 128 over the picture
+      const S = 512;
+      const c = document.createElement("canvas");
+      c.width = c.height = S;
+      const g = c.getContext("2d")!;
+      g.lineWidth = 1;
+      const parts: [string | null, string][] = [
+        [npc.body, "rgba(255,255,255,0.9)"],
+        [npc.head, "rgba(255,200,0,0.9)"],
+      ];
+      let drawn = 0;
+      for (const [prefab, colour] of parts) {
+        if (!prefab) continue;
+        const m = await bulkModelOf(prefab);
+        g.strokeStyle = colour;
+        g.beginPath();
+        for (let t = 0; t + 2 < m.idx.length; t += 3) {
+          const v = [m.idx[t], m.idx[t + 1], m.idx[t + 2]].map((i) => [m.uv[i * 2] * S, m.uv[i * 2 + 1] * S]);
+          g.moveTo(v[0][0], v[0][1]);
+          g.lineTo(v[1][0], v[1][1]);
+          g.lineTo(v[2][0], v[2][1]);
+          g.closePath();
+        }
+        g.stroke();
+        drawn++;
+      }
+      if (!drawn) return setNote("This character has no far-away models to draw.");
+      await savePng(c, `${stem}_cell${cell}_uv_template.png`);
+    } catch (e) {
+      setNote(String(e));
+    }
+  };
+  const [cols, rows] = [Math.max(1, size[0] / 128), Math.max(1, size[1] / 128)];
+  const col = cell % cols;
+  const row = Math.floor(cell / cols);
+  return (
+    <div className="far-look">
+      <h3>Far-away look of {npc.alias}</h3>
+      <p className="hint">
+        Click a cell of {fileName(atlas).replace(/_dx11\.texture$/i, "")} (the picture the area loads) to use it, and/or
+        choose a 128 x 128 picture to paint into the chosen cell. Cells of other pictures would show pink, so only this
+        picture's cells are offered. Its palette ({npc.palette}) keeps its other colours.
+      </p>
+      <div className="far-look-body">
+        <div className="atlas-pick">
+          <canvas ref={ref} width={1024} height={1280} onClick={pick} />
+          <span
+            className="atlas-mark"
+            style={{ left: `${(col * 100) / cols}%`, top: `${(row * 100) / rows}%`, width: `${100 / cols}%`, height: `${100 / rows}%` }}
+          />
+        </div>
+        <div className="far-look-side">
+          <p>
+            Cell {cell}
+            {cell !== current ? ` (was ${current})` : " (its own)"}
+          </p>
+          <label className="file-pick">
+            Picture for the cell…
+            <input type="file" accept="image/png,image/jpeg,image/bmp" hidden onChange={(e) => e.target.files?.[0] && load(e.target.files[0])} />
+          </label>
+          {image && <p className="hint">Your picture goes into cell {cell}.</p>}
+          <button onClick={downloadCell} title="The chosen cell as a 128 x 128 PNG, to paint over">
+            Download cell {cell} (PNG)
+          </button>
+          <button
+            onClick={downloadTemplate}
+            title="Lines of the far-away body (white) and head (yellow) on the cell, 512 x 512 on a clear background: lay it over the cell picture at 4 times its size, or shrink it to 128 x 128"
+          >
+            Download UV template
+          </button>
+          <input value={modId} onChange={(e) => setModId(e.target.value)} aria-label="Mod folder name" />
+          <button className="primary" onClick={save} disabled={cell === current && !image}>
+            Make the mod
+          </button>
+          <button onClick={onClose}>Close</button>
+          {note && <p className="hint">{note}</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/// NPC editor, stage 1 (plans/npc-editor.md): pick an area and see its background characters as the game
+/// defines them. Editing comes in the next stages.
+function NpcEditor({
+  targets,
+  installed,
+  onEditCloseUp,
+}: {
+  targets: TargetView[];
+  /// changes whenever the set of active mods changes, so the area is read again as installed
+  installed: string;
+  onEditCloseUp: (n: NpcEdit) => void;
+}) {
+  const available = targets.filter((t) => t.path);
+  const [kind, setKind] = useState(available[0]?.kind ?? "steam");
+  const [areas, setAreas] = useState<NpcArea[] | null>(null);
+  const [area, setArea] = useState("");
+  const [filter, setFilter] = useState("");
+  const [npcs, setNpcs] = useState<NpcView[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [looking, setLooking] = useState<NpcView | null>(null);
+  const [reads, setReads] = useState(0);
+
+  const open = (k: string) => {
+    setBusy(true);
+    setError(null);
+    setAreas(null);
+    setNpcs(null);
+    invoke<AssetSummary>("assets_open", { kind: k })
+      .then(() => invoke<NpcArea[]>("npc_areas"))
+      .then(setAreas)
+      .then(() => setReads((n) => n + 1))
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(false));
+  };
+  useEffect(() => {
+    if (available.length > 0) open(kind);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!area) return;
+    setBusy(true);
+    setError(null);
+    setNpcs(null);
+    invoke<NpcView[]>("npc_area", { path: area })
+      .then(setNpcs)
+      .catch((e) => setError(String(e)))
+      .finally(() => setBusy(false));
+  }, [area, reads, installed]);
+
+  if (available.length === 0) {
+    return (
+      <section>
+        <h2>NPC editor</h2>
+        <p className="hint">Choose your game folder in the Mods tab first. The NPC editor reads the areas and their characters from it.</p>
+      </section>
+    );
+  }
+  const shown = (npcs ?? []).filter((n) => {
+    const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const text = [n.alias, n.lightweight, n.head, n.palette].join(" ").toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+  return (
+    <section className="npcs">
+      <div className="asset-bar">
+        {available.length > 1 && (
+          <select value={kind} onChange={(e) => setKind(e.target.value as TargetView["kind"])} aria-label="Game">
+            {available.map((t) => (
+              <option key={t.kind} value={t.kind}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        )}
+        <select value={area} onChange={(e) => setArea(e.target.value)} disabled={!areas} aria-label="Area">
+          <option value="">{areas ? `Choose an area (${areas.length})` : "Reading the game files…"}</option>
+          {areas?.map((a) => (
+            <option key={a.path} value={a.path} title={a.path}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+        <input
+          className="search"
+          type="search"
+          placeholder="Filter characters"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+        <button disabled={busy} onClick={() => open(kind)}>
+          Reload game files
+        </button>
+      </div>
+      {error && <p className="problem">{error}</p>}
+      {busy && <p className="hint">Reading…</p>}
+      {looking && (
+        <FarLookEditor
+          npc={looking}
+          area={areas?.find((a) => a.path === area)?.name ?? ""}
+          onClose={() => setLooking(null)}
+        />
+      )}
+      {npcs && (
+        <>
+          <p className="hint">
+            {npcs.filter((n) => !n.standing).length} kinds of walking character,{" "}
+            {npcs.filter((n) => n.standing && !n.placed).length} standing ones and{" "}
+            {npcs.filter((n) => n.placed).length} puzzle and quest characters in this area, as the game sees them with
+            your installed mods. Close up they use the character file; far away, the head file on a plain body, coloured from
+            the cell of the atlas picture shown.
+          </p>
+          {(["walking", "standing", "placed"] as const).map((group) => (
+            <div key={group}>
+              <h3>
+                {group === "walking"
+                  ? "Walking characters"
+                  : group === "standing"
+                    ? "Standing characters (rumours and incidental talkers)"
+                    : "Puzzle and quest characters (placed by the area's other scenes)"}
+              </h3>
+          <ul className="npc-list">
+            {shown.filter((n) => (n.placed ? "placed" : n.standing ? "standing" : "walking") === group).map((n) => (
+              <li key={n.uid} className="npc">
+                <div className="npc-cells">
+                  {n.atlases.length === 0 ? (
+                    <span className="hint">{n.placed ? "" : "no far-away picture"}</span>
+                  ) : (
+                    <>
+                      <FarPreview head={n.head} body={n.body} atlas={n.atlases[0][0]} cell={n.atlases[0][1]} />
+                      <AtlasCell atlas={n.atlases[0][0]} cell={n.atlases[0][1]} />
+                      <button onClick={() => setLooking(n)} title="Another cell of the same picture, or your own picture in its cell">
+                        Far-away look…
+                      </button>
+                    </>
+                  )}
+                </div>
+                <dl>
+                  <dt>Type</dt>
+                  <dd>
+                    {n.alias ?? "(unknown)"} <span className="hint">#{n.uid}</span>
+                  </dd>
+                  <dt>Close up</dt>
+                  <dd title={n.lightweight ?? ""}>{fileName(n.lightweight)}</dd>
+                  <dt>Far-away head</dt>
+                  <dd title={n.head ?? ""}>{fileName(n.head)}</dd>
+                  <dt>Far-away body</dt>
+                  <dd title={n.body ?? ""}>{fileName(n.body)}</dd>
+                  <dt>Palette</dt>
+                  <dd>{n.palette ?? "—"}</dd>
+                  <dt></dt>
+                  <dd className="npc-actions">
+                    {n.modded && <span className="badge">changed by a mod</span>}
+                    <button
+                      disabled={!n.lightweight}
+                      title={
+                        n.builtIn
+                          ? "Open this character from its puzzle scene in the character maker; its export changes it in that scene only"
+                          : "Open this character in the character maker; its export changes it in this area only"
+                      }
+                      onClick={() =>
+                        onEditCloseUp({
+                          prefab: n.lightweight!,
+                          alternates: n.alternates,
+                          builtIn: n.builtIn,
+                          scene: n.scene,
+                          area: areas?.find((a) => a.path === area)?.name ?? n.scene,
+                          uid: n.uid,
+                          alias: n.alias ?? fileName(n.lightweight),
+                          closeUpHandle: n.closeUpHandle,
+                          prefix: n.prefix,
+                          palette: n.palette,
+                          far: n.atlases.length ? { head: n.head, body: n.body, atlas: n.atlases[0][0], cell: n.atlases[0][1] } : null,
+                        })
+                      }
+                    >
+                      Edit close up
+                    </button>
+                  </dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
+            </div>
+          ))}
+        </>
+      )}
     </section>
   );
 }
@@ -673,12 +1311,84 @@ function GameFiles({ targets }: { targets: TargetView[] }) {
   );
 }
 
+type Tab = "mods" | "files" | "characters" | "npcs" | "meshes" | "cutscenes" | "spaceships" | "vehicles" | "levels";
+const TABS: [Tab, string][] = [
+  ["mods", "Mods"],
+  ["files", "Game files"],
+  ["characters", "Bacta Tank"],
+  ["npcs", "NPC editor"],
+  ["meshes", "Forge"],
+  ["cutscenes", "Cutscene editor"],
+  ["spaceships", "Spaceship editor"],
+  ["vehicles", "Vehicle editor"],
+  ["levels", "Level editor"],
+];
+/// Tabs kept for editors that aren't built yet.
+const PLANNED = new Set<Tab>(["cutscenes", "vehicles", "levels"]);
+
+/// Tabs whose page takes files dropped on the window (the character maker and the tool pages).
+const DROP_TABS = new Set<Tab>(["characters", "spaceships", "meshes"]);
+
+/// A tool page from public/ (the spaceship editor, Forge), with the bridge in
+/// public/reomp-bridge.js for saving, files dropped on the window and the game's files. With `game`, the
+/// game's file index is opened first (as on the Characters tab), so the page can search and read it.
+function ToolPage({ src, title, targets, game }: { src: string; title: string; targets: TargetView[]; game?: boolean }) {
+  const kind = targets.find((t) => t.path)?.kind;
+  const [ready, setReady] = useState(!game);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!game) return;
+    if (!kind) {
+      setError("Choose the game folder in the Mods tab first.");
+      return;
+    }
+    invoke<AssetSummary>("assets_open", { kind })
+      .then(() => setReady(true))
+      .catch((e) => setError(String(e)));
+  }, [game, kind]);
+  if (error) return <p className="empty">{error}</p>;
+  if (!ready) return <p className="empty">Reading the game file list…</p>;
+  return <iframe className="tool-page" src={src} title={title} />;
+}
+
+function Planned({ label }: { label: string }) {
+  return (
+    <section>
+      <h2>{label}</h2>
+      <p className="empty">Coming in a later version.</p>
+    </section>
+  );
+}
+
+const isActive = (m: ModView) => m.enabled || m.selected !== null;
+
+/// Active mods (enabled, or brought in as a dependency) first; the order within each group is unchanged.
+/// A mod switched on moves up to the active ones, but the page doesn't scroll after it (see
+/// `overflow-anchor` in index.html): the mods that were around it stay in view.
+function orderMods(mods: ModView[]): ModView[] {
+  return [...mods].sort((a, b) => Number(isActive(b)) - Number(isActive(a)));
+}
+
+function matchesShow(m: ModView, show: "all" | "active" | "inactive") {
+  return show === "all" || (show === "active") === isActive(m);
+}
+
+function matchesQuery(m: ModView, query: string) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = `${m.name} ${m.id} ${m.description ?? ""}`.toLowerCase();
+  return words.every((w) => text.includes(w));
+}
+
 function App() {
   const [library, setLibrary] = useState<LibraryView | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"mods" | "files" | "characters">("mods");
+  const [tab, setTab] = useState<Tab>("mods");
+  // a background character the NPC editor sent to the character maker
+  const [npcEdit, setNpcEdit] = useState<NpcEdit | null>(null);
+  const [query, setQuery] = useState("");
+  const [show, setShow] = useState<"all" | "active" | "inactive">("all");
   const tabRef = useRef(tab);
   tabRef.current = tab;
 
@@ -718,8 +1428,8 @@ function App() {
         setDragging(false);
         // On the Characters tab a drop is meant for the character maker, not a mod import:
         // pass the files and where they landed (in the page's own coordinates).
-        if (tabRef.current === "characters") {
-          const frame = document.querySelector<HTMLIFrameElement>("iframe.character-maker");
+        if (DROP_TABS.has(tabRef.current)) {
+          const frame = document.querySelector<HTMLIFrameElement>("iframe.character-maker, iframe.tool-page");
           const box = frame?.getBoundingClientRect();
           const scale = window.devicePixelRatio || 1;
           toCharacterMaker({
@@ -739,22 +1449,32 @@ function App() {
   if (!library) return <main className="app">Loading…</main>;
 
   return (
-    <main className={`app${dragging && tab !== "characters" ? " dragging" : ""}`}>
+    <main className={`app${dragging && !DROP_TABS.has(tab) ? " dragging" : ""}`}>
       <header>
         <h1>ReOMP Mod Manager</h1>
         <nav className="tabs">
-          <button className={tab === "mods" ? "active" : ""} onClick={() => setTab("mods")}>
-            Mods
-          </button>
-          <button className={tab === "files" ? "active" : ""} onClick={() => setTab("files")}>
-            Game files
-          </button>
-          <button className={tab === "characters" ? "active" : ""} onClick={() => setTab("characters")}>
-            Characters
-          </button>
+          {TABS.map(([id, label]) => (
+            <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+              {label}
+            </button>
+          ))}
         </nav>
+        <button
+          className="start-game"
+          disabled={!library?.targets.some((t) => t.enabled) || library?.deploy.state === "working"}
+          title="Starts the game. The Mod Manager stays open."
+          onClick={() =>
+            invoke("launch_game").catch((e) => setOutcome({ ok: false, title: "The game didn't start", details: [String(e)] }))
+          }
+        >
+          Start the game
+        </button>
         {tab === "mods" ? (
-          <button disabled={busy || !library.libraryDir} onClick={() => runImport(() => invoke<Outcome>("pick_and_import"))}>
+          <button
+            disabled={busy || !library.libraryDir}
+            title="Mod ZIPs, or a CHARACTERPALETTEDATA.PRJ you edited: its colour changes become a mod of their own. You can also drop them on this window."
+            onClick={() => runImport(() => invoke<Outcome>("pick_and_import"))}
+          >
             {busy ? "Adding…" : "Add mod ZIPs…"}
           </button>
         ) : (
@@ -763,7 +1483,20 @@ function App() {
       </header>
 
       {tab === "files" && <GameFiles targets={library.targets} />}
-      {tab === "characters" && <Characters targets={library.targets} />}
+      {tab === "characters" && <Characters targets={library.targets} npc={npcEdit} onLeaveNpc={() => setNpcEdit(null)} />}
+      {tab === "npcs" && (
+        <NpcEditor
+          targets={library.targets}
+          installed={library.mods.map((m) => `${m.id}@${m.enabled}:${m.selected}`).join(",")}
+          onEditCloseUp={(n) => {
+            setNpcEdit(n);
+            setTab("characters");
+          }}
+        />
+      )}
+      {tab === "spaceships" && <ToolPage src="spaceship-editor.html" title="Spaceship editor" targets={library.targets} game />}
+      {tab === "meshes" && <ToolPage src="forge.html" title="Forge" targets={library.targets} game />}
+      {PLANNED.has(tab) && <Planned label={TABS.find(([id]) => id === tab)![1]} />}
       <div hidden={tab !== "mods"}>
       <section>
         <h2>Game</h2>
@@ -851,11 +1584,36 @@ function App() {
       {library.mods.length === 0 ? (
         <p className="empty">No mods in the library yet.</p>
       ) : (
-        <ul className="mods">
-          {library.mods.map((m) => (
-            <ModRow key={m.id} mod={m} onOutcome={showOutcome} />
-          ))}
-        </ul>
+        <>
+          <div className="toolbar">
+            <input
+              className="search"
+              type="search"
+              placeholder="Search mods by name, ID or description"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <select value={show} onChange={(e) => setShow(e.target.value as typeof show)} title="Which mods to show">
+              <option value="all">All mods</option>
+              <option value="active">Active only</option>
+              <option value="inactive">Inactive only</option>
+            </select>
+          </div>
+          {(() => {
+            const shown = orderMods(library.mods).filter(
+              (m) => matchesShow(m, show) && matchesQuery(m, query),
+            );
+            return shown.length === 0 ? (
+              <p className="empty">No mods match.</p>
+            ) : (
+              <ul className="mods">
+                {shown.map((m) => (
+                  <ModRow key={m.id} mod={m} onOutcome={showOutcome} />
+                ))}
+              </ul>
+            );
+          })()}
+        </>
       )}
 
       {library.legacy.length > 0 && (

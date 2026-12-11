@@ -43,6 +43,30 @@ Steps:
 2. Update a character the player made: "An update to its own mod" works for a character whose files an installed mod placed (`assets_paths` names the owner as `L:<mod>`). The page reads that version's mod.json (`mod_manifest`), maps each game path to its file in the mod, and sends the changed and new files (`package_update`); the manager writes the installed version's ZIP with them as the next free patch version (`update::write_next_version`) and imports it.
 3. Files dropped on the tab go to the maker instead of the mod import, to the part under the cursor. Done in 0.12.3.
 
+4. Background ("population") characters, such as the Coruscant clone troopers. Taking over the replaced files' resource IDs (0.13.8) didn't help: under its own path the game still loads the original's files. The developer's test `corusclone-test` (the trooper under `chars/population/reomp/` with new IDs everywhere, plus a copy of the Federal District population scene whose clone agent's lightweight graph handle points at it) loaded every new file; with the helmet's render object naming the model's object (`Hat_CloneTrooperEpisodeIII`; background characters draw nothing for `[All Specials]`) the helmet shows too. Next: an NPCs tab that exports this way, with the population scenes combined by the manager like the palette.
+
+5. Sections the player can fold: textures, meshes, items, audio, shown as a tree. Folded sections are remembered per viewer.
+6. Items: list the character's items (weapons, saber hilts) and swap them for game items or items from installed mods; change its projectile and saber colour. Find whether a character can hold a weapon in each hand (Rex, Ahsoka, and any character with a pistol and a saber) and how the game declares it.
+7. Audio: list the character's sounds in two folded groups, short (grunts, hits, efforts) and long (talking lines), with name and length, and replace one with an imported WAV or MP3 (converted to the game's format).
+8. New attachments on characters that have none: find how a character gets a locator and render entity for a part (hat on a hatless character, pauldron, kama) and add it from the maker.
+
+## Forge
+
+The mesh import tab, renamed Forge (`public/mesh-import.html`, from the ReOMP GSC editor).
+
+1. Replacement mods: an existing GSC with parts replaced by FBX meshes is exported as a mod (`asset-replacement/register` on the game path) and goes to the library like the maker's mods.
+2. New meshes: from an FBX, create the GSC with its `.nxg_textures` and `.pc_shaders`, as a new game file in a mod, so the character maker lists it.
+3. Base for a new mesh: hat, hair, head accessory, body accessory (pauldron, kama) or item. A see-through black minifig is shown as a mannequin, the mesh sits on the matching locator (head, body, hand for items) so the fit is visible, and the kind decides the folder (`chars/super_character/hat/`, `hair/`, `attachment/`, items).
+
+## Background-character colours
+
+The game paints background characters with colours from one shared file, `SYSTEMS/POPULATION/CHARACTERPALETTEDATA.PRJ`: per character name (`City_Clone_Couruscant`), one or more palettes with a colour and an on/off switch per part. The `population-palette` core mod owns the file (see its `mod.md`). Mods declare only their changes with `population-palette/set` actions; they never ship the file.
+
+- `package.rs` reads the actions into `Manifest::palette_edits`. `resolve.rs` blocks two selected mods setting the same part differently, and a mod that replaces the whole file through a resource action while any mod declares changes.
+- `deployer.rs` reads the game's own file from the archives (`palette::read_original`, cached by the archive fingerprint), writes every selected mod's changes into it (`palette::apply_edits`) and gives the result to `population-palette` as generated files (`DeployMod::generated`: `merged/CHARACTERPALETTEDATA.PRJ` and the original, `merged/ORIGINAL.PRJ`), not placed at the game path: the provider writes the changed palettes into the game's own as the game unpacks it (hook on `OodleLZ_Decompress`). The receipt records its hash, so a change to any mod's colours reinstalls it. A change for a character or part the game doesn't have blocks the install. With no changes there is no file.
+- A `CHARACTERPALETTEDATA.PRJ` dropped on the window or picked with the file picker goes through the same import: its differences from the game's file (`palette::diff`) become a `palette-changes` mod, a new version each time.
+- The character maker, for a character under `chars/population/`, offers the palette entry it uses (guessed from the name, listed by `palette_characters`) and writes each changed part's colour from the tab into it (`apply: true`). Far away the game draws background characters with palette colours only: `apply: false` left the far-away arms red.
+
 ## Selection and automatic deployment
 
 1. Resolve each enabled mod to its highest installed version by default. A per-mod override selects an exact installed version until cleared. Show the selected and deployed versions when they differ. A missing override is an error. If an archive used by the last successful deployment disappears externally, keep that deployment and show the missing package. The player can restore the ZIP or select another available version.

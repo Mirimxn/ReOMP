@@ -122,6 +122,44 @@ function addDependencies(d,entries){const D=Deps(d);let blob=[...D.blob];const n
   const out=cat([d.slice(0,D.base),head,new Uint8Array(blob),nb,D.pre.slice(0,8),u32be(recs.length),...recs,d.slice(D.after,D.hdr_end)]);
   dv(out).setUint32(0,out.length-4,false);
   return cat([out,d.slice(D.hdr_end)]);}
+// the in-place load list of a changed scene (see apply): renamed records keep their ids, so the new files and every
+// handle naming them take those ids (idMap for the files). Files with no record to take over (a second file for one
+// record, a map where the scene had none) get a duplicate record of the list (the scene lists some files twice).
+function renameInPlace(d,ip,log){const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
+  const D=Deps(d);let blob=[...D.blob];const nodes=D.nodes.map(n=>n.slice());let nfiles=D.nfiles;const recs=D.recs.map(r=>r.slice());
+  const nameAt=(off)=>{let e=off;while(blob[e]!==0)e++;return String.fromCharCode(...blob.slice(off,e));};
+  const child=(par,name)=>{for(let i=1;i<nodes.length;i++){const n=nodes[i];if(n[3]==par&&n[2]>=0&&nameAt(n[2]).toLowerCase()==name.toLowerCase())return i;}return null;};
+  const folderNode=(parts)=>{let par=0;for(const part of parts){let c=child(par,part);
+      if(c==null){const off=blob.length;blob.push(...enc(part),0,0);c=nodes.length;nodes.push([0,nodes[par][0],off,par,0]);nodes[par][0]=c;}par=c;}return par;};
+  // the leaf node for a path: renamed in place when only renamed records use it and the folder is the same
+  const leafFor=(path,oldNode,only)=>{const parts=path.split('/');const leaf=parts.pop();const par=folderNode(parts);
+    const have=child(par,leaf);if(have!=null)return have;
+    if(oldNode!=null&&only&&nodes[oldNode][3]==par){const off=blob.length;blob.push(...enc(leaf),0,0);nodes[oldNode][2]=off;return oldNode;}
+    const off=blob.length;blob.push(...enc(leaf),0,0);const c=nodes.length;nodes.push([0,nodes[par][0],off,par,nfiles++]);nodes[par][0]=c;return c;};
+  const idMap={};const unplaced=[];const swapIds=[];
+  const pathOf=(k)=>{const parts=[];let i=dv(recs[k]).getUint32(4,false);const seen=new Set();while(i&&!seen.has(i)){seen.add(i);parts.push(nameAt(nodes[i][2]));i=nodes[i][3];}return parts.reverse().join('/').toLowerCase();};
+  const firstOf=new Map();const dups=[];for(let k=0;k<recs.length;k++){const p=pathOf(k);if(firstOf.has(p))dups.push(k);else firstOf.set(p,k);}
+  for(const r of ip.renames.values()){const ks=[];for(let k=0;k<recs.length;k++)if(pathOf(k)===r.op.toLowerCase())ks.push(k);
+    if(!ks.length){ip.extra.push([r.np,r.nid]);continue;}
+    const oldNode=dv(recs[ks[0]]).getUint32(4,false);const users=recs.filter(x=>dv(x).getUint32(4,false)==oldNode).length;
+    const leaf=leafFor(r.np,oldNode,users==ks.length);const oid=recs[ks[0]].slice(28,44);
+    for(const k of ks)dv(recs[k]).setUint32(4,leaf,false);
+    idMap[hx(r.nid)]=oid;swapIds.push([r.nid,oid]);log.push(r.op+' → '+r.np+' (its record, id kept)');}
+  const free=dups.filter(k=>dv(recs[k]).getUint32(0,false)===0x24);   // spare texture records
+  const seenNew=new Set();
+  for(const [np,nid] of ip.extra){const key=np.toLowerCase();if(seenNew.has(key))continue;seenNew.add(key);
+    if([...Array(recs.length).keys()].some(k=>pathOf(k)===key))continue;
+    const isTex=/\.texture$/i.test(np);const k=isTex?free.shift():undefined;
+    if(k===undefined){unplaced.push(np);log.push('no record left for '+np);continue;}
+    dv(recs[k]).setUint32(4,leafFor(np,null,false),false);recs[k].set(nid,28);log.push(np+' takes a spare record');}
+  const head=new Uint8Array(20);const hv=dv(head);[D.one,D.two,nfiles,nodes.length,blob.length].forEach((x,i)=>hv.setUint32(4*i,x,false));
+  const nb=new Uint8Array(12*nodes.length);const nv=dv(nb);
+  nodes.forEach((n,i)=>{nv.setUint16(i*12,n[0],false);nv.setUint16(i*12+2,n[1],false);nv.setInt32(i*12+4,n[2],false);nv.setUint16(i*12+8,n[3],false);nv.setUint16(i*12+10,n[4],false);});
+  let out=cat([d.slice(0,D.base),head,new Uint8Array(blob),nb,D.pre.slice(0,8),u32be(recs.length),...recs,d.slice(D.after,D.hdr_end)]);
+  dv(out).setUint32(0,out.length-4,false);out=cat([out,d.slice(D.hdr_end)]);
+  // the handles of the renamed files take the records' ids
+  const body=dv(out).getUint32(0,false)+4;for(const [nid,oid] of swapIds)for(const o of findAll(out,nid,body))out.set(oid,o);
+  return {data:out,idMap,unplaced};}
 function dropRecords(d,keepFn){const N=Deps(d);const keep=[];for(let k=0;k<N.nrec;k++)if(keepFn(N.path(N.recNode(k))))keep.push(k);
   if(keep.length==N.nrec)return d;
   const out=cat([d.slice(0,N.rec_at-4),u32be(keep.length),...keep.map(k=>N.recs[k]),d.slice(N.after)]);
@@ -129,27 +167,32 @@ function dropRecords(d,keepFn){const N=Deps(d);const keep=[];for(let k=0;k<N.nre
 
 // ---------- reading a character
 const handleLen=(d,p)=>d[p+4]?5+16+4+dv(d).getUint32(p+21,true):5;
-const handlePath=(d,p)=>{if(!d[p+4])return null;const L=dv(d).getUint32(p+21,true);return latin(d,p+25,p+25+L-1).replace(/\0+$/,'');};
+// (a length past the file or over 1 KB is not a path: some graph handles hold other data)
+const handlePath=(d,p)=>{if(!d[p+4])return null;const L=dv(d).getUint32(p+21,true);if(L>1024||p+25+L>d.length)return null;return latin(d,p+25,p+25+L-1).replace(/\0+$/,'');};
 const handleBytes=(path,id)=>{const b=enc(path+'\0');return cat([new Uint8Array([2,0,0,0,1]),id,u32le(b.length),b]);};
 const EMPTY_HANDLE=new Uint8Array([2,0,0,0,0]);
-const SLOT_FIELDS=['diffuse_0','diffuse_1','normal_0','specular_0'];
+// layer 0 is the mesh, layer 1 the decal (print): diffuse_1 its colour, normal_1 and specular_1 its normal and BRDF maps
+const SLOT_FIELDS=['diffuse_0','diffuse_1','normal_0','specular_0','normal_1','specular_1'];
 // body material ids of the standard minifig (super_minifig_dx11.ghg)
 const BODY_TEX_IDS={head:[1]};   // the head print sits on material 1 only
-const BODY_IDS={head:[1,2],body_front:[3],body_back:[4],arm_l:[5],arm_r:[6],hand_l:[7],hand_r:[8],leg_l:[9],leg_r:[10],hips:[11]};
+// material 7 colours both hands (8, like 2 for the head, is a spare slot every character leaves at the default skin tone)
+const BODY_IDS={head:[1,2],body_front:[3],body_back:[4],arm_l:[5],arm_r:[6],hand_l:[7,8],hand_r:[7,8],leg_l:[9],leg_r:[10],hips:[11]};
+// two-coloured hands: material 7 carries a mask (dualhandcolour_alpha) that gives one hand material 8's colour; Anakin's
+// right hand is his dark glove (7 skin, 8 at 0.12). Without the mask both hands are 7 and 8 is an unused slot.
+function dualHands(C){const o=C&&C.body&&C.body.overrides.find(x=>x.id==7);return !!(o&&o.slots.diffuse_1&&/dualhand/i.test(o.slots.diffuse_1.path||''));}
+function bodyIds(C){return dualHands(C)?{...BODY_IDS,hand_l:[7],hand_r:[8]}:BODY_IDS;}
+// (with the mask, the hands take their maps from 8, which has their normal maps and no mask)
+function bodyTexIds(C){return dualHands(C)?{...BODY_TEX_IDS,hand_l:[8],hand_r:[8]}:BODY_TEX_IDS;}
 function selfPath(d){const n=dv(d).getUint16(20,false);let e=22+n;while(e>22&&d[e-1]===0)e--;return latin(d,22,e);}
 function srgb(c){c=Math.max(0,Math.min(1,c));return Math.round(255*(c<=0.0031308?12.92*c:1.055*Math.pow(c,1/2.4)-0.055));}
 function lin(v){v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
 
-function readCharacter(d){
-  const S=Schema(d);const {O,olo}=objtable(d,S);const D=new Dec(d,S);const v=dv(d);const hdrEnd=v.getUint32(0,false)+4;
-  const sp=selfPath(d);const file=sp.split('/').pop();const isScene=/\.scene_baked$/i.test(file);
-  const baseName=file.replace(/_cheapminifig\.scene_baked$/i,'').replace(/\.(prefab|scene)_baked$/i,'');
-  const renders=[];
-  // every drawn model of the character: the body, its attachments (nested ones too) and extra models on the root; not items, abilities, damage stages or locators
-  for(const x of O){if(x.class!='nttRenderTTExportObject')continue;if(/^(Items|Abilities|Locators)|Damage|IngameAnimation/i.test(x.path))continue;
-    const T=D.traceOf(x);if(D.bad)continue;
-    const r={entity:x.path,key:x.path||'#'+x.i,obj:x,model:null,special:null,overrides:[]};let cur=null,inOv=false;
-    for(const [n,k,p] of T){
+// root: read the character placed in a scene under that entity (a puzzle's "AI/CloneTrooper_Quest_new"), with
+// entity names relative to it like in the character's own prefab; r.full keeps the scene's own path
+// a drawn model's settings: its model, special name, and per-material overrides (tint, textures), by field name
+function renderOf(d,D,x,extra){const v=dv(d);const T=D.traceOf(x);if(D.bad)return null;
+  const r=Object.assign({obj:x,model:null,special:null,overrides:[]},extra||{});let cur=null,inOv=false;
+  for(const [n,k,p] of T){
       if(n=='Model Resource'&&r.model==null)r.model={pos:p,path:handlePath(d,p)};
       else if(n=='Special Name'&&r.special==null){const L=v.getUint32(p,true);r.special={pos:p,len:4+L,value:latin(d,p+4,p+4+Math.max(0,L-1))};}
       else if(n=='Material State Overrides')inOv=true;
@@ -160,6 +203,18 @@ function readCharacter(d){
       else if(cur&&n=='colour_tint_0'){cur.tint=p;cur.colour=[0,1,2].map(i=>v.getFloat32(p+4*i,true));}
       else if(cur&&k=='handle'&&SLOT_FIELDS.includes(n))cur.slots[n]={pos:p,path:handlePath(d,p)};
       else if(n=='Normal Strength')cur=null;}
+  return r;}
+function readCharacter(d,root){
+  const S=Schema(d);const {O,olo}=objtable(d,S);const D=new Dec(d,S);const v=dv(d);const hdrEnd=v.getUint32(0,false)+4;
+  const sp=selfPath(d);const file=sp.split('/').pop();const isScene=/\.scene_baked$/i.test(file);
+  const baseName=file.replace(/_cheapminifig\.scene_baked$/i,'').replace(/\.(prefab|scene)_baked$/i,'');
+  const renders=[];
+  // every drawn model of the character: the body, its attachments (nested ones too) and extra models on the root; not items, abilities, damage stages or locators
+  for(const x of O){if(x.class!='nttRenderTTExportObject')continue;
+    if(root!=null&&x.path!==root&&!x.path.startsWith(root+'/'))continue;
+    const rel=root!=null?(x.path===root?'':x.path.slice(root.length+1)):x.path;
+    if(/^(Items|Abilities|Locators)|Damage|IngameAnimation/i.test(rel))continue;
+    const r=renderOf(d,D,x,{entity:rel,full:x.path,key:rel||'#'+x.i});if(!r)continue;
     if(!r.model||!r.model.path)continue;
     const ent=x.path?entityOf(O,x.path):null;
     r.enabled=ent?d[ent.o+17]===1:true;
@@ -167,10 +222,12 @@ function readCharacter(d){
     if(tr){const p=tr.o+17+19;r.transform={local:[8,9,10].map(k=>v.getFloat32(p+4*k,true)),world:[20,21,22].map(k=>v.getFloat32(p+4*k,true)),pos:p};}
     if(renders.some(q=>q.key==r.key))r.key+='#'+x.i;
     renders.push(r);}
+  
   // the neck lift some characters carry (an attachment's AttachmentOffsetComponent on the Neck joint raises the head)
   // joint lifts: an attachment's AttachmentOffsetComponent moves a joint of the body (Neck raises the head, SpineBase everything above the hips)
   const offsets=[];
   for(const x of O){if(x.class!='AttachmentOffsetComponent'||/^(Items|Abilities)/.test(x.path))continue;
+    if(root!=null&&x.path!==root&&!x.path.startsWith(root+'/'))continue;
     const T=D.traceOf(x);if(D.bad)continue;const j=T.find(t=>t[0]=='Joint'),of=T.find(t=>t[0]=='Offset');if(!j||!of)continue;
     const L=v.getUint32(j[2],true);const joint=latin(d,j[2]+4,j[2]+4+Math.max(0,L-1)).replace(/\0+$/,'');
     offsets.push({entity:x.path,joint,pos:of[2],off:[0,1,2].map(i=>v.getFloat32(of[2]+4*i,true))});}
@@ -179,7 +236,7 @@ function readCharacter(d){
   let roster=null;for(const o of findAll(d,'Characters\0',hdrEnd)){if(v.getUint32(o-4,true)!==11)continue;const L=v.getUint32(o+27,true);
     if(L>1&&L<80){roster={pos:o,lenPos:o+27,name:latin(d,o+31,o+31+L-1)};break;}}
   const body=renders.find(r=>r.entity==''&&/super_(minifig|minifig_customiser|small)_dx11/i.test(r.model.path))||null;   // minifig-shaped bodies (standard, customiser, small); others (droids…) are shown as parts
-  return {d,S,O,D,olo,selfPath:sp,file,isScene,baseName,renders,roster,hdrEnd,neck,offsets,
+  return {d,S,O,D,olo,selfPath:sp,file,isScene,baseName,root:root??null,renders,roster,hdrEnd,neck,offsets,
     body,attachments:renders.filter(r=>r!==body)};}
 // the apiEntity object of a full entity path ("Parent/Child")
 function entityOf(O,full){return O.find(y=>y.class=='apiEntity'&&(y.path?y.path+'/':'')+y.entity==full);}
@@ -259,14 +316,41 @@ function animSet(C){   // the component does not decode fully, so look for the h
       const path=latin(C.d,p+25,p+25+L-1);if(/^[\x20-\x7e]+_animation\.pod_baked$/i.test(path))return {pos:p,path};}}
   return null;}
 // carried items: Items/<name> entities with their drawn models and texture handles
+// an entity's world position (its apiTransformComponent: scale, rotation, position) and whether it and its parents are on
+function worldAt(C,path){const tr=C.O.find(y=>y.path==path&&y.class=='apiTransformComponent');if(!tr)return null;const v=dv(C.d||C.D.d);const p=tr.o+17+19;return [20,21,22].map(k=>v.getFloat32(p+4*k,true));}
+function shownPath(C,path){const d=C.d||C.D.d;const parts=path.split('/');for(let i=2;i<=parts.length;i++){const e=entityOf(C.O,parts.slice(0,i).join('/'));if(e&&d[e.o+17]!==1)return false;}return true;}
 function itemsOf(C){const items=[];
   for(const x of C.O){const m=/^Items\/([^/]+)$/.exec(x.path);if(!m||x.class!='apiEntity'||items.some(i=>i.path==x.path))continue;
     const renders=[];
     for(const y of C.O){if(y.class!='nttRenderTTExportObject'||!(y.path==x.path||y.path.startsWith(x.path+'/')))continue;const T=C.D.traceOf(y);if(C.D.bad)continue;
       const hs=[];const seen={};for(const [n,k,p] of T){if(k!='handle')continue;const path=handlePath(C.d,p);const i=seen[n]=(seen[n]||0)+1;hs.push({field:n,n:i,pos:p,path});}
-      const model=hs.find(h=>h.field=='Model Resource'&&h.path);if(model)renders.push({path:y.path,handles:hs,model:model.path});}
-    if(renders.length)items.push({name:m[1],path:x.path,renders,model:renders[0].model});}
+      const model=hs.find(h=>h.field=='Model Resource'&&h.path);if(model){const ro=renderOf(C.D.d,C.D,y);renders.push({path:y.path,handles:hs,model:model.path,at:worldAt(C,y.path),shown:shownPath(C,y.path),overrides:ro?ro.overrides:[]});}}
+    if(renders.length){const root=worldAt(C,x.path)||[0,0,0];for(const r of renders)r.at=r.at?r.at.map((c,i)=>c-root[i]):[0,0,0];
+      items.push({name:m[1],path:x.path,renders,model:renders[0].model});}}
   return items;}
+// every file handle of an item and its components, by field name: its model ("Model Resource"), its shot ("Projectile
+// Graph", in RangedAttack and the projectile launcher), sounds, effects
+// a lightsaber's colour: the blade's VFX shader colours ("Colour.Value @ Slot …" on the glow, "Color.Value @ Slot …" on the
+// core) and its light's Base Color, each three floats. Luke Starkiller: glow 1,0.91,0, core 1,0.945,0.361, light 0.533,0.506,0.094.
+function saberColours(d,C,item){const v=dv(d);const out={glow:[],core:[],light:[],colour:null};
+  const objs=C.O.filter(y=>y.path&&(y.path==item.path||y.path.startsWith(item.path+'/')));
+  const pat=[67,111,108,111];   // "Colo"
+  for(const y of objs){
+    if(y.class=='nttRenderLight'){const T=C.D.traceOf(y);if(!C.D.bad)for(const [n,k,p] of T)if(n=='Base Color')out.light.push(p);continue;}
+    if(y.class!='ApiRenderModel')continue;
+    for(let i=y.o;i<y.end-24;i++){if(d[i]!=67||d[i+1]!=111||d[i+2]!=108||d[i+3]!=111)continue;
+      let e=i;while(e<y.end&&d[e]!=0)e++;const str=latin(d,i,e);const m=/^Colou?r\.Value @ Slot \d+ : (.*)$/.exec(str);if(!m){i=e;continue;}
+      (/glow/i.test(m[1])?out.glow:out.core).push(e+8);i=e;}}
+  const first=out.glow[0]??out.core[0];if(first!=null)out.colour=[0,1,2].map(k=>v.getFloat32(first+4*k,true));
+  return out;}
+// the float writes that give a saber another colour (the core is lighter, the light dimmer, as in the game's own sabers)
+function saberWrites(sc,rgb){const out=[];const core=rgb.map(c=>1-(1-c)*0.64),light=rgb.map(c=>0.08+0.45*c);
+  for(const p of sc.glow)out.push({pos:p,values:rgb});for(const p of sc.core)out.push({pos:p,values:core});for(const p of sc.light)out.push({pos:p,values:light});
+  return out;}
+function itemHandles(C,item){const out=[];
+  for(const y of C.O){if(!(y.path==item.path||y.path.startsWith(item.path+'/')))continue;const T=C.D.traceOf(y);if(C.D.bad)continue;
+    for(const [n,k,p] of T){if(k!='handle')continue;out.push({field:n,pos:p,path:handlePath(C.d,p),cls:y.class,obj:y.path});}}
+  return out;}
 // the handles that make a base item look like a donor item: renders paired in order, fields by name and occurrence
 function itemPairs(C,item,U,uitem){const out=[];
   item.renders.forEach((r,i)=>{const u=uitem.renders[i];if(!u)return;
@@ -278,28 +362,30 @@ const handleAt=(d,p)=>d.slice(p,p+handleLen(d,p));
 
 // ---------- applying edits to a prefab or scene
 function apply(d0,plan,ctx){
-  const C=readCharacter(d0);const d=d0.slice();const v=dv(d);const edits=[];const log=[];
+  const C=readCharacter(d0,ctx&&ctx.root);const d=d0.slice();const v=dv(d);const edits=[];const log=[];
   const same=[];   // same-size writes
   const swaps=[];   // [old path, old id, new path, new id] of each handle that now names another file
-  const noteSwap=(p,path,id)=>{if(path!=null&&id&&d0[p+4]){const L=dv(d0).getUint32(p+21,true);swaps.push([latin(d0,p+25,p+25+L-1),d0.slice(p+5,p+21),path,id]);}};
+  const fresh=[];   // handles that named no file before and now name one: [path, id]
+  const noteSwap=(p,path,id)=>{if(path!=null&&id&&d0[p+4]){const L=dv(d0).getUint32(p+21,true);swaps.push([latin(d0,p+25,p+25+L-1).split('\0')[0],d0.slice(p+5,p+21),path,id]);}
+    else if(path!=null&&id)fresh.push([path,id]);};
   const putHandle=(p,path,id)=>{noteSwap(p,path,id);edits.push([p,handleLen(d,p),path==null?EMPTY_HANDLE:handleBytes(path,id)]);};
   const setTint=(ov,rgb)=>{if(ov.tintEn==null)return;d[ov.tintEn]=1;rgb.forEach((c,i)=>v.setFloat32(ov.tint+4*i,c,true));};
   // body
-  if(C.body&&plan.body){for(const [slot,ch] of Object.entries(plan.body)){
-    for(const ov of C.body.overrides.filter(o=>(BODY_IDS[slot]||[]).includes(o.id))){
+  if(C.body&&plan.body){const BI=bodyIds(C),BT=bodyTexIds(C);for(const [slot,ch] of Object.entries(plan.body)){
+    for(const ov of C.body.overrides.filter(o=>(BI[slot]||[]).includes(o.id))){
       if(ch.tint)setTint(ov,ch.tint);
-      if(BODY_TEX_IDS[slot]&&!BODY_TEX_IDS[slot].includes(ov.id))continue;
+      if(BT[slot]&&!BT[slot].includes(ov.id))continue;
       for(const [field,tex] of Object.entries(ch.tex||{})){const s=ov.slots[field];if(!s)continue;putHandle(s.pos,tex&&tex.path,tex&&tex.id);}}}}
   // attachments
   const modelSwaps=[];
   for(const pc of plan.parts||[]){const r=C.renders.find(a=>a.key==pc.entity);if(!r){log.push('no '+pc.entity+' in '+C.file);continue;}
-    const ent=r.entity?entityOf(C.O,r.entity):null;
+    const full=r.full??r.entity;const ent=r.entity?entityOf(C.O,full):null;
     // in the roster preview scene a switched-off entity keeps the preview loading for ever: keep it, but make it see-through and move it out of view
     if(pc.enabled===false&&C.isScene){for(const ov of r.overrides)if(ov.alphaEn!=null){d[ov.alphaEn]=1;v.setFloat32(ov.alpha,0,true);}
       if(r.transform){const p=r.transform.pos;v.setFloat32(p+4*9,r.transform.local[1]-50,true);v.setFloat32(p+4*21,r.transform.world[1]-50,true);}
       log.push(r.key+' hidden in the preview');continue;}
     if(pc.enabled===false&&!ent){if(d[r.obj.o+17]<=1)d[r.obj.o+17]=0;continue;}
-    if(pc.enabled===false){for(const x of C.O){const inside=x===ent||x.path==r.entity||x.path.startsWith(r.entity+'/');
+    if(pc.enabled===false){for(const x of C.O){const inside=x===ent||x.path==full||x.path.startsWith(full+'/');
         if(inside&&(x.class=='apiEntity'||C.D.isComp(x.ci))&&(d[x.o+17]===0||d[x.o+17]===1))d[x.o+17]=0;}continue;}
     if(pc.model){const old=r.model.path;const rg=ent||r.obj;
       for(const p of findAll(d0,enc(old+'\0'),rg.o,rg.end)){const st=p-4-16-1-4;if(d0[st]==2&&d0[st+1]==0&&d0[st+4]==1&&v.getUint32(p-4,true)>=old.length+1)
@@ -315,6 +401,12 @@ function apply(d0,plan,ctx){
         if(!tex&&!s.path)continue;putHandle(s.pos,tex&&tex.path,tex&&tex.id);}}
     if(pc.place&&r.transform){const p=r.transform.pos;pc.place.forEach((c,i)=>{const dl=c-r.transform.local[i];v.setFloat32(p+4*(8+i),c,true);v.setFloat32(p+4*(20+i),r.transform.world[i]+dl,true);});}}
   if(plan.neckLift!=null&&C.neck)v.setFloat32(C.neck.pos+4,plan.neckLift,true);
+  // plain float writes (a saber's colours), at their place in the original file
+  for(const f of plan.floats||[])f.values.forEach((x,i)=>v.setFloat32(f.pos+4*i,x,true));
+  for(const f of plan.flags||[])d[f.pos]=f.value;   // byte switches (an item override's colour_tint_enabled)
+  // single handles pointed at another game file (an item's model or shot): the old file's load-list record is copied for it
+  for(const h of plan.handleSwaps||[]){if(edits.some(e=>e[0]==h.pos))continue;const old=handlePath(d0,h.pos);putHandle(h.pos,h.path,h.id);
+    if(old&&!modelSwaps.some(m=>m[0]==old&&m[1]==h.path))modelSwaps.push([old,h.path,h.id]);}
   // donors: swap handles for the donor's (same resource ids), and remember their load-list records
   const donorPaths=[];
   for(const dn of plan.donors||[]){const U=dn.C;let prs=[];
@@ -331,6 +423,19 @@ function apply(d0,plan,ctx){
   const srcName=enc('/'+N+(C.isScene?'_cheapminifig.scene\0':'.prefab\0'));const so=find(d,srcName);
   if(so>0&&!plan.keepId){const oid=d.slice(so+srcName.length,so+srcName.length+16);const rid=rand16();for(const o of findAll(d,oid))d.set(rid,o);}
   if(C.roster&&plan.rosterRow){const b=enc(plan.rosterRow+'\0');d.fill(0,C.roster.pos+11,C.roster.pos+27);edits.push([C.roster.lenPos,4+v.getUint32(C.roster.lenPos,true),cat([u32le(b.length),b])]);}
+  // a scene changed in place (a puzzle character): the game only loads the files of the scene's own load list, and a
+  // longer list is not loaded. So the list keeps its records: a replaced file's record is renamed to the new file
+  // (keeping its id), and every handle in the scene that named the old file names the new one, like a hand edit of the
+  // scene would. Characters of the scene that share that file change with it.
+  const inPlace=ctx&&ctx.inPlace?{renames:new Map(),extra:[],shared:new Set()}:null;
+  if(inPlace){const L=(x)=>x.toLowerCase();
+    for(const [op,oid,np,nid] of swaps){if(L(op)===L(np))continue;const r=inPlace.renames.get(L(op));
+      if(!r)inPlace.renames.set(L(op),{op,oid,np,nid});else if(L(r.np)!==L(np))inPlace.extra.push([np,nid]);}
+    for(const [np,nid] of fresh)inPlace.extra.push([np,nid]);
+    const body=dv(d0).getUint32(0,false)+4;
+    for(const r of inPlace.renames.values()){const b=enc(r.op+'\0');
+      for(const p of findAll(d0,b,body)){const st=p-4-16-1-4;if(st<body||!(d0[st]==2&&d0[st+1]==0&&d0[st+4]==1&&dv(d0).getUint32(p-4,true)>=b.length))continue;
+        if(edits.some(e=>e[0]==st))continue;edits.push([st,handleLen(d0,st),handleBytes(r.np,r.nid)]);inPlace.shared.add(r.op);}}}
   // size-changing edits, highest position first, growing every enclosing object and the object list
   edits.sort((a,b)=>b[0]-a[0]);
   for(let i=1;i<edits.length;i++)if(edits[i][0]+edits[i][1]>edits[i-1][0])throw new Error('overlapping edits');
@@ -363,13 +468,14 @@ function apply(d0,plan,ctx){
         log.push('source path '+cur+' → '+want);}
       // its resource id: new, so the character doesn't share the base's roster id (the rename above already did this when it found it)
       if(!(so>0)){const ip=at+2+want.length+1;const oid=out.slice(ip,ip+16);const rid=rand16();for(const o of findAll(out,oid))out.set(rid,o);}}}
+  if(inPlace){const r=renameInPlace(out,inPlace,log);return {data:r.data,selfPath:C.newSelfPath,log,idMap:r.idMap,unplaced:r.unplaced,shared:[...inPlace.shared]};}
   // header load list: new textures, swapped models
   const H=Deps(out);const paths=[];for(let k=0;k<H.nrec;k++)paths.push(H.path(H.recNode(k)));
   const entries=[];
   for(const t of ctx.textures){if(!paths.includes(t.path)){const r=new Uint8Array(64);const rv=dv(r);[36,0,0,0xffffffff,0,0,0xffffffff].forEach((x,i)=>rv.setUint32(4*i,x,false));r.set(t.id,28);rv.setUint32(44,2,false);entries.push([t.path,r]);}}
   const dropOld=new Set();
   for(const [oldp,newp,nid] of modelSwaps){for(const [a,b] of [[oldp,newp],[oldp.replace(/_dx11\./,'_nxg.'),newp.replace(/_dx11\./,'_nxg.')]]){
-      const k=paths.indexOf(a);if(k<0||paths.includes(b))continue;let rec=H.recs[k];if(nid&&b===newp){rec=rec.slice();rec.set(nid,28);}entries.push([b,rec]);
+      const k=paths.indexOf(a);if(k<0||paths.includes(b)||entries.some(e=>e[0]===b))continue;let rec=H.recs[k];if(nid&&b===newp){rec=rec.slice();rec.set(nid,28);}entries.push([b,rec]);
       if(find(out,enc(oldp+'\0'),ov.getUint32(0,false)+4)<0)dropOld.add(a);}}
   {const known=new Set(paths.map(p=>p.toLowerCase()).concat(entries.map(e=>e[0].toLowerCase())));const cache=new Map();
     for(const [p,U] of donorPaths){if(!cache.has(U)){const DU=Deps(U.d);const m=new Map();for(let k=0;k<DU.nrec;k++){const q=DU.path(DU.recNode(k)).toLowerCase();if(!m.has(q))m.set(q,[]);m.get(q).push(DU.recs[k]);}cache.set(U,m);}
@@ -392,18 +498,59 @@ function apply(d0,plan,ctx){
 
 // ---------- grafting: copy a whole top-level attachment entity (with its components) from a donor into the base as a new slot
 // the block is copied byte for byte; only its class numbers (each file numbers its own classes), its GUIDs and the counts and sizes around it change
-function classSig(S,ci,memo){memo=memo||new Map();if(memo.has(ci))return memo.get(ci);const c=S.classes[ci];if(!c)return '?';memo.set(ci,c.name);
+// a class's layout as a short string: its name, version and fields, nested classes by their own (hashed) layout, so deep
+// graphs (a lightsaber's FlowLogic) stay small; a class met again while it is being worked out stands as its name
+function classSig(S,ci,memo){S._sig=S._sig||new Map();if(S._sig.has(ci))return S._sig.get(ci);memo=memo||new Set();const c=S.classes[ci];if(!c)return '?';
+  if(memo.has(ci))return c.name;memo.add(ci);
   const s=c.name+'@'+c.version+'{'+c.fields.map(f=>{const cls=(f.flags&0x80000000)||f.type>=S.types.length;
     return f.name+':'+(cls?classSig(S,f.type,memo):S.types[f.type][0])+':'+(f.flags>>>0).toString(16)+':'+f.ref+':'+f.c;}).join(',')+'}';
-  memo.set(ci,s);return s;}
-function graftable(C,U,key){const e=U.O.find(x=>x.class=='apiEntity'&&x.entity==key&&!x.path);if(!e)return {why:'no top-level entity '+key+' in '+U.baseName};
+  memo.delete(ci);let h=2166136261;for(let k=0;k<s.length;k++){h^=s.charCodeAt(k);h=Math.imul(h,16777619);}
+  const r=c.name+'#'+(h>>>0).toString(16)+'/'+s.length;S._sig.set(ci,r);return r;}
+// ---------- class merging: a donor part can use component classes the base character's file never lists (its ClassList
+// only names the classes it uses). The missing classes are copied from the donor's ClassList, appended after the base's own
+// (existing class numbers stay), with class-typed fields renumbered; the 26 basic types are the same list in every file.
+function classRecords(d){const o=findRec(d,'ClassList');const r=new R(d,o);const [nm,p,e]=r.rec();r.p=p;const cntPos=r.p;const count=r.u32();const ranges=[];
+  for(let i=0;i<count;i++){const s=r.p;const [n2,p2,e2]=r.rec();ranges.push([s,e2]);r.p=e2;}return {o,e,cntPos,count,ranges};}
+function mergeClasses(d,ud,names){const S=Schema(d),U=Schema(ud);
+  if(JSON.stringify(S.types)!==JSON.stringify(U.types))throw new Error('the two files have different basic types');
+  const isCls=(S0,f)=>(f.flags&0x80000000)||f.type>=S0.types.length;
+  // a class the base lists in the same layout is reused; one it lacks, or lists with other fields (files keep only the fields
+  // their objects use: Luke Starkiller's InventoryItem has no Link Data, Rex's has), is added as a further entry of that name
+  const map=new Map();const add=[];
+  const want=(ui)=>{if(map.has(ui))return;const name=U.classes[ui].name;const sig=classSig(U,ui);
+    const bi=S.classes.findIndex((c,i)=>c.name==name&&classSig(S,i)===sig);if(bi>=0){map.set(ui,bi);return;}
+    map.set(ui,S.classes.length+add.length);add.push(ui);for(const f of U.classes[ui].fields)if(isCls(U,f)&&U.classes[f.type])want(f.type);};
+  for(const n of names){const ui=typeof n=='number'?n:U.classes.findIndex(c=>c.name==n);if(ui<0)throw new Error('no class '+n+' in the donor');want(ui);}
+  if(!add.length)return {data:d,added:[]};
+  const UR=classRecords(ud);const blocks=[];
+  for(const ui of add){const [s,e]=UR.ranges[ui];const blk=ud.slice(s,e);const bv=dv(blk);const r=new R(blk,0);const [rn,p0,e0]=r.rec();r.p=p0;const cn=r.str();
+    while(r.p<blk.length){const at=r.p;const [fn,p3,e3]=r.rec();if(e3<=at)throw new Error('bad class record '+cn);
+      if(fn=='Types'){r.p=p3;r.u8();const nf=r.u32();
+        for(let k=0;k<nf;k++){const tp=r.p;const t=r.u32();r.str();r.i32();r.i32();const flags=r.u32();r.i32();r.i32();
+          if((flags&0x80000000)||t>=U.types.length){if(!map.has(t))throw new Error('class '+cn+' needs class #'+t);bv.setUint32(tp,map.get(t),true);}}}
+      r.p=e3;}
+    blocks.push(blk);}
+  const BR=classRecords(d);const ins=cat(blocks);const out=cat([d.slice(0,BR.e),ins,d.slice(BR.e)]);const ov=dv(out),v=dv(d);
+  ov.setUint32(BR.o,v.getUint32(BR.o,true)+ins.length,true);ov.setUint32(BR.cntPos,BR.count+add.length,true);
+  return {data:out,added:add.map(ui=>U.classes[ui].name)};}
+function graftable(C,U,key,parent){const e=U.O.find(x=>x.class=='apiEntity'&&x.entity==key&&(parent?x.path==parent:!x.path));if(!e)return {why:'no '+(parent?parent+'/':'top-level entity ')+key+' in '+U.baseName};
   const sub=U.O.filter(x=>x.o>=e.o&&x.end<=e.end);const map=new Map();const missing=[],differ=[];
-  for(const x of sub){if(map.has(x.ci))continue;const nm=U.S.classes[x.ci].name;const ci=C.S.classes.findIndex(c=>c.name==nm);
-    if(ci<0){missing.push(nm);continue;}if(classSig(C.S,ci)!==classSig(U.S,x.ci))differ.push(nm);map.set(x.ci,ci);}
+  // a class is matched by name and layout: a file may list a class twice in different layouts (see mergeClasses)
+  for(const x of sub){if(map.has(x.ci))continue;const nm=U.S.classes[x.ci].name;const sig=classSig(U.S,x.ci);
+    const same=[];C.S.classes.forEach((c,i)=>{if(c.name==nm)same.push(i);});
+    if(!same.length){missing.push(nm);continue;}const ci=same.find(i=>classSig(C.S,i)===sig);
+    if(ci==null){differ.push(nm);map.set(x.ci,same[0]);continue;}map.set(x.ci,ci);}
   if(JSON.stringify(C.S.types)!==JSON.stringify(U.S.types))differ.push('TypeList');
   return {e,sub,map,missing,differ,why:missing.length?C.baseName+' has no '+missing.join(', '):differ.length?'different layout of '+differ.join(', '):null};}
-function graft(d0,ud,key,opt){opt=opt||{};const C=readCharacter(d0),U=readCharacter(ud);const g=graftable(C,U,key);if(g.why)throw new Error(g.why);
-  if(C.O.some(x=>x.class=='apiEntity'&&x.entity==key&&!x.path)&&!opt.allowSameName)throw new Error(C.baseName+' already has '+key);
+// opt.parent: graft under a top-level entity instead of the root (an item under "Items": Rex's left pistol into a one-pistol
+// character); the parent's child count sits 9 bytes before its first child, as the root's does
+function graft(d0,ud,key,opt){opt=opt||{};let C=readCharacter(d0);const U=readCharacter(ud);let g=graftable(C,U,key,opt.parent);
+  // classes the base lacks are brought over from the donor first (opt.merge), then the part is copied as usual
+  let merged=[];if(g.why&&g.sub&&opt.merge){const m=mergeClasses(d0,ud,[...new Set(g.sub.map(x=>x.ci))]);d0=m.data;merged=m.added;C=readCharacter(d0);g=graftable(C,U,key,opt.parent);}
+  if(g.why)throw new Error(g.why);
+  const done=(r)=>{if(merged.length)r.log.unshift('added '+merged.length+' component classes from '+U.baseName+': '+merged.join(', '));return r;};
+  if(C.O.some(x=>x.class=='apiEntity'&&x.entity==key&&(opt.parent?x.path==opt.parent:!x.path))&&!opt.allowSameName)throw new Error(C.baseName+' already has '+key);
+  if(opt.parent)return done(graftUnder(C,U,d0,ud,key,g,opt.parent));
   const {e,sub,map}=g;const v=dv(d0);
   // the block: class prefix + object, with class numbers remapped and fresh GUIDs on the entity and its components
   const s0=e.o-5;const blk=ud.slice(s0,e.end);const bv=dv(blk);
@@ -425,7 +572,26 @@ function graft(d0,ud,key,opt){opt=opt||{};const C=readCharacter(d0),U=readCharac
   const entries=[];const unlisted=[];
   for(const p of paths)for(const q of [p,p.replace(/_dx11\./,'_nxg.')]){if(known.has(q))continue;known.add(q);const r=recs.get(q);if(r)r.forEach(x=>entries.push([q,x]));else if(q==p)unlisted.push(p);}
   const out=entries.length?addDependencies(d,entries):d;
-  return {data:out,log:['grafted '+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')],paths:[...paths],unlisted};}
+  return done({data:out,log:['grafted '+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')],paths:[...paths],unlisted});}
+
+function graftUnder(C,U,d0,ud,key,g,parent){const {e,sub,map}=g;const v=dv(d0);
+  const P=C.O.find(x=>x.class=='apiEntity'&&x.entity==parent&&!x.path);if(!P)throw new Error(C.baseName+' has no '+parent);
+  const inside=C.O.filter(x=>x.o>P.o&&x.end<=P.end);const kids=inside.filter(x=>!inside.some(y=>y!==x&&y.o<x.o&&x.end<=y.end));
+  if(!kids.length)throw new Error(C.baseName+"'s "+parent+' is empty');
+  const cntPos=kids[0].o-9;if(v.getUint32(cntPos,true)!==kids.length)throw new Error('unexpected layout of '+parent+' in '+C.file);
+  const s0=e.o-5;const blk=ud.slice(s0,e.end);const bv=dv(blk);
+  for(const x of sub){bv.setUint32(x.o-4-s0,map.get(x.ci),true);if(U.D.isComp(x.ci))blk.set(rand16(),x.o+18-s0);}
+  const pos=kids[kids.length-1].end;const n=blk.length;const d=cat([d0.slice(0,pos),blk,d0.slice(pos)]);const ov=dv(d);
+  ov.setUint32(cntPos,kids.length+1,true);
+  const last=kids[kids.length-1];for(const x of C.O)if(x.o<last.o&&x.end>=last.end)ov.setUint32(x.o,v.getUint32(x.o,true)+n,true);   // the parent and the root, which hold the new item
+  ov.setUint32(C.olo,v.getUint32(C.olo,true)+n,true);
+  const paths=new Set();for(const x of sub){const T=U.D.traceOf(x);for(const [nm,k,p] of T)if(k=='handle'){const hp=handlePath(ud,p);if(hp)paths.add(hp.toLowerCase());}}
+  const H=Deps(d);const known=new Set();for(let k=0;k<H.nrec;k++)known.add(H.path(H.recNode(k)).toLowerCase());
+  const DU=Deps(ud);const recs=new Map();for(let k=0;k<DU.nrec;k++){const q=DU.path(DU.recNode(k)).toLowerCase();if(!recs.has(q))recs.set(q,[]);recs.get(q).push(DU.recs[k]);}
+  const entries=[];const unlisted=[];
+  for(const p of paths)for(const q of [p,p.replace(/_dx11\./,'_nxg.')]){if(known.has(q))continue;known.add(q);const r=recs.get(q);if(r)r.forEach(x=>entries.push([q,x]));else if(q==p)unlisted.push(p);}
+  const out=entries.length?addDependencies(d,entries):d;
+  return {data:out,log:['grafted '+parent+'/'+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')],paths:[...paths],unlisted};}
 
 // ---------- check: every top-level object decodes to its exact size
 function verify(d){const C=readCharacter(d);const D=new Dec(d,C.S);let bad=0;
@@ -446,8 +612,17 @@ function zip(files){const local=[],central=[];let off=0;
 
 // part names a model offers ("$Name" entries), for the render object's Special Name
 function specialNames(m){const out=[];for(let i=0;i<m.length-2;i++){if(m[i]===36&&(i==0||m[i-1]===0)){let e=i+1;while(e<m.length&&e-i<64&&((m[e]>=48&&m[e]<=57)||(m[e]>=65&&m[e]<=90)||(m[e]>=97&&m[e]<=122)||m[e]===95))e++;
-  if(m[e]===0&&e-i>3){const s=latin(m,i+1,e);if(!out.includes(s))out.push(s);}}}return out;}
+  if(m[e]===0&&e-i>3){const s=latin(m,i+1,e);if(!out.includes(s))out.push(s);}}}
+  return out.length?out:objectNames(m);}
+// a .gsc without "$Name" entries names its objects as length-prefixed strings (Hat_CloneTrooperEpisodeIII); background
+// characters draw nothing for "[All Specials]", so the render object needs one of these. Most-used first, materials (_Mat) left out.
+function objectNames(m){const seen=new Map();const isId=(c)=>(c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122)||c===95;
+  for(let i=1;i<m.length-4;i++){const c=m[i];if(!((c>=65&&c<=90)||(c>=97&&c<=122))||isId(m[i-1]))continue;let e=i;while(e<m.length&&e-i<64&&isId(m[e]))e++;
+    if(m[e]!==0||e-i<4)continue;const s=latin(m,i,e);if(/_mat$|shader|string|texture|shadow|impostor/i.test(s)||s===s.toLowerCase()){i=e;continue;}
+    const prefixed=m[i-1]===e-i+1;const k=seen.get(s)||{n:0,prefixed:false,at:i};k.n++;k.prefixed=k.prefixed||prefixed;seen.set(s,k);i=e;}
+  return [...seen].filter(([,k])=>k.prefixed).sort((a,b)=>b[1].n-a[1].n||a[1].at-b[1].at).map(([s])=>s);}
 
-return {graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
+const unhex=(h)=>{const c=h.replace(/\s+/g,'');const o=new Uint8Array(c.length>>1);for(let i=0;i<o.length;i++)o[i]=parseInt(c.substr(2*i,2),16);return o;};
+return {bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
 })();
 if(typeof module!='undefined')module.exports=PF;

@@ -3,3 +3,4 @@
 /src-tauri/gen/
 /src-tauri/target/
 /public/character-maker.html
+/public/forge-lib.js

@@ -1,0 +1,52 @@
+{
+  "name": "Background Character Colours",
+  "version": "1.4.0",
+  "description": "Owns the game's background-character colour palette and combines the colour changes of every enabled mod.",
+  "actions": [
+    {
+      "typeId": "register-shared-assembly-action",
+      "payload": {
+        "name": "omp-lswtss-population-palette",
+        "path": "omp-lswtss-population-palette.dll"
+      }
+    },
+    {
+      "typeId": "register-mod-action-type-action",
+      "payload": {
+        "id": "population-palette/set",
+        "executeModActionSharedAssemblyName": "omp-lswtss-population-palette",
+        "executeModActionStaticTypeName": "OMP.LSWTSS.PopulationPalette+SetAction"
+      }
+    },
+    {
+      "typeId": "register-mod-action-type-action",
+      "payload": {
+        "id": "population-palette/cell",
+        "executeModActionSharedAssemblyName": "omp-lswtss-population-palette",
+        "executeModActionStaticTypeName": "OMP.LSWTSS.PopulationPalette+CellAction"
+      }
+    },
+    {
+      "typeId": "register-mod-action-type-action",
+      "payload": {
+        "id": "population-palette/serve",
+        "executeModActionSharedAssemblyName": "omp-lswtss-population-palette",
+        "executeModActionStaticTypeName": "OMP.LSWTSS.PopulationPalette+ServeAction"
+      }
+    },
+    {
+      "typeId": "population-palette/serve",
+      "payload": {}
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "c-func-hook1",
+      "minVersion": "0.1.0"
+    },
+    {
+      "id": "asset-replacement",
+      "minVersion": "1.2.0"
+    }
+  ]
+}
