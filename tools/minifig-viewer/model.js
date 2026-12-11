@@ -1,5 +1,5 @@
 // Skywalker Saga GSC / GHG mesh reader (HSEM chunk, version 0xC9)
-const VAR_POS=0,VAR_UV01=5,VAR_BLEND=9;
+const VAR_POS=0,VAR_COL=2,VAR_UV01=5,VAR_BLEND=9;
 function halfToFloat(h){const s=(h&0x8000)?-1:1,e=(h>>10)&31,f=h&1023;if(e==0)return s*f*Math.pow(2,-24);if(e==31)return f?NaN:s*Infinity;return s*(1+f/1024)*Math.pow(2,e-15);}
 // skeleton (LOGH): bone names and parents, then a table of local bind matrices (row-vector, translation in the last row);
 // world = local x parent world. Returned matrices have the same memory layout a WebGL model matrix uses.
@@ -85,7 +85,11 @@ function meshParts(buf){
     return [dv.getFloat32(o,true),dv.getFloat32(o+4,true),dv.getFloat32(o+8,true)];};
   const readUV=(P,j,set)=>{const L=listWith(P,VAR_UV01);if(!L)return [0,0];const d=L.defs.find(x=>x[0]==VAR_UV01);const o=L.data+j*L.stride+d[2];
     const k=(set==1&&d[1]==6)?4:0;return [halfToFloat(dv.getUint16(o+k,true)),halfToFloat(dv.getUint16(o+k+2,true))];};
-  return {u8,dv,parts,lists,idxs,listWith,readPos,readUV};
+  // vertex colours (colour set 0): 4 bytes, blue green red alpha, as Direct3D stores them. Classic-style models (the
+  // classic blasters) are painted this way instead of with a texture
+  const readCol=(P,j)=>{const L=listWith(P,VAR_COL);if(!L)return null;const d=L.defs.find(x=>x[0]==VAR_COL);if(d[1]!=9)return null;const o=L.data+j*L.stride+d[2];
+    return [u8[o+2]/255,u8[o+1]/255,u8[o]/255,u8[o+3]/255];};
+  return {u8,dv,parts,lists,idxs,listWith,readPos,readUV,readCol};
 }
 
 // the standard minifig body from the game's super_minifig_dx11.ghg: its most detailed piece for each
@@ -99,7 +103,7 @@ function minifigBody(buf){const M=meshParts(buf);
     return {slot,pos,uv0,uv,idx};});}
 
 function parseModel(buf){
-  const {u8,dv,parts,lists,idxs,listWith,readPos,readUV}=meshParts(buf);
+  const {u8,dv,parts,lists,idxs,listWith,readPos,readUV,readCol}=meshParts(buf);
   const has=(P,v)=>!!listWith(P,v);
   // which material each part draws with: LTMU names (variants and shadow impostors aside) and the PSID draw list
   const mats=materialNames(u8,dv);const pm=partMaterials(u8,dv,parts.length,mats.length);parts.forEach((P,i)=>P.mat=pm?pm[i]:-1);
@@ -117,8 +121,12 @@ function parseModel(buf){
     return groups.map(g=>{const P=g.part,I=idxs[P.idx];
       const pos=new Float32Array(P.vcnt*3),uv0=new Float32Array(P.vcnt*2),uv1=new Float32Array(P.vcnt*2);
       for(let j=0;j<P.vcnt;j++){const p=readPos(P,P.voff+j);pos.set(p,j*3);uv0.set(readUV(P,P.voff+j,0),j*2);uv1.set(readUV(P,P.voff+j,1),j*2);}
+      // only kept when it paints something: most models carry plain white
+      let col=has(P,VAR_COL)?new Float32Array(P.vcnt*4):null,painted=false;
+      if(col)for(let j=0;j<P.vcnt;j++){const c=readCol(P,P.voff+j);if(!c){col=null;break;}col.set(c,j*4);if(c[0]<0.98||c[1]<0.98||c[2]<0.98)painted=true;}
+      if(!painted)col=null;
       const idx=new Uint16Array(P.icnt);for(let k=0;k<P.icnt;k++)idx[k]=dv.getUint16(I.data+2*(P.ioff+k),true);
-      return {pos,uv0,uv1,idx,mn:g.mn,mx:g.mx,mat:P.mat};});};
+      return {pos,uv0,uv1,idx,col,mn:g.mn,mx:g.mx,mat:P.mat};});};
   const hasUV1=use.some(P=>{const L=listWith(P,VAR_UV01);const d=L&&L.defs.find(x=>x[0]==VAR_UV01);return d&&d[1]==6;});
   let pieces=build(use),rigid=build(rigidUse);
   const skinned=use.some(P=>has(P,VAR_BLEND));const bones=parseSkeleton(u8,dv);let variants=null;

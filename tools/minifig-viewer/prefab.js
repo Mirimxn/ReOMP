@@ -413,7 +413,8 @@ function apply(d0,plan,ctx){
   for(const sw of plan.pathSwaps||[]){const want=sw.from.toLowerCase();
     for(const p of findAll(d0,enc(want)).concat(want!==sw.from?findAll(d0,enc(sw.from)):[])){const h=p-25;if(h<0)continue;
       if(d0[h]!==2||d0[h+1]!==0||d0[h+2]!==0||d0[h+3]!==0||d0[h+4]!==1)continue;
-      const hp=handlePath(d0,h);if(!hp||hp.toLowerCase()!==want||edits.some(e=>e[0]==h))continue;putHandle(h,sw.path,sw.id);}}
+      const hp=handlePath(d0,h);if(!hp||hp.toLowerCase()!==want||edits.some(e=>e[0]==h))continue;putHandle(h,sw.path,sw.id);
+      if(!modelSwaps.some(m=>m[0]==hp&&m[1]==sw.path))modelSwaps.push([hp,sw.path,sw.id]);}}   // and the new file joins the load list
   for(const h of plan.handleSwaps||[]){if(edits.some(e=>e[0]==h.pos))continue;const old=handlePath(d0,h.pos);putHandle(h.pos,h.path,h.id);
     if(old&&!modelSwaps.some(m=>m[0]==old&&m[1]==h.path))modelSwaps.push([old,h.path,h.id]);}
   // donors: swap handles for the donor's (same resource ids), and remember their load-list records

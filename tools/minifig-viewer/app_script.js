@@ -20,15 +20,15 @@ function say(msg,err){statusEl.textContent=msg;statusEl.hidden=false;statusEl.cl
 
 // ---------- renderer: plain WebGL; per material a colour map (base colour + print), normal, BRDF and emission maps, each on either UV set
 const canvas=$('view');const gl=canvas.getContext('webgl',{antialias:true,alpha:true});
-const VS=`attribute vec3 p;attribute vec3 n;attribute vec2 t0;attribute vec2 t1;attribute vec4 g0;attribute vec4 g1;
-uniform mat4 mvp;uniform mat4 model;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
-void main(){vec4 w=model*vec4(p,1.);vw=w.xyz;vn=mat3(model)*n;vg0=vec4(mat3(model)*g0.xyz,g0.w);vg1=vec4(mat3(model)*g1.xyz,g1.w);vt0=t0;vt1=t1;gl_Position=mvp*vec4(p,1.);}`;
-const FS=`precision mediump float;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
+const VS=`attribute vec3 p;attribute vec3 n;attribute vec2 t0;attribute vec2 t1;attribute vec4 g0;attribute vec4 g1;attribute vec4 vc;
+uniform mat4 mvp;uniform mat4 model;varying vec4 vvc;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
+void main(){vec4 w=model*vec4(p,1.);vw=w.xyz;vn=mat3(model)*n;vg0=vec4(mat3(model)*g0.xyz,g0.w);vg1=vec4(mat3(model)*g1.xyz,g1.w);vt0=t0;vt1=t1;vvc=vc;gl_Position=mvp*vec4(p,1.);}`;
+const FS=`precision mediump float;varying vec4 vvc;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
 uniform sampler2D mC,mN,mB,mE,mDN,mDB,mP;uniform vec4 use;uniform vec4 uvs;uniform vec4 flp;uniform vec3 eye;uniform float flatc;uniform vec4 tint;uniform float dxn;uniform float unlit;uniform float cut;
 uniform vec3 useD;uniform vec2 uvsD;uniform vec2 flpD;
 vec2 pick(float s,float f){vec2 u=s>0.5?vt1:vt0;return f>0.5?vec2(u.x,1.-u.y):u;}
 void main(){
-  vec4 c=flatc>0.5?tint:texture2D(mC,pick(uvs.x,flp.x));vec3 base=pow(c.rgb,vec3(2.2));
+  vec4 c=flatc>0.5?tint:texture2D(mC,pick(uvs.x,flp.x));if(flatc<0.5)c.rgb*=vvc.rgb;vec3 base=pow(c.rgb,vec3(2.2));   // vertex colours paint over the colour map
   // a face's layers (eyes, brows, lips…) are see-through where their picture is: the head shows through
   float alpha=flatc>0.5?tint.a:(cut>0.5?c.a:1.);if(cut>0.5&&alpha<0.02)discard;
   if(unlit>0.5){gl_FragColor=vec4(c.rgb,alpha);return;}
@@ -54,7 +54,7 @@ function initGL(){
   const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;};
   prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
   if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
-  loc={};for(const a of ['p','n','t0','t1','g0','g1'])loc[a]=gl.getAttribLocation(prog,a);
+  loc={};for(const a of ['p','n','t0','t1','g0','g1','vc'])loc[a]=gl.getAttribLocation(prog,a);
   uni={};for(const u of ['mvp','model','eye','flatc','unlit','cut','tint','mC','mN','mB','mE','mDN','mDB','mP','use','uvs','flp','dxn','useD','uvsD','flpD'])uni[u]=gl.getUniformLocation(prog,u);
   gl.uniform1i(uni.mC,0);gl.uniform1i(uni.mN,1);gl.uniform1i(uni.mB,2);gl.uniform1i(uni.mE,3);gl.uniform1i(uni.mDN,4);gl.uniform1i(uni.mDB,5);gl.uniform1i(uni.mP,6);
   const one=(rgba)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(rgba));return t;};
@@ -74,8 +74,8 @@ function tangents(pos,nrm,uv,idx){const nv=pos.length/3,t=new Float32Array(nv*3)
   for(let k=0;k<nv;k++){const N=[nrm[k*3],nrm[k*3+1],nrm[k*3+2]];let T=[t[k*3],t[k*3+1],t[k*3+2]];const d=dot3(N,T);T=norm3([T[0]-N[0]*d,T[1]-N[1]*d,T[2]-N[2]*d]);
     const w=dot3(cross3(N,T),[b[k*3],b[k*3+1],b[k*3+2]])<0?-1:1;out.set([T[0],T[1],T[2],w],k*4);}return out;}
 function buf(data,target){const t=target||gl.ARRAY_BUFFER;const b=gl.createBuffer();gl.bindBuffer(t,b);gl.bufferData(t,data,gl.STATIC_DRAW);return b;}
-function geom(pos,uv0,uv1,idx){if(!gl||!prog)return null;const n=normals(pos,idx);
-  return {p:buf(pos),n:buf(n),t0:buf(uv0),t1:buf(uv1||uv0),g0:buf(tangents(pos,n,uv0,idx)),g1:buf(tangents(pos,n,uv1||uv0,idx)),i:buf(idx,gl.ELEMENT_ARRAY_BUFFER),count:idx.length};}
+function geom(pos,uv0,uv1,idx,col){if(!gl||!prog)return null;const n=normals(pos,idx);
+  return {p:buf(pos),n:buf(n),t0:buf(uv0),t1:buf(uv1||uv0),g0:buf(tangents(pos,n,uv0,idx)),g1:buf(tangents(pos,n,uv1||uv0,idx)),i:buf(idx,gl.ELEMENT_ARRAY_BUFFER),count:idx.length,vc:col?buf(col):null};}
 const sub3=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
   cross3=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],norm3=(a)=>{const l=Math.hypot(a[0],a[1],a[2])||1;return [a[0]/l,a[1]/l,a[2]/l];};
 const M={mul(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s;}return o;},
@@ -102,6 +102,8 @@ function drawMesh(g,mvp,model,eye,surf,flatColor){if(!g)return;
   if(surf){gl.uniform1f(uni.flatc,0);bindMaps(surf);}
   else{gl.uniform1f(uni.flatc,1);gl.uniform1f(uni.cut,0);gl.uniform4fv(uni.tint,flatColor);gl.uniform4fv(uni.use,[1,0,0,0]);}
   for(const [k,sz] of [['p',3],['n',3],['t0',2],['t1',2],['g0',4],['g1',4]]){if(loc[k]<0)continue;gl.bindBuffer(gl.ARRAY_BUFFER,g[k]);gl.enableVertexAttribArray(loc[k]);gl.vertexAttribPointer(loc[k],sz,gl.FLOAT,false,0,0);}
+  if(loc.vc>=0){if(g.vc){gl.bindBuffer(gl.ARRAY_BUFFER,g.vc);gl.enableVertexAttribArray(loc.vc);gl.vertexAttribPointer(loc.vc,4,gl.FLOAT,false,0,0);}
+    else{gl.disableVertexAttribArray(loc.vc);gl.vertexAttrib4f(loc.vc,1,1,1,1);}}
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.i);gl.drawElements(gl.TRIANGLES,g.count,gl.UNSIGNED_SHORT,0);}
 function frame(){requestAnimationFrame(frame);drawFrame();drawOutline();readPick();}
 // the selected part or body piece: an outline. The piece is drawn again, pushed out along its normals and a little
@@ -291,11 +293,11 @@ function customBody(model){const B={};for(const b of model.bones||[])B[b.name]=b
     else if(Math.abs(c[0])<0.03&&c[1]<hips+0.015&&pc.mx[1]-pc.mn[1]<0.06)slot='hips';
     else if(c[1]>hips)slot=c[2]<0?'body_front':'body_back';   // the face looks along -z
     else slot=c[0]>0?'leg_l':'leg_r';
-    out.push({g:geom(pc.pos,pc.uv0,model.hasUV1?pc.uv1:pc.uv0,pc.idx),slot,follows:null});}
+    out.push({g:geom(pc.pos,pc.uv0,model.hasUV1?pc.uv1:pc.uv0,pc.idx,pc.col),slot,follows:null});}
   // the hips (and waist) are rigid pieces in these bodies
   const mats=model.materials||[];
   for(const pc of model.rigid||[]){const cy=(pc.mn[1]+pc.mx[1])/2;if(/HIPS/i.test(mats[pc.mat]||'')&&cy>hips-0.04&&cy<neck-0.08&&!out.some(o=>o.slot=='hips'&&o.cy==cy)){
-    out.push({g:geom(pc.pos,pc.uv0,model.hasUV1?pc.uv1:pc.uv0,pc.idx),slot:'hips',follows:null,cy});}}
+    out.push({g:geom(pc.pos,pc.uv0,model.hasUV1?pc.uv1:pc.uv0,pc.idx,pc.col),slot:'hips',follows:null,cy});}}
   return out;}
 function slotFor(s){return $('swapLR').checked?({arm_l:'arm_r',arm_r:'arm_l',leg_l:'leg_r',leg_r:'leg_l',hand_l:'hand_r',hand_r:'hand_l'}[s]||s):s;}
 
@@ -420,7 +422,7 @@ function addPart(name,model,opts={}){
   if(model){p.meshes=meshesOf(model);uvDefaults(p.surface,model);setupMats(p);p.fit=boneFit(model);if(p.fit)p.place={x:0,y:0,z:0};}parts.push(p);if(!opts.collapsed)expanded.add('p'+p.id);return p;}
 // parts whose colour sits in the material's base layer (diffuse_0), which the game maps with the second UV pair
 const baseLayer=(n)=>/PAULDRON|TORSOATTACHMENT|ADDITIONALMODEL|FACETEX/i.test(n);
-function meshesOf(model){return model.pieces.map(pc=>geom(pc.pos,pc.uv0,model.hasUV1?pc.uv1:pc.uv0,pc.idx));}
+function meshesOf(model){return model.pieces.map(pc=>geom(pc.pos,pc.uv0,model.hasUV1?pc.uv1:pc.uv0,pc.idx,pc.col));}
 // default UV sets: rigid models (.gsc, helmets) print on UV 2 and take their maps from UV 1; skinned ones (body parts) use
 // UV 1 for everything (their maps on UV 2 showed the leg and torso details in the wrong place, unlike the game)
 // Other skinned models (droids, Grievous, additional models) follow the game's layers: the decal layer (diffuse_1, normal_1,
@@ -774,6 +776,26 @@ function openPicker(row,re,ph,cb){row.querySelector('.pick-wrap')?.remove();cons
     for(const p of all){if(!terms.every(x=>p.includes(x)))continue;if(++n>150)break;const b=document.createElement('button');b.type='button';b.textContent=p;b.onclick=()=>{w.remove();cb(p);};list.append(b);}
     if(!n)list.textContent=all.length?'Nothing matches.':'No such files in the game index.';};
   q.oninput=show;w.append(q,list);row.append(w);show();q.focus();}
+// the preview scene's held items should show the models the prefab ends with, also when the prefab already had them
+// (a character reopened from its mod, whose scene was made before): a scene item model nothing in the prefab uses is
+// paired with the prefab item named after it (BLASTERMEDIUM_BLACK for blastermedium_dx11.gsc), or with the one
+// custom-model item when only one is left
+function sceneItemSync(sceneBytes,done){if(!CH)return [];
+  const txt=PF.latin(sceneBytes,0,sceneBytes.length),seen=new Set();
+  for(const m of txt.matchAll(/chars\/items\/[A-Za-z0-9_\/]+_dx11\.gsc/gi)){const h=m.index-25;
+    if(h>=0&&sceneBytes[h]===2&&sceneBytes[h+1]===0&&sceneBytes[h+4]===1)seen.add(m[0].toLowerCase());}
+  const finals=CH.items.map(it=>{const sw=done.find(x=>x.from.toLowerCase()==it.model.toLowerCase());
+    const h=PF.itemHandles(CH.C,it).find(x=>x.field=='Model Resource'&&x.path&&x.path.toLowerCase()==it.model.toLowerCase());
+    return {name:((it.renders[0]&&it.renders[0].path)||it.path).split('/').pop().toLowerCase(),model:(sw?sw.path:it.model).toLowerCase(),
+      id:sw?sw.id:h?CH.bytes.slice(h.pos+5,h.pos+21):null};}).filter(f=>f.id);
+  const used=new Set(finals.map(f=>f.model)),out=[];
+  const left=[...seen].filter(p=>!used.has(p)&&!done.some(x=>x.from.toLowerCase()==p));
+  const want=finals.filter(f=>!seen.has(f.model));
+  for(const p of left){const stem=p.split('/').pop().replace(/_dx11\.gsc$/,'');
+    let f=want.filter(w=>w.name.startsWith(stem));
+    if(f.length!=1){const custom=want.filter(w=>/\/custom\//.test(w.model));if(left.length==1&&custom.length==1)f=custom;}
+    if(f.length==1)out.push({from:p,path:f[0].model,id:f[0].id});}
+  return out;}
 function itemSwaps(){const out=[];if(!CH||!CH.itemEdits)return out;
   for(const it of CH.items){const ed=CH.itemEdits[it.path];if(!ed)continue;const hs=PF.itemHandles(CH.C,it);
     if(ed.model)for(const h of hs)if(h.field=='Model Resource'&&h.path&&h.path.toLowerCase()==it.model.toLowerCase())out.push({pos:h.pos,path:ed.model.path,id:ed.model.id});
@@ -1030,7 +1052,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(!replace)resources.unshift(prefabRel);
   let sceneRel=null;
   let scenePath=null;
-  if(CH.scene&&!npc){const sc=PF.apply(CH.scene.bytes,{...plan,handleSwaps:[],floats:[],flags:[],pathSwaps:itemPathSwaps},{textures:texList});   // item changes hold places in the prefab, not in the preview scene
+  if(CH.scene&&!npc){const sc=PF.apply(CH.scene.bytes,{...plan,handleSwaps:[],floats:[],flags:[],pathSwaps:itemPathSwaps.concat(sceneItemSync(CH.scene.bytes,itemPathSwaps))},{textures:texList});   // item changes hold places in the prefab, not in the preview scene
     sceneRel=dir+pname.toUpperCase()+'_CHEAPMINIFIG.SCENE_BAKED';scenePath=sc.selfPath;files.push([sceneRel,sc.data]);}
   // a population character's new files take over the resource ids of the files they replace (PF.apply's idMap)
   {const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');const ids=Object.keys(pre.idMap||{});
