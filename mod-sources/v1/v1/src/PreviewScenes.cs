@@ -117,6 +117,45 @@ public static partial class V1
         VehicleLog($"Vehicle previews: wrote the list of {lines.Count} usable preview bases to omp-data\\vehicle-previews\\preview-bases.txt");
     }
 
+    // Writes omp-data\character-previews\roster.json: every Characters entry with its class, base character and
+    // preview graph, for the Mod Manager's "Outfit of" and "Preview slot" searches. Custom rows (OMP_…) are
+    // included, so a character can be made an outfit of another mod's character.
+    static void WriteRosterList(Collectables.Table.NativeHandle table)
+    {
+        int nameCol = FindColumn(table, "DisplayStringID"), classCol = FindColumn(table, "CharacterClass"), baseCol = FindColumn(table, "BaseCharacter"),
+            cheapCol = FindColumn(table, "Cheap Graph"), playableCol = FindColumn(table, "IsPlayable"), outfitCol = FindColumn(table, "CurrentlySelectedOutfit");
+        string Str(Collectables.EntryValues.NativeHandle row, int col)
+        {
+            if (col < 0) return "";
+            var p = GetValuePtr(row, (uint)col);
+            if (p == nint.Zero) return "";
+            return KindOf((uint)col) == ValueKind.Graph ? ((Collectables.GraphVal.NativeHandle)p).Val2.ResourcePath1 ?? "" : ((Collectables.StringVal.NativeHandle)p).Val ?? "";
+        }
+        bool Bool(Collectables.EntryValues.NativeHandle row, int col) =>
+            col >= 0 && GetValuePtr(row, (uint)col) is var p && p != nint.Zero && ((Collectables.BoolVal.NativeHandle)p).Val;
+
+        var rows = new List<Dictionary<string, object>>();
+        for (uint r = 0; r < (uint)table.Values.Length; r++)
+        {
+            var row = table.Values[r];
+            var cls = classCol >= 0 && GetValuePtr(row, (uint)classCol) is var cp && cp != nint.Zero ? ((Collectables.EnumVal.NativeHandle)cp).Val.Index : -1;
+            rows.Add(new Dictionary<string, object>
+            {
+                ["entry"] = EntryLabel(table, r),
+                ["name"] = Str(row, nameCol),
+                ["class"] = cls,
+                ["base"] = Str(row, baseCol),
+                ["outfit"] = Bool(row, outfitCol),
+                ["playable"] = Bool(row, playableCol),
+                ["preview"] = Str(row, cheapCol),
+            });
+        }
+        var outDir = Path.Combine(Environment.CurrentDirectory, "omp-data", "character-previews");
+        Directory.CreateDirectory(outDir);
+        File.WriteAllText(Path.Combine(outDir, "roster.json"), System.Text.Json.JsonSerializer.Serialize(rows));
+        VehicleLog($"Roster list: wrote {rows.Count} entries to omp-data\\character-previews\\roster.json");
+    }
+
     static int FindColumn(Collectables.Table.NativeHandle table, string name)
     {
         for (int c = 0; c < _columnKinds.Length; c++)

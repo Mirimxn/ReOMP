@@ -526,6 +526,12 @@ public static partial class V1
         try { AssignCustomVehiclePreviews(table, tableName); }
         catch (Exception e) { VehicleLog($"Vehicle previews: FAILED: {e}"); }
 
+        if (string.Equals(tableName, "Characters", StringComparison.OrdinalIgnoreCase))
+        {
+            try { WriteRosterList(table); }
+            catch (Exception e) { VehicleLog($"Roster list: could not write it: {e.Message}"); }
+        }
+
         try { WritePreviewBaseList(table); }
         catch (Exception e) { VehicleLog($"Vehicle previews: could not write the preview base list: {e.Message}"); }
     }

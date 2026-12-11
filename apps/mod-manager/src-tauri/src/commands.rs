@@ -1366,6 +1366,31 @@ pub async fn mod_manifest(app: AppHandle, id: String) -> Result<String, String> 
         .map_err(|e| e.to_string())?
 }
 
+/// A file v1 writes into the game's omp-data folder (the roster list behind the character maker's searches).
+#[tauri::command]
+pub async fn omp_data(app: AppHandle, path: String) -> Result<tauri::ipc::Response, String> {
+    let rel = path.replace('\\', "/");
+    if rel.is_empty() || rel.starts_with('/') || rel.split('/').any(|s| s.is_empty() || s == "." || s == ".." || s.contains(':')) {
+        return Err(format!("\"{path}\" isn't a plain path inside omp-data"));
+    }
+    let dir = asset_index(&app)?.game_dir.join("omp-data");
+    std::fs::read(dir.join(&rel)).map(tauri::ipc::Response::new).map_err(|e| format!("omp-data/{rel}: {e}"))
+}
+
+/// A file of the installed version of a mod, by its path in the mod folder: the character maker reads a
+/// character's preview scene this way (v1 reads it from the mod, so it is not in the game folder).
+#[tauri::command]
+pub async fn mod_file(app: AppHandle, id: String, path: String) -> Result<tauri::ipc::Response, String> {
+    let zip = {
+        let state = app.state::<AppState>();
+        let core = lock(&state);
+        installed_zip(&core, &id)?.0
+    };
+    tauri::async_runtime::spawn_blocking(move || crate::update::read_mod_file(&zip, &path).map(tauri::ipc::Response::new))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// The character maker's "update its own mod": the request body is a ZIP of the
 /// changed and new files relative to the mod folder (with its mod.json), and the
 /// `mod-id` header names the mod. The installed version's ZIP with those files is

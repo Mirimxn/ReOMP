@@ -91,6 +91,10 @@ window.MM=(()=>{
     },
     // the installed version's mod.json, and a new version of the mod made from it with the changed files
     async manifest(id){return invoke('mod_manifest',{id});},
+    // a file inside an installed mod (its preview scene, which v1 reads from the mod and is not in the game folder)
+    // a file v1 writes into the game's omp-data folder (character-previews/roster.json)
+    async ompData(path){return new Uint8Array(await invoke('omp_data',{path}));},
+    async modFile(id,path){return new Uint8Array(await invoke('mod_file',{id,path}));},
     // the character names in the game's background-character palette (CHARACTERPALETTEDATA.PRJ)
     async paletteCharacters(){return invoke('palette_characters');},
     async update(id,zip){

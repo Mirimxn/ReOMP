@@ -25,10 +25,10 @@ uniform mat4 mvp;uniform mat4 model;varying vec4 vvc;varying vec3 vn;varying vec
 void main(){vec4 w=model*vec4(p,1.);vw=w.xyz;vn=mat3(model)*n;vg0=vec4(mat3(model)*g0.xyz,g0.w);vg1=vec4(mat3(model)*g1.xyz,g1.w);vt0=t0;vt1=t1;vvc=vc;gl_Position=mvp*vec4(p,1.);}`;
 const FS=`precision mediump float;varying vec4 vvc;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
 uniform sampler2D mC,mN,mB,mE,mDN,mDB,mP;uniform vec4 use;uniform vec4 uvs;uniform vec4 flp;uniform vec3 eye;uniform float flatc;uniform vec4 tint;uniform float dxn;uniform float unlit;uniform float cut;
-uniform vec3 useD;uniform vec2 uvsD;uniform vec2 flpD;
+uniform vec3 useD;uniform vec2 uvsD;uniform vec2 flpD;uniform float paint;
 vec2 pick(float s,float f){vec2 u=s>0.5?vt1:vt0;return f>0.5?vec2(u.x,1.-u.y):u;}
 void main(){
-  vec4 c=flatc>0.5?tint:texture2D(mC,pick(uvs.x,flp.x));if(flatc<0.5)c.rgb*=vvc.rgb;vec3 base=pow(c.rgb,vec3(2.2));   // vertex colours paint over the colour map
+  vec4 c=flatc>0.5?tint:texture2D(mC,pick(uvs.x,flp.x));if(flatc<0.5)c.rgb=paint>0.5?vvc.rgb:c.rgb;vec3 base=pow(c.rgb,vec3(2.2));   // a vertex-painted model (classic blasters) shows its own colours, not the item's tint, as in Forge
   // a face's layers (eyes, brows, lips…) are see-through where their picture is: the head shows through
   float alpha=flatc>0.5?tint.a:(cut>0.5?c.a:1.);if(cut>0.5&&alpha<0.02)discard;
   if(unlit>0.5){gl_FragColor=vec4(c.rgb,alpha);return;}
@@ -55,7 +55,7 @@ function initGL(){
   prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
   if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
   loc={};for(const a of ['p','n','t0','t1','g0','g1','vc'])loc[a]=gl.getAttribLocation(prog,a);
-  uni={};for(const u of ['mvp','model','eye','flatc','unlit','cut','tint','mC','mN','mB','mE','mDN','mDB','mP','use','uvs','flp','dxn','useD','uvsD','flpD'])uni[u]=gl.getUniformLocation(prog,u);
+  uni={};for(const u of ['mvp','model','eye','flatc','unlit','cut','tint','mC','mN','mB','mE','mDN','mDB','mP','use','uvs','flp','dxn','useD','uvsD','flpD','paint'])uni[u]=gl.getUniformLocation(prog,u);
   gl.uniform1i(uni.mC,0);gl.uniform1i(uni.mN,1);gl.uniform1i(uni.mB,2);gl.uniform1i(uni.mE,3);gl.uniform1i(uni.mDN,4);gl.uniform1i(uni.mDB,5);gl.uniform1i(uni.mP,6);
   const one=(rgba)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(rgba));return t;};
   whiteTex=one([255,255,255,255]);flatNormalTex=one([128,128,255,255]);
@@ -99,6 +99,7 @@ function bindMaps(s){const use=[1,0,0,0],uvs=[0,0,0,0],flp=[0,0,0,0];gl.uniform1
   gl.uniform3fv(uni.useD,useD);gl.uniform2fv(uni.uvsD,[dn.uv,db.uv]);gl.uniform2fv(uni.flpD,[dn.flip?1:0,db.flip?1:0]);}
 function drawMesh(g,mvp,model,eye,surf,flatColor){if(!g)return;
   gl.uniformMatrix4fv(uni.mvp,false,mvp);gl.uniformMatrix4fv(uni.model,false,model);gl.uniform3fv(uni.eye,eye);
+  gl.uniform1f(uni.paint,g.vc?1:0);
   if(surf){gl.uniform1f(uni.flatc,0);bindMaps(surf);}
   else{gl.uniform1f(uni.flatc,1);gl.uniform1f(uni.cut,0);gl.uniform4fv(uni.tint,flatColor);gl.uniform4fv(uni.use,[1,0,0,0]);}
   for(const [k,sz] of [['p',3],['n',3],['t0',2],['t1',2],['g0',4],['g1',4]]){if(loc[k]<0)continue;gl.bindBuffer(gl.ARRAY_BUFFER,g[k]);gl.enableVertexAttribArray(loc[k]);gl.vertexAttribPointer(loc[k],sz,gl.FLOAT,false,0,0);}
@@ -1079,6 +1080,12 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     const added=[];
     for(const [n,d] of files){if(n==prefabRel||n==sceneRel||n=='mod.json')continue;const k=known(n);out.push([k||n,d]);
       if(!k&&resources.includes(n)){acts.push({typeId:RES_ACTION,payload:{path:n,srcPath:n}});added.push(n.split('/').pop());}}
+    // "Outfit of" and "Preview slot" apply to the mod's existing registration too
+    {const reg=acts.find(a=>a.typeId=='v1/register-custom-vehicle-action'&&a.payload&&(a.payload.prefabResourcePath||'').toLowerCase()==CH.C.selfPath.toLowerCase());
+      if(reg){const outfit=$('expOutfit').value.trim(),pb=$('expPreview').value.trim();
+        if(outfit)reg.payload.outfitOf=outfit;else delete reg.payload.outfitOf;
+        if(pb&&reg.payload.previewScene)reg.payload.previewBase=pb;
+        if(outfit){const deps=mj.dependencies||(mj.dependencies=[]);const v=deps.find(d=>d.id=='v1');if(v)v.minVersion='0.3.2';else deps.push({id:'v1',minVersion:'0.3.2'});}}}
     const pal=paletteActions(plan);const same=(x,y)=>x.toLowerCase()==y.toLowerCase();
     for(const a of pal)if(!acts.some(b=>b.typeId==a.typeId&&b.payload&&same(b.payload.character||'',a.payload.character)&&same(b.payload.element||'',a.payload.element)&&b.payload.palette==null))acts.push(a);
     if(pal.length){const deps=mj.dependencies||(mj.dependencies=[]);if(!deps.some(d=>d.id==PALETTE_DEP.id))deps.push(PALETTE_DEP);}
@@ -1147,12 +1154,42 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     const at=((e&&e.stack)||'').split('\n').slice(1).map(l=>(/at (?:async )?(?:Object\.)?([\w.$]+) \(/.exec(l)||[])[1]).filter(Boolean).slice(0,3).join(' ← ');
     say('Export failed: '+(e&&e.message||e)+(at?' [in '+at+']':''),true);console.error(e);}
   finally{btnE.disabled=false;}}
+// ---------- roster searches ("Outfit of", "Preview slot"): v1 writes the game's Characters table to
+// omp-data/character-previews/roster.json at startup (entry, class, base character, preview graph)
+const CHAR_CLASS=['Jedi','Dark Side','Hero','Bounty Hunter','Astromech Droid','Protocol Droid','Scoundrel','Villain','Scavenger','Civilian'];
+let ROSTER=null,rosterTried=0;
+async function loadRoster(){if(ROSTER||Date.now()-rosterTried<5000)return ROSTER;rosterTried=Date.now();
+  try{let bytes=null;if(self.MM)bytes=await MM.ompData('character-previews/roster.json');
+    else{const e=GAME.entries.get('omp-data/character-previews/roster.json');if(e)bytes=await readGame(e);}
+    if(bytes)ROSTER=JSON.parse(new TextDecoder().decode(bytes));}catch(e){console.warn('roster list',e);}
+  return ROSTER;}
+function rosterPicker(inputId,listId,keep,hint){const inp=$(inputId),box=$(listId);if(!inp||!box)return;
+  const show=async()=>{const R=await loadRoster();box.innerHTML='';
+    if(!R){const d=document.createElement('div');d.className='hint';d.style.padding='4px 6px';
+      d.textContent='The character list appears after the game has started once with v1 0.3.4 or later (it writes omp-data/character-previews/roster.json). You can still type an entry name.';box.append(d);box.hidden=false;return;}
+    const words=inp.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const hits=R.filter(keep).filter(r=>{const t=(r.entry+' '+r.name+' '+(CHAR_CLASS[r.class]||'')+' '+r.base).toLowerCase();return words.every(w=>t.includes(w));});
+    hits.sort((a,b)=>(a.entry.toLowerCase()==inp.value.toLowerCase()?-1:0)-(b.entry.toLowerCase()==inp.value.toLowerCase()?-1:0)||a.entry.localeCompare(b.entry));
+    for(const r of hits.slice(0,80)){const b=document.createElement('button');b.type='button';b.className='hit';
+      const n=document.createElement('span');n.className='hit-name';n.textContent=r.entry;
+      if(CHAR_CLASS[r.class]){const c=document.createElement('span');c.className='rcls';c.textContent=CHAR_CLASS[r.class];n.append(c);}
+      const d=document.createElement('span');d.className='hit-dir';d.textContent=hint(r);b.append(n,d);
+      b.onmousedown=(ev)=>{ev.preventDefault();inp.value=r.entry;box.hidden=true;inp.dispatchEvent(new Event('change'));};box.append(b);}
+    if(!hits.length){const d=document.createElement('div');d.className='hint';d.style.padding='4px 6px';d.textContent='No character matches.';box.append(d);}
+    else if(hits.length>80){const d=document.createElement('div');d.className='hint';d.style.padding='4px 6px';d.textContent=(hits.length-80)+' more: type more of the name or a class (astromech, protocol, villain…).';box.append(d);}
+    box.hidden=false;};
+  inp.addEventListener('focus',show);inp.addEventListener('input',show);inp.addEventListener('blur',()=>setTimeout(()=>box.hidden=true,150));
+  inp.addEventListener('keydown',e=>{if(e.key=='Escape')box.hidden=true;});}
+rosterPicker('expOutfit','expOutfitList',r=>true,
+  r=>[r.outfit&&r.base&&r.base!==r.entry?'outfit of '+r.base:'',/^OMP_/i.test(r.entry)?'from a mod':'',r.name].filter(Boolean).join(' · '));
+rosterPicker('expPreview','expPreviewList',r=>/\.scene_baked$/i.test(r.preview)&&!/^OMP_/i.test(r.entry),
+  r=>[r.playable?'':'not in the roster: a good slot to borrow',r.preview.split('/').pop()].filter(Boolean).join(' · '));
 $('expOutfitBase').onclick=()=>{if(CH)$('expOutfit').value=templateOf(CH.C);};
 $('exportBtn').onclick=exportMod;
 const MODE_NOTE={npc:'The mod changes this background character in one area only: a copy of the character under a new name, and the area\'s population file pointed at it while the game unpacks it. Faction, character ID, icon and preview base are not used.',replace:'The mod replaces the base character in the game: same roster slot, name and preview. Faction, character ID, icon and preview base are not used.',
   update:self.MM?'Saves your edits as the next version of the installed mod the character came from: its prefab, preview and textures are replaced, new files are added to its mod.json, and the Mod Manager installs the new version. Name, faction, ID, icon, preview base and mod folder are not used.':'Saves the edits into the mod the character came from: the same prefab and preview files, their textures, and its mod.json with any new files added. Unzip it over that mod folder. Name, faction, ID, icon, preview base and mod folder are not used.'};
 $('expMode').onchange=()=>{const m=$('expMode').value;$('expModeNote').hidden=m=='new';$('expModeNote').textContent=MODE_NOTE[m]||'';
-  for(const i of ['expFaction','expId','expIconBtn','expPreview'])if($(i))$(i).disabled=m!='new';$('expName').disabled=m=='update';$('expMod').disabled=m=='update';};
+  for(const i of ['expFaction','expId','expIconBtn'])if($(i))$(i).disabled=m!='new';for(const i of ['expPreview','expOutfit','expOutfitBase'])if($(i))$(i).disabled=m!='new'&&m!='update';$('expName').disabled=m=='update';$('expMod').disabled=m=='update';};
 // NPC editor: the manager opens this page with #npc={prefab, scene, area, uid, alias, closeUpHandle}
 const NPC=(()=>{try{const m=/[#&]npc=([^&]*)/.exec(location.hash);return m?JSON.parse(decodeURIComponent(m[1])):null;}catch(e){return null;}})();
 // a background character keeps its own palette: its colours change within it (other palettes don't apply to it)
@@ -1170,7 +1207,7 @@ async function saveFile(filename,data){
 
 // ---------- game folder: read textures, models and characters straight from the install (archives and loose files)
 const GAME={srcOf:new Map(),name:'',dats:[],entries:new Map(),byName:new Map(),loose:0,handle:null,count:0};
-const WANT=/\.(texture|dds|png|gsc|ghg|prefab_baked|scene_baked|pc_shaders|nxg_textures)$|^mod\.json$/i;
+const WANT=/\.(texture|dds|png|gsc|ghg|prefab_baked|scene_baked|pc_shaders|nxg_textures)$|^mod\.json$|roster\.json$/i;
 const SKIP_DIRS=/^(omp|omp-.*|\.git|_?aamods|audio|cut|levels|ui)$/i;   // runtime folders and areas with no character files
 const normPath=(p)=>p.replace(/\\/g,'/').replace(/^\/+/,'').toLowerCase();
 function addEntry(path,e){path=normPath(path);e.path=path;if(!GAME.entries.has(path))GAME.count++;GAME.entries.set(path,e);
@@ -1258,6 +1295,17 @@ async function autoLoadCharacter(){if(!CH||!GAME.entries.size)return;const me=CH
     if(CH!==me)return;   // another character was opened meanwhile
     await handleFiles(files,null);if(CH!==me)return;}
   if(total)say(CH.C.baseName+' loaded from the game files.');
+  // a modded character's preview scene is in its mod only (v1 reads it from there): without it the export would
+  // keep the mod's old preview, with the old items
+  if(self.MM){const m=modOf(CH.src);if(m&&m.id)try{const mj=JSON.parse(await MM.manifest(m.id));const self_=CH.C.selfPath.toLowerCase();
+    const reg=(mj.actions||[]).map(a=>a.payload||{}).find(p=>(p.prefabResourcePath||'').toLowerCase()==self_);
+    // its mod's choices show in the export, so an update keeps (or changes) them
+    if(reg&&CH===me){$('expOutfit').value=reg.outfitOf||'';if(reg.previewBase)$('expPreview').value=reg.previewBase;}
+    const pl=reg&&typeof reg.previewScene=='string'?reg:null;
+    if(pl&&!CH.scene&&CH===me){const bytes=await MM.modFile(m.id,pl.previewScene);const name=pl.previewScene.split('/').pop().toUpperCase();
+      GAME.srcOf.set(name,{path:'mods/'+m.id+'/'+pl.previewScene});await handleFiles([new File([bytes],name)],null);}}
+    catch(e){console.warn('preview scene of '+m.id,e);}}
+  if(CH!==me)return;
   skeletonFromParts();
   loadItemProps(me);}
 // a character with no body slot (MagnaGuard, droids) draws its body as an attachment; that model's skeleton is the one its

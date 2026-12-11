@@ -29,6 +29,22 @@ pub fn read_manifest(zip_path: &Path) -> Result<(String, String), String> {
     Ok((name.trim_end_matches("/mod.json").to_string(), text))
 }
 
+/// One file of a mod package, by its path relative to the mod folder (letter case ignored).
+pub fn read_mod_file(zip_path: &Path, rel: &str) -> Result<Vec<u8>, String> {
+    let (folder, _) = read_manifest(zip_path)?;
+    let want = format!("{folder}/{}", rel.replace('\\', "/")).to_lowercase();
+    let file = File::open(zip_path).map_err(|e| format!("Can't open {}: {e}", zip_path.display()))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Can't read {}: {e}", zip_path.display()))?;
+    let name = archive
+        .file_names()
+        .find(|n| n.to_lowercase() == want)
+        .map(str::to_string)
+        .ok_or_else(|| format!("{} has no {rel}", zip_path.display()))?;
+    let mut data = Vec::new();
+    archive.by_name(&name).map_err(|e| e.to_string())?.read_to_end(&mut data).map_err(|e| format!("Can't read {name}: {e}"))?;
+    Ok(data)
+}
+
 /// The files of a ZIP whose entries are relative to the mod folder (as the
 /// character maker sends them), by path.
 pub fn read_overrides(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {

@@ -46,6 +46,8 @@ Everything is logged to `omp-custom-vehicles.log` in the game folder.
 ### Previews
 
 The roster draws previews through `UIRenderTargetModelLoader::LoadGraph`, and only for paths already in the game's archives. The row's cheap graph is set to `chars/vehicles/omp_previews/<id>_cheap.scene_baked`. The LoadGraph hook routes that path to the `previewBase` slot and serves a copy of the mod's scene whose header names the slot (self path, source path and source ID from the base row, plus a unique header ID). The file hooks hide the slot's `.res` sidecar while it is overridden. Previewing the base itself restores the original. Two vehicles sharing one base do not reload when switching directly between them, so give each its own base. At startup the module writes the usable bases to `omp-data/vehicle-previews/preview-bases.txt`.
+At startup v1 also writes `omp-data/character-previews/roster.json`: every Characters entry with `entry`, `name` (DisplayStringID), `class` (CharacterClass index: 0 Jedi, 1 Dark Side, 2 Hero, 3 Bounty Hunter, 4 Astromech Droid, 5 Protocol Droid, 6 Scoundrel, 7 Villain, 8 Scavenger, 9 Civilian), `base` (BaseCharacter), `outfit`, `playable` and `preview` (cheap graph). The Mod Manager's character maker searches it for `outfitOf` and `previewBase`.
+
 
 ### Icons
 

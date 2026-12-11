@@ -73,6 +73,8 @@ fn main() {
             commands::use_manager_copies,
             commands::read_dropped,
             commands::mod_manifest,
+            commands::mod_file,
+            commands::omp_data,
             commands::package_update,
             commands::encode_bc7,
             commands::clear_file_winner,
