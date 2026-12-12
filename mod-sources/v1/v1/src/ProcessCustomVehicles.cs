@@ -393,6 +393,8 @@ public static partial class V1
         }
         catch (Exception e) { VehicleLog($"vehicle list dump failed: {e.Message}"); }
 
+        // outfits are linked once every custom row exists, so a character can be an outfit of one from a mod that loads later
+        var pendingOutfits = new List<(CustomVehicleInfo info, string? templatePath, uint row)>();
         foreach (var info in _customVehiclesInfo.Where(v => string.Equals(v.TableName, tableName, StringComparison.OrdinalIgnoreCase)))
         {
             VehicleDebug($"'{info.Id}': searching template '{info.TemplateMatch}'...");
@@ -495,28 +497,7 @@ public static partial class V1
                 catch (Exception e) { VehicleLog($"  override '{key}' failed: {e.Message}"); }
             }
 
-            // An outfit shares its character's roster slot: the same BaseCharacter (col 7) and CharacterBaseNameID (col 10)
-            // as that character's row, and it is not the slot's selected outfit (col 8).
-            if (!string.IsNullOrEmpty(info.OutfitOf))
-            {
-                if (FindEntryIndex(table, info.OutfitOf) is uint ofIndex)
-                {
-                    var of = table.Values[ofIndex];
-                    foreach (uint c in new uint[] { 7, 10 })
-                        if (c < columns)
-                            try { CopyValue(info, templatePath, GetValuePtr(of, c), GetValuePtr(created, c), c); }
-                            catch (Exception e) { VehicleLog($"  outfit col {c}: copy failed: {e.Message}"); }
-                    if (8 < columns) try { ApplyOverride(GetValuePtr(created, 8), "false", 8); } catch (Exception e) { VehicleLog($"  outfit col 8: {e.Message}"); }
-                    VehicleLog($"  '{info.Id}' is an outfit of '{info.OutfitOf}' (row {ofIndex})");
-                }
-                else
-                {
-                    // (a character from another mod is found only when that mod's entry was added first)
-                    VehicleLog($"  '{info.Id}': outfitOf '{info.OutfitOf}' not found; it gets a slot of its own");
-                    try { ApplyOverride(GetValuePtr(created, 7), info.EntryName, 7); ApplyOverride(GetValuePtr(created, 8), "true", 8); }
-                    catch (Exception e) { VehicleLog($"  own slot: {e.Message}"); }
-                }
-            }
+            if (!string.IsNullOrEmpty(info.OutfitOf)) pendingOutfits.Add((info, templatePath, newIndex));
 
             // The icon of another entry (the character it was made from) instead of the template row's
             if (!string.IsNullOrEmpty(info.IconOf))
@@ -534,6 +515,31 @@ public static partial class V1
             for (uint c = 0; c < columns; c++)
                 VehicleDebug($"  {ColumnLabel(table, c)}: {DescribeValue(GetValuePtr(created, c), c)}");
         }
+
+        // An outfit shares its character's roster slot: the same BaseCharacter (col 7) and CharacterBaseNameID (col 10)
+        // as that character's row, and it is not the slot's selected outfit (col 8).
+        // (an outfit of another custom outfit is linked after that one, so it gets the final base)
+        foreach (var (info, templatePath, row) in pendingOutfits.OrderBy(p => pendingOutfits.Any(q => string.Equals(q.info.EntryName, p.info.OutfitOf, StringComparison.OrdinalIgnoreCase)) ? 1 : 0))
+            {
+                var columns = (uint)table.Values[row].Values.Length;
+                if (FindEntryIndex(table, info.OutfitOf) is uint ofIndex)
+                {
+                    var of = table.Values[ofIndex];
+                    foreach (uint c in new uint[] { 7, 10 })
+                        if (c < columns)
+                            try { CopyValue(info, templatePath, GetValuePtr(of, c), GetValuePtr(table.Values[row], c), c); }
+                            catch (Exception e) { VehicleLog($"  outfit col {c}: copy failed: {e.Message}"); }
+                    if (8 < columns) try { ApplyOverride(GetValuePtr(table.Values[row], 8), "false", 8); } catch (Exception e) { VehicleLog($"  outfit col 8: {e.Message}"); }
+                    VehicleLog($"  '{info.Id}' is an outfit of '{info.OutfitOf}' (row {ofIndex})");
+                }
+                else
+                {
+                    // (not in the game's table, and no mod adds it)
+                    VehicleLog($"  '{info.Id}': outfitOf '{info.OutfitOf}' not found; it gets a slot of its own");
+                    try { ApplyOverride(GetValuePtr(table.Values[row], 7), info.EntryName, 7); ApplyOverride(GetValuePtr(table.Values[row], 8), "true", 8); }
+                    catch (Exception e) { VehicleLog($"  own slot: {e.Message}"); }
+                }
+            }
 
         try { AssignCustomVehiclePreviews(table, tableName); }
         catch (Exception e) { VehicleLog($"Vehicle previews: FAILED: {e}"); }
