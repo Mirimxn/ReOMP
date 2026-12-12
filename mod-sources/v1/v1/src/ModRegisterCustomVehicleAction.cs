@@ -67,6 +67,7 @@ public static partial class V1
                     PreviewBase = payload.PreviewBase,
                     PreviewKeepHeader = payload.PreviewKeepHeader,
                     OutfitOf = payload.OutfitOf,
+                    IconOf = string.IsNullOrEmpty(payload.Icon) ? payload.IconOf : null,
                     PreviewScenePath = string.IsNullOrEmpty(payload.PreviewScene) ? null : System.IO.Path.GetFullPath(System.IO.Path.Combine(modDirPath, payload.PreviewScene)),
                 }
             );

@@ -518,6 +518,18 @@ public static partial class V1
                 }
             }
 
+            // The icon of another entry (the character it was made from) instead of the template row's
+            if (!string.IsNullOrEmpty(info.IconOf))
+            {
+                int iconCol = FindColumn(table, "IconFileName");
+                if (iconCol >= 0 && FindEntryIndex(table, info.IconOf) is uint iconRow)
+                {
+                    try { CopyValue(info, templatePath, GetValuePtr(table.Values[iconRow], (uint)iconCol), GetValuePtr(created, (uint)iconCol), (uint)iconCol); VehicleLog($"  '{info.Id}' shows the icon of '{info.IconOf}'"); }
+                    catch (Exception e) { VehicleLog($"  iconOf: copy failed: {e.Message}"); }
+                }
+                else VehicleLog($"  '{info.Id}': iconOf '{info.IconOf}' not found; it keeps its template's icon");
+            }
+
             VehicleLog($"Added vehicle '{info.Id}' as '{info.EntryName}' to '{tableName}' (row {newIndex}, copied from '{EntryLabel(table, templateIndex.Value)}')");
             for (uint c = 0; c < columns; c++)
                 VehicleDebug($"  {ColumnLabel(table, c)}: {DescribeValue(GetValuePtr(created, c), c)}");

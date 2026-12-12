@@ -785,6 +785,16 @@ function openPicker(row,re,ph,cb){row.querySelector('.pick-wrap')?.remove();cons
 // (a character reopened from its mod, whose scene was made before): a scene item model nothing in the prefab uses is
 // paired with the prefab item named after it (BLASTERMEDIUM_BLACK for blastermedium_dx11.gsc), or with the one
 // custom-model item when only one is left
+// the object names inside every model the export points at (packaged or from the game): a render draws its model's
+// object by name, so a swapped-in model needs the render to name one of its own (PF.apply fixes the names)
+async function modelNodeNames(plan,files){const want=new Set(),out={};
+  for(const x of [].concat(plan.handleSwaps||[],plan.pathSwaps||[]))if(x.path)want.add(x.path.toLowerCase());
+  for(const pc of plan.parts||[])if(pc.model&&pc.model.path)want.add(pc.model.path.toLowerCase());
+  for(const it of (CH&&CH.items)||[])if(it.model)want.add(it.model.toLowerCase());   // models already in place get their names checked too
+  for(const p of want){if(!/\.gsc$/.test(p))continue;
+    const own=(files||[]).find(f=>f[0].toLowerCase().replace(/\\/g,'/').endsWith(p));
+    try{const b=own?own[1]:findGame(p)?await readGame(findGame(p)):null;if(b){const n=PF.gscNodeNames(b instanceof Uint8Array?b:new Uint8Array(b));if(n.length)out[p]=n;}}catch(e){}}
+  return out;}
 function sceneItemSync(sceneBytes,done){if(!CH)return [];
   const txt=PF.latin(sceneBytes,0,sceneBytes.length),seen=new Set();
   for(const m of txt.matchAll(/chars\/items\/[A-Za-z0-9_\/]+_dx11\.gsc/gi)){const h=m.index-25;
@@ -1050,6 +1060,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     if(p.rigid&&p.origPlace&&['x','y','z'].some(a=>Math.abs(p.place[a]-p.origPlace[a])>1e-5))pc.place=[p.place.x,p.place.y,p.place.z];
     plan.parts.push(pc);}
   say('Writing the prefab…');await tick();
+  plan.nodeNames=await modelNodeNames(plan,files);
   const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root,inPlace:inScene});
   for(const a of CH.addItems||[]){const d=CH.donors[a.donor];if(!d)continue;const g=PF.graft(pre.data,d.bytes,a.name,{parent:'Items',merge:true});pre.data=g.data;
     for(const l of g.log)say(l);if(g.unlisted.length)console.warn('not in the load list of '+d.name,g.unlisted);}
@@ -1058,7 +1069,9 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(!replace)resources.unshift(prefabRel);
   let sceneRel=null;
   let scenePath=null;
-  if(CH.scene&&!npc){const sc=PF.apply(CH.scene.bytes,{...plan,handleSwaps:[],floats:[],flags:[],pathSwaps:itemPathSwaps.concat(sceneItemSync(CH.scene.bytes,itemPathSwaps))},{textures:texList});   // item changes hold places in the prefab, not in the preview scene
+  if(CH.scene&&!npc){const scSwaps=itemPathSwaps.concat(sceneItemSync(CH.scene.bytes,itemPathSwaps));
+    const scNames={...plan.nodeNames,...await modelNodeNames({pathSwaps:scSwaps},files)};
+    const sc=PF.apply(CH.scene.bytes,{...plan,handleSwaps:[],floats:[],flags:[],pathSwaps:scSwaps,nodeNames:scNames},{textures:texList});   // item changes hold places in the prefab, not in the preview scene
     sceneRel=dir+pname.toUpperCase()+'_CHEAPMINIFIG.SCENE_BAKED';scenePath=sc.selfPath;files.push([sceneRel,sc.data]);}
   // a population character's new files take over the resource ids of the files they replace (PF.apply's idMap)
   {const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');const ids=Object.keys(pre.idMap||{});
@@ -1085,7 +1098,9 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       if(reg){const outfit=$('expOutfit').value.trim(),pb=$('expPreview').value.trim();
         if(outfit)reg.payload.outfitOf=outfit;else delete reg.payload.outfitOf;
         if(pb&&reg.payload.previewScene)reg.payload.previewBase=pb;
-        if(outfit){const deps=mj.dependencies||(mj.dependencies=[]);const v=deps.find(d=>d.id=='v1');if(v)v.minVersion='0.3.2';else deps.push({id:'v1',minVersion:'0.3.2'});}}}
+        if(!reg.payload.icon&&!reg.payload.iconOf){const of=(await baseEntry())||outfit;if(of)reg.payload.iconOf=of;}
+        if(outfit){const deps=mj.dependencies||(mj.dependencies=[]);const v=deps.find(d=>d.id=='v1');if(v)v.minVersion='0.3.2';else deps.push({id:'v1',minVersion:'0.3.2'});}
+        if(reg.payload.iconOf){const deps=mj.dependencies||(mj.dependencies=[]);const v=deps.find(d=>d.id=='v1');if(v)v.minVersion='0.3.5';}}}
     const pal=paletteActions(plan);const same=(x,y)=>x.toLowerCase()==y.toLowerCase();
     for(const a of pal)if(!acts.some(b=>b.typeId==a.typeId&&b.payload&&same(b.payload.character||'',a.payload.character)&&same(b.payload.element||'',a.payload.element)&&b.payload.palette==null))acts.push(a);
     if(pal.length){const deps=mj.dependencies||(mj.dependencies=[]);if(!deps.some(d=>d.id==PALETTE_DEP.id))deps.push(PALETTE_DEP);}
@@ -1137,10 +1152,12 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     const blob=await new Promise(r=>c.toBlob(r,'image/png'));files.push(['icon.png',new Uint8Array(await blob.arrayBuffer())]);icon='icon.png';}
   const payload={id,tableName:'Characters',templateMatch:templateOf(C),prefabResourcePath:pre.selfPath.toLowerCase(),name,description:desc||name};
   if(icon)payload.icon=icon;
+  // no icon of its own: the icon of the character it was made from (v1 0.3.5), not its template row's
+  else{const of=(await baseEntry())||$('expOutfit').value.trim();if(of)payload.iconOf=of;}
   if(sceneRel){payload.previewScene=sceneRel;const pb=$('expPreview').value.trim();if(pb)payload.previewBase=pb;}
   // an outfit of another roster entry (v1 0.3.2): shown under that character, as costumes are
   const outfit=$('expOutfit').value.trim();if(outfit)payload.outfitOf=outfit;
-  const manifestDeps=outfit&&self.MM?MOD_DEPS().map(d=>d.id==='v1'?{...d,minVersion:'0.3.2'}:d):MOD_DEPS();
+  const manifestDeps=(outfit||payload.iconOf)&&self.MM?MOD_DEPS().map(d=>d.id==='v1'?{...d,minVersion:payload.iconOf?'0.3.5':'0.3.2'}:d):MOD_DEPS();
   const fac=$('expFaction').value;if(fac!=='')payload.columnOverrides={CharacterClass:fac};
   const manifest={name,version:'1.0.0',description:desc||name,dependencies:manifestDeps,
     actions:[...resources.map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}})),{typeId:'v1/register-custom-vehicle-action',payload}]};
@@ -1184,7 +1201,13 @@ rosterPicker('expOutfit','expOutfitList',r=>true,
   r=>[r.outfit&&r.base&&r.base!==r.entry?'outfit of '+r.base:'',/^OMP_/i.test(r.entry)?'from a mod':'',r.name].filter(Boolean).join(' · '));
 rosterPicker('expPreview','expPreviewList',r=>/\.scene_baked$/i.test(r.preview)&&!/^OMP_/i.test(r.entry),
   r=>[r.playable?'':'not in the roster: a good slot to borrow',r.preview.split('/').pop()].filter(Boolean).join(' · '));
-$('expOutfitBase').onclick=()=>{if(CH)$('expOutfit').value=templateOf(CH.C);};
+// the roster entry a character was made from: the one whose preview is its preview scene (a prefab's own roster
+// reference is often a shared row: stormtroopers and Luke name SpecialForcesFighterPilot_FsO), else one named like it
+async function baseEntry(){if(!CH)return null;const R=await loadRoster();if(!R)return null;
+  const sp=CH.scene&&CH.scene.C&&CH.scene.C.selfPath?CH.scene.C.selfPath.toLowerCase():'';
+  const hit=sp&&R.find(r=>r.preview&&r.preview.toLowerCase()==sp&&!/^OMP_/i.test(r.entry));if(hit)return hit.entry;
+  const n=(CH.C.baseName||'').toLowerCase();const byName=R.find(r=>r.entry.toLowerCase()==n);return byName?byName.entry:null;}
+$('expOutfitBase').onclick=async()=>{if(!CH)return;$('expOutfit').value=(await baseEntry())||templateOf(CH.C);};
 $('exportBtn').onclick=exportMod;
 const MODE_NOTE={npc:'The mod changes this background character in one area only: a copy of the character under a new name, and the area\'s population file pointed at it while the game unpacks it. Faction, character ID, icon and preview base are not used.',replace:'The mod replaces the base character in the game: same roster slot, name and preview. Faction, character ID, icon and preview base are not used.',
   update:self.MM?'Saves your edits as the next version of the installed mod the character came from: its prefab, preview and textures are replaced, new files are added to its mod.json, and the Mod Manager installs the new version. Name, faction, ID, icon, preview base and mod folder are not used.':'Saves the edits into the mod the character came from: the same prefab and preview files, their textures, and its mod.json with any new files added. Unzip it over that mod folder. Name, faction, ID, icon, preview base and mod folder are not used.'};

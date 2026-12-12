@@ -109,6 +109,13 @@ function Deps(d){const v=dv(d);const D={};const n=v.getUint16(20,false);D.base=2
   return D;}
 // the folder a model's header looks in for its .pc_shaders and .nxg_textures (its dependency tree: chars/items for a
 // blaster). The game loads the companions from there whatever folder the model itself is in, so a model must sit there
+// the object names of a model file (its string table: default_string, then the meshes and locators)
+function gscNodeNames(d){const t=find(d,enc('LBTN'));if(t<0)return [];const n=(d[t+8]<<24|d[t+9]<<16|d[t+10]<<8|d[t+11])>>>0;
+  if(n<=0||t+12+n>d.length)return [];return latin(d,t+12,t+12+n).split('\0').filter(x=>x&&x!=='default_string');}
+// the object name a render reads after its model handle: 02, u32 0, u32 length, the name
+function nodeNameAt(d,h){const e=h+handleLen(d,h);if(e+9>d.length||d[e]!==2||d[e+1]|d[e+2]|d[e+3]|d[e+4])return null;
+  const n=(d[e+5]|d[e+6]<<8|d[e+7]<<16|d[e+8]<<24)>>>0;if(!n||n>256||e+9+n>d.length)return null;
+  return {pos:e+5,len:4+n,name:latin(d,e+9,e+9+n).replace(/\0+$/,'')};}
 function companionDir(d){try{const D=Deps(d);for(let k=0;k<D.nrec;k++){const p=D.path(D.recNode(k));
   if(/\.(nxg_textures|pc_shaders)$/i.test(p)&&p.includes('/'))return p.slice(0,p.lastIndexOf('/')+1).toUpperCase();}}catch(e){}return null;}
 function addDependencies(d,entries){const D=Deps(d);let blob=[...D.blob];const nodes=D.nodes.map(n=>n.slice());let nfiles=D.nfiles;const recs=D.recs.slice();
@@ -339,11 +346,13 @@ function itemsOf(C){const items=[];
 // Graph", in RangedAttack and the projectile launcher), sounds, effects
 // a lightsaber's colour: the blade's VFX shader colours ("Colour.Value @ Slot …" on the glow, "Color.Value @ Slot …" on the
 // core) and its light's Base Color, each three floats. Luke Starkiller: glow 1,0.91,0, core 1,0.945,0.361, light 0.533,0.506,0.094.
-function saberColours(d,C,item){const v=dv(d);const out={glow:[],core:[],light:[],colour:null};
+function saberColours(d,C,item){const v=dv(d);const out={glow:[],core:[],light:[],trail:[],colour:null};
   const objs=C.O.filter(y=>y.path&&(y.path==item.path||y.path.startsWith(item.path+'/')));
   const pat=[67,111,108,111];   // "Colo"
   for(const y of objs){
     if(y.class=='nttRenderLight'){const T=C.D.traceOf(y);if(!C.D.bad)for(const [n,k,p] of T)if(n=='Base Color')out.light.push(p);continue;}
+    // the swing streak: a VfxColour4Property named TrailColour, its four floats right after the name
+    if(y.class=='VfxColour4Property'){const at=find(d,enc('TrailColour\0'),y.o);if(at>=0&&at+28<=y.end)out.trail.push(at+12);continue;}
     if(y.class!='ApiRenderModel')continue;
     for(let i=y.o;i<y.end-24;i++){if(d[i]!=67||d[i+1]!=111||d[i+2]!=108||d[i+3]!=111)continue;
       let e=i;while(e<y.end&&d[e]!=0)e++;const str=latin(d,i,e);const m=/^Colou?r\.Value @ Slot \d+ : (.*)$/.exec(str);if(!m){i=e;continue;}
@@ -353,6 +362,8 @@ function saberColours(d,C,item){const v=dv(d);const out={glow:[],core:[],light:[
 // the float writes that give a saber another colour (the core is lighter, the light dimmer, as in the game's own sabers)
 function saberWrites(sc,rgb){const out=[];const core=rgb.map(c=>1-(1-c)*0.64),light=rgb.map(c=>0.08+0.45*c);
   for(const p of sc.glow)out.push({pos:p,values:rgb});for(const p of sc.core)out.push({pos:p,values:core});for(const p of sc.light)out.push({pos:p,values:light});
+  // the game's green streak is (0.26, 1, 0.26): the colour lifted the same way
+  const trail=rgb.map(c=>0.263+0.737*c);for(const p of sc.trail||[])out.push({pos:p,values:trail});
   return out;}
 function itemHandles(C,item){const out=[];
   for(const y of C.O){if(!(y.path==item.path||y.path.startsWith(item.path+'/')))continue;const T=C.D.traceOf(y);if(C.D.bad)continue;
@@ -450,6 +461,22 @@ function apply(d0,plan,ctx){
     for(const r of inPlace.renames.values()){const b=enc(r.op+'\0');
       for(const p of findAll(d0,b,body)){const st=p-4-16-1-4;if(st<body||!(d0[st]==2&&d0[st+1]==0&&d0[st+4]==1&&dv(d0).getUint32(p-4,true)>=b.length))continue;
         if(edits.some(e=>e[0]==st))continue;edits.push([st,handleLen(d0,st),handleBytes(r.np,r.nid)]);inPlace.shared.add(r.op);}}}
+  // a render names the object it draws from its model right after the model handle (BlasterMedium_Black,
+  // CaptainRex_Blaster): with another model that object doesn't exist and nothing is drawn. So a swapped model
+  // gets the name of an object its own file has (the render's name when the new file has it too, a locator name
+  // kept as it is, otherwise the new file's first mesh object)
+  if(plan.nodeNames)for(const [p0,,nb] of edits.slice()){if(nb.length<26||nb[0]!==2||nb[4]!==1)continue;
+    const ln=nb[21]|nb[22]<<8|nb[23]<<16|nb[24]<<24;const np=latin(nb,25,25+ln).replace(/\0+$/,'').toLowerCase();
+    const names=plan.nodeNames[np];if(!names||!/\.gsc$/.test(np))continue;const at=nodeNameAt(d0,p0);if(!at)continue;
+    if(names.includes(at.name)||/^loc_/i.test(at.name))continue;const want=names.find(n=>!/^loc_/i.test(n));if(!want)continue;
+    const b=enc(want+'\0');edits.push([at.pos,at.len,cat([u32le(b.length),b])]);log.push(np.split('/').pop()+': draws '+want+' (was '+at.name+')');}
+  // models already in place (a mod made before this fix, reopened): their renders get a name their file has too
+  if(plan.nodeNames){const low=latin(d0,0,d0.length).toLowerCase();const done=new Set(edits.map(e=>e[0]));
+    for(const [np,names] of Object.entries(plan.nodeNames)){let i=-1;
+      while((i=low.indexOf(np+'\0',i+1))>=0){const h=i-25;if(h<0||d0[h]!==2||d0[h+4]!==1||done.has(h))continue;
+        const at=nodeNameAt(d0,h);if(!at||done.has(at.pos)||names.includes(at.name)||/^loc_/i.test(at.name))continue;
+        const want=names.find(n=>!/^loc_/i.test(n));if(!want)continue;done.add(at.pos);
+        const b=enc(want+'\0');edits.push([at.pos,at.len,cat([u32le(b.length),b])]);log.push(np.split('/').pop()+': draws '+want+' (was '+at.name+')');}}}
   // size-changing edits, highest position first, growing every enclosing object and the object list
   edits.sort((a,b)=>b[0]-a[0]);
   for(let i=1;i<edits.length;i++)if(edits[i][0]+edits[i][1]>edits[i-1][0])throw new Error('overlapping edits');
@@ -637,6 +664,6 @@ function objectNames(m){const seen=new Map();const isId=(c)=>(c>=48&&c<=57)||(c>
   return [...seen].filter(([,k])=>k.prefixed).sort((a,b)=>b[1].n-a[1].n||a[1].at-b[1].at).map(([s])=>s);}
 
 const unhex=(h)=>{const c=h.replace(/\s+/g,'');const o=new Uint8Array(c.length>>1);for(let i=0;i<o.length;i++)o[i]=parseInt(c.substr(2*i,2),16);return o;};
-return {companionDir,bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
+return {gscNodeNames,nodeNameAt,companionDir,bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
 })();
 if(typeof module!='undefined')module.exports=PF;

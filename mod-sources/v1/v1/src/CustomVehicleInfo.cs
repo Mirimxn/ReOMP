@@ -21,6 +21,7 @@ public static partial class V1
         public string? PreviewBase { get; set; }
         public bool PreviewKeepHeader { get; set; }
         public string? OutfitOf { get; set; }
+        public string? IconOf { get; set; }
     }
 
     static readonly List<CustomVehicleInfo> _customVehiclesInfo = [];

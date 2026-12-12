@@ -34,6 +34,7 @@ Managed mods can also reference the shared `omp-lswtss-v1` assembly for APIs suc
 | `previewScene` | no | Cheap scene (`.scene_baked`) in the mod folder for the roster preview. Without it the template's preview shows. |
 | `previewBase` | no | Roster entry whose preview slot serves `previewScene`. Defaults to the template. Must have a `.scene_baked` cheap graph. |
 | `outfitOf` | no | Characters only. Roster entry this character is an outfit of (`Stormtrooper`, or another mod's `OMP_<id>`, which must be registered first). The row copies that entry's `BaseCharacter` and `CharacterBaseNameID` and is not its selected outfit, so it shows under that character instead of in a slot of its own. If the entry isn't found, the character gets its own slot. |
+| `iconOf` | no | Characters only, used when there is no `icon`. Roster entry whose icon (IconFileName) the character shows, e.g. the character it was made from. Without it the template row's icon is shown. |
 | `previewKeepHeader` | no | Serve the scene unchanged instead of patching its header to the base slot. |
 | `unlocked` | no | Default `true`: collected and free. |
 | `columnOverrides` | no | Column name or index to value. A graph path ending in `@template-id` keeps the template's resource ID. |

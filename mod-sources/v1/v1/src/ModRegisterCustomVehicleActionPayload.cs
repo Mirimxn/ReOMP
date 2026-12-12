@@ -78,6 +78,12 @@ public static partial class V1
         /// </summary>
         public string? OutfitOf { get; set; }
 
+        /// <summary>
+        /// Characters only, when no <c>icon</c> is given: the roster entry whose icon the character shows (e.g. "Luke_Black"
+        /// for a character made from Luke). Without either it shows its template row's icon.
+        /// </summary>
+        public string? IconOf { get; set; }
+
         // Serve the preview scene exactly as it is, without renaming its header to the borrowed slot.
         [JsonProperty("previewKeepHeader")]
         public bool PreviewKeepHeader { get; set; } = false;
