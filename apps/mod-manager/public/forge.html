@@ -1090,7 +1090,7 @@ function* visibleDrawables() {
     const key = "p" + p.idx;
     if (S.hidden.has(key)) continue;
     const useNew = S.src === "new" && S.assign.has(p.idx);
-    const d = S.draw.get(useNew ? "n" + p.idx : "o" + p.idx);
+    const d = S.draw.get(useNew ? "n" + p.idx : S.src === "new" && S.draw.has("e" + p.idx) ? "e" + p.idx : "o" + p.idx);
     if (d) yield [key, d, p.idx];
   }
   for (const m of S.meshes) {
@@ -1207,8 +1207,11 @@ function vcRedraw() {
   if (!S.gsc) return;
   const g = Core.loadGSC(vcApply(S.gscBytes));
   for (const p of g.parts) {
-    const k = "o" + p.idx; if (!S.draw.has(k)) continue;
-    try { const d = Core.decodePart(g, p); if (!d.hasNormals) d.n = flatNormals(d); freeDrawable(S.draw.get(k)); S.draw.set(k, makeDrawable(d)); } catch (e) {}
+    // the edited colours go on their own copy ("e"): Result shows it, Original keeps the file's own colours
+    const k = "e" + p.idx; if (!S.draw.has("o" + p.idx)) continue;
+    if (S.draw.has(k)) { freeDrawable(S.draw.get(k)); S.draw.delete(k); }
+    if (!S.vc.size) continue;
+    try { const d = Core.decodePart(g, p); if (!d.hasNormals) d.n = flatNormals(d); S.draw.set(k, makeDrawable(d)); } catch (e) {}
   }
   draw();
 }
@@ -1229,7 +1232,7 @@ async function openGsc(file) {
   try {
     const bytes = await readFile(file);
     const gsc = Core.loadGSC(bytes);
-    for (const k of [...S.draw.keys()]) if (k[0] === "o" || k[0] === "n") { freeDrawable(S.draw.get(k)); S.draw.delete(k); }
+    for (const k of [...S.draw.keys()]) if (k[0] === "o" || k[0] === "n" || k[0] === "e") { freeDrawable(S.draw.get(k)); S.draw.delete(k); }
     S.gsc = gsc; S.gscBytes = bytes; S.gscName = file.name; S.assign.clear(); S.finished.clear(); S.sel.clear(); S.focus = null; S.vc.clear();
     let bad = 0;
     for (const p of gsc.parts) {

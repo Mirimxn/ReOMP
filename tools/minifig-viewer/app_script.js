@@ -1098,7 +1098,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       if(reg){const outfit=$('expOutfit').value.trim(),pb=$('expPreview').value.trim();
         if(outfit)reg.payload.outfitOf=outfit;else delete reg.payload.outfitOf;
         if(pb&&reg.payload.previewScene)reg.payload.previewBase=pb;
-        if(!reg.payload.icon&&!reg.payload.iconOf){const of=(await baseEntry())||outfit;if(of)reg.payload.iconOf=of;}
+        if(!reg.payload.icon){const of=$('expIconOf').value.trim()||reg.payload.iconOf||(await baseEntry())||outfit;if(of)reg.payload.iconOf=of;}
         if(outfit){const deps=mj.dependencies||(mj.dependencies=[]);const v=deps.find(d=>d.id=='v1');if(v)v.minVersion='0.3.2';else deps.push({id:'v1',minVersion:'0.3.2'});}
         if(reg.payload.iconOf){const deps=mj.dependencies||(mj.dependencies=[]);const v=deps.find(d=>d.id=='v1');if(v)v.minVersion='0.3.5';}}}
     const pal=paletteActions(plan);const same=(x,y)=>x.toLowerCase()==y.toLowerCase();
@@ -1153,7 +1153,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   const payload={id,tableName:'Characters',templateMatch:templateOf(C),prefabResourcePath:pre.selfPath.toLowerCase(),name,description:desc||name};
   if(icon)payload.icon=icon;
   // no icon of its own: the icon of the character it was made from (v1 0.3.5), not its template row's
-  else{const of=(await baseEntry())||$('expOutfit').value.trim();if(of)payload.iconOf=of;}
+  else{const of=$('expIconOf').value.trim()||(await baseEntry())||$('expOutfit').value.trim();if(of)payload.iconOf=of;}
   if(sceneRel){payload.previewScene=sceneRel;const pb=$('expPreview').value.trim();if(pb)payload.previewBase=pb;}
   // an outfit of another roster entry (v1 0.3.2): shown under that character, as costumes are
   const outfit=$('expOutfit').value.trim();if(outfit)payload.outfitOf=outfit;
@@ -1177,7 +1177,7 @@ const CHAR_CLASS=['Jedi','Dark Side','Hero','Bounty Hunter','Astromech Droid','P
 let ROSTER=null,rosterTried=0;
 async function loadRoster(){if(ROSTER||Date.now()-rosterTried<5000)return ROSTER;rosterTried=Date.now();
   try{let bytes=null;if(self.MM)bytes=await MM.ompData('character-previews/roster.json');
-    else{const e=GAME.entries.get('omp-data/character-previews/roster.json');if(e)bytes=await readGame(e);}
+    else if(GAME.roster)bytes=new Uint8Array(await GAME.roster.arrayBuffer());
     if(bytes)ROSTER=JSON.parse(new TextDecoder().decode(bytes));}catch(e){console.warn('roster list',e);}
   return ROSTER;}
 function rosterPicker(inputId,listId,keep,hint){const inp=$(inputId),box=$(listId);if(!inp||!box)return;
@@ -1199,6 +1199,7 @@ function rosterPicker(inputId,listId,keep,hint){const inp=$(inputId),box=$(listI
   inp.addEventListener('keydown',e=>{if(e.key=='Escape')box.hidden=true;});}
 rosterPicker('expOutfit','expOutfitList',r=>true,
   r=>[r.outfit&&r.base&&r.base!==r.entry?'outfit of '+r.base:'',/^OMP_/i.test(r.entry)?'from a mod':'',r.name].filter(Boolean).join(' · '));
+rosterPicker('expIconOf','expIconOfList',r=>!/^OMP_/i.test(r.entry),r=>r.name);
 rosterPicker('expPreview','expPreviewList',r=>/\.scene_baked$/i.test(r.preview)&&!/^OMP_/i.test(r.entry),
   r=>[r.playable?'':'not in the roster: a good slot to borrow',r.preview.split('/').pop()].filter(Boolean).join(' · '));
 // the roster entry a character was made from: the one whose preview is its preview scene (a prefab's own roster
@@ -1212,7 +1213,7 @@ $('exportBtn').onclick=exportMod;
 const MODE_NOTE={npc:'The mod changes this background character in one area only: a copy of the character under a new name, and the area\'s population file pointed at it while the game unpacks it. Faction, character ID, icon and preview base are not used.',replace:'The mod replaces the base character in the game: same roster slot, name and preview. Faction, character ID, icon and preview base are not used.',
   update:self.MM?'Saves your edits as the next version of the installed mod the character came from: its prefab, preview and textures are replaced, new files are added to its mod.json, and the Mod Manager installs the new version. Name, faction, ID, icon, preview base and mod folder are not used.':'Saves the edits into the mod the character came from: the same prefab and preview files, their textures, and its mod.json with any new files added. Unzip it over that mod folder. Name, faction, ID, icon, preview base and mod folder are not used.'};
 $('expMode').onchange=()=>{const m=$('expMode').value;$('expModeNote').hidden=m=='new';$('expModeNote').textContent=MODE_NOTE[m]||'';
-  for(const i of ['expFaction','expId','expIconBtn'])if($(i))$(i).disabled=m!='new';for(const i of ['expPreview','expOutfit','expOutfitBase'])if($(i))$(i).disabled=m!='new'&&m!='update';$('expName').disabled=m=='update';$('expMod').disabled=m=='update';};
+  for(const i of ['expFaction','expId','expIconBtn'])if($(i))$(i).disabled=m!='new';for(const i of ['expPreview','expOutfit','expOutfitBase','expIconOf'])if($(i))$(i).disabled=m!='new'&&m!='update';$('expName').disabled=m=='update';$('expMod').disabled=m=='update';};
 // NPC editor: the manager opens this page with #npc={prefab, scene, area, uid, alias, closeUpHandle}
 const NPC=(()=>{try{const m=/[#&]npc=([^&]*)/.exec(location.hash);return m?JSON.parse(decodeURIComponent(m[1])):null;}catch(e){return null;}})();
 // a background character keeps its own palette: its colours change within it (other palettes don't apply to it)
@@ -1253,18 +1254,20 @@ async function kvGet(k){try{const db=await idb();return await new Promise((res)=
 async function kvSet(k,v){try{const db=await idb();await new Promise((res)=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=res;t.onerror=res;});}catch(e){}}
 async function kvDel(k){try{const db=await idb();await new Promise((res)=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').delete(k);t.oncomplete=res;t.onerror=res;});}catch(e){}}
 
-function resetGame(){GAME.count=0;GAME.name='';GAME.dats=[];GAME.entries=new Map();GAME.byName=new Map();GAME.loose=0;GAME.handle=null;}
+function resetGame(){GAME.roster=null;ROSTER=null;rosterTried=0;GAME.count=0;GAME.name='';GAME.dats=[];GAME.entries=new Map();GAME.byName=new Map();GAME.loose=0;GAME.handle=null;}
 async function addDats(files){files.sort((a,b)=>a.name.localeCompare(b.name));   // later archives win, like patches
   for(const f of files){say('Reading '+f.name+'…');try{const d=await DAT.open(f);GAME.dats.push(d);for(const x of d.files)addEntry(x.path,{dat:d,f:x,src:d.name});}
     catch(e){console.warn(f.name,e);}}}
 async function scanHandle(dir){resetGame();GAME.name=dir.name;GAME.handle=dir;const dats=[],loose=[];
   async function walk(h,rel,depth){for await(const [name,x] of h.entries()){
     if(x.kind=='file'){if(depth==0&&/\.dat$/i.test(name))dats.push(await x.getFile());else if(WANT.test(name))loose.push([rel+name,x]);}
+    else if(depth==0&&/^omp-data$/i.test(name)){try{GAME.roster=await (await (await x.getDirectoryHandle('character-previews')).getFileHandle('roster.json')).getFile();}catch(e){}}   // v1's character list, for the searches
     else if(depth<8&&!(depth==0&&SKIP_DIRS.test(name)))await walk(x,rel+name+'/',depth+1);}}
   say('Looking through '+dir.name+'…');await walk(dir,'',0);
   await addDats(dats);for(const [p,x] of loose)addEntry(p,{handle:x,src:'folder'});GAME.loose=loose.length;finishScan();}
 async function scanList(files){resetGame();const dats=[],loose=[];
   for(const f of files){const rel=(f.webkitRelativePath||f.name).split('/');GAME.name=GAME.name||rel[0];const p=rel.slice(1).join('/')||f.name;
+    if(/^omp-data\/character-previews\/roster\.json$/i.test(p))GAME.roster=f;   // v1's character list, for the searches
     if(rel.length<=2&&/\.dat$/i.test(f.name))dats.push(f);else if(WANT.test(f.name)&&!SKIP_DIRS.test(rel[1]||''))loose.push([p,f]);}
   await addDats(dats);for(const [p,f] of loose)addEntry(p,{file:f,src:'folder'});GAME.loose=loose.length;finishScan();}
 function finishScan(){renderGame();
@@ -1323,12 +1326,13 @@ async function autoLoadCharacter(){if(!CH||!GAME.entries.size)return;const me=CH
   if(self.MM){const m=modOf(CH.src);if(m&&m.id)try{const mj=JSON.parse(await MM.manifest(m.id));const self_=CH.C.selfPath.toLowerCase();
     const reg=(mj.actions||[]).map(a=>a.payload||{}).find(p=>(p.prefabResourcePath||'').toLowerCase()==self_);
     // its mod's choices show in the export, so an update keeps (or changes) them
-    if(reg&&CH===me){$('expOutfit').value=reg.outfitOf||'';if(reg.previewBase)$('expPreview').value=reg.previewBase;}
+    if(reg&&CH===me){$('expOutfit').value=reg.outfitOf||'';if(reg.previewBase)$('expPreview').value=reg.previewBase;$('expIconOf').value=reg.icon?'':(reg.iconOf||'');CH.iconOfFromMod=true;}
     const pl=reg&&typeof reg.previewScene=='string'?reg:null;
     if(pl&&!CH.scene&&CH===me){const bytes=await MM.modFile(m.id,pl.previewScene);const name=pl.previewScene.split('/').pop().toUpperCase();
       GAME.srcOf.set(name,{path:'mods/'+m.id+'/'+pl.previewScene});await handleFiles([new File([bytes],name)],null);}}
     catch(e){console.warn('preview scene of '+m.id,e);}}
   if(CH!==me)return;
+  if(!CH.iconOfFromMod){$('expIconOf').value='';baseEntry().then(b=>{if(b&&CH===me)$('expIconOf').value=b;});}   // the character it was made from
   skeletonFromParts();
   loadItemProps(me);}
 // a character with no body slot (MagnaGuard, droids) draws its body as an attachment; that model's skeleton is the one its

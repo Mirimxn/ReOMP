@@ -536,7 +536,14 @@ public static partial class V1
                 {
                     // (not in the game's table, and no mod adds it)
                     VehicleLog($"  '{info.Id}': outfitOf '{info.OutfitOf}' not found; it gets a slot of its own");
-                    try { ApplyOverride(GetValuePtr(table.Values[row], 7), info.EntryName, 7); ApplyOverride(GetValuePtr(table.Values[row], 8), "true", 8); }
+                    try
+                    {
+                        ApplyOverride(GetValuePtr(table.Values[row], 7), info.EntryName, 7);
+                        ApplyOverride(GetValuePtr(table.Values[row], 8), "true", 8);
+                        // its slot is named after it (CharacterBaseNameID = its DisplayStringID), as without outfitOf
+                        if (GetValuePtr(table.Values[row], 4) is var nameCell && nameCell != nint.Zero)
+                            ApplyOverride(GetValuePtr(table.Values[row], 10), ((Collectables.StringVal.NativeHandle)nameCell).Val ?? "", 10);
+                    }
                     catch (Exception e) { VehicleLog($"  own slot: {e.Message}"); }
                 }
             }
