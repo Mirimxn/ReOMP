@@ -32,13 +32,21 @@ public static partial class V1
         sourceFile = "";
         var canon = GetResourceCanonPath(resourcePath);
         var info = _customResourcesInfo.LastOrDefault(r => GetResourceCanonPath(r.Path) == canon);
-        if (info == null || !File.Exists(info.SrcPath)) return false;
+        var src = info != null && File.Exists(info.SrcPath) ? info.SrcPath : null;
+        // A file the Mod Manager installs into the game folder (asset-replacement, as the character maker's mods do)
+        // is not registered with v1: read the id from that copy, or the row keeps a zero id
+        if (src == null)
+        {
+            var loose = Path.Combine(Environment.CurrentDirectory, canon.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(loose)) src = loose;
+        }
+        if (src == null) return false;
 
         // The source path sits at the end of the header chunk, which can be tens of KB long
         // (character prefabs list hundreds of dependencies), so read the whole header chunk.
         byte[] head;
         int read;
-        using (var f = File.OpenRead(info.SrcPath))
+        using (var f = File.OpenRead(src))
         {
             var sizeBytes = new byte[4];
             if (f.Read(sizeBytes, 0, 4) < 4) return false;
@@ -63,12 +71,12 @@ public static partial class V1
         var at = lower.AsSpan().IndexOf(pattern);
         if (at < 0 || at + pattern.Length + 16 > read)
         {
-            VehicleLog($"    '{resourcePath}': source path '{sourcePath}' not found in {Path.GetFileName(info.SrcPath)} header; resource id not set");
+            VehicleLog($"    '{resourcePath}': source path '{sourcePath}' not found in {Path.GetFileName(src)} header; resource id not set");
             return false;
         }
 
         id = GuidFromBytes(head.AsSpan(at + pattern.Length, 16));
-        sourceFile = info.SrcPath;
+        sourceFile = src;
         return true;
     }
 
