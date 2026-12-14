@@ -450,7 +450,10 @@ function apply(d0,plan,ctx){
     for(const o of findAll(lower,pat))d.set(enc('/'+N),o);}
   const srcName=enc('/'+N+(C.isScene?'_cheapminifig.scene\0':'.prefab\0'));const so=find(d,srcName);
   if(so>0&&!plan.keepId){const oid=d.slice(so+srcName.length,so+srcName.length+16);const rid=rand16();for(const o of findAll(d,oid))d.set(rid,o);}
-  if(C.roster&&plan.rosterRow){const b=enc(plan.rosterRow+'\0');d.fill(0,C.roster.pos+11,C.roster.pos+27);edits.push([C.roster.lenPos,4+v.getUint32(C.roster.lenPos,true),cat([u32le(b.length),b])]);}
+  // the character's own collectable reference: "Characters", the entry's GUID, its name. The party matches the
+  // characters it spawned to its member list by that GUID, so it must be the one v1 gives the custom row
+  // (rosterGuid: UUID v5 of the entry name); a zero GUID never matches and the party prunes the character.
+  if(C.roster&&plan.rosterRow){const b=enc(plan.rosterRow+'\0');if(plan.rosterGuid&&plan.rosterGuid.length==16)d.set(plan.rosterGuid,C.roster.pos+11);else d.fill(0,C.roster.pos+11,C.roster.pos+27);edits.push([C.roster.lenPos,4+v.getUint32(C.roster.lenPos,true),cat([u32le(b.length),b])]);}
   // a scene changed in place (a puzzle character): the game only loads the files of the scene's own load list, and a
   // longer list is not loaded. So the list keeps its records: a replaced file's record is renamed to the new file
   // (keeping its id), and every handle in the scene that named the old file names the new one, like a hand edit of the

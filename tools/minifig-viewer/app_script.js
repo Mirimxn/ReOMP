@@ -813,6 +813,10 @@ function sceneItemSync(sceneBytes,done){if(!CH)return [];
     if(f.length==1)out.push({from:p,path:f[0].model,id:f[0].id});}
   return out;}
 // an item whose model is swapped loses its other meshes (the DC15's barrel end): their render names, for PF.apply
+// the GUID v1 gives a custom roster row (GetCustomCharacterCApi1Guid): UUID v5, OID namespace, of the entry name
+async function entryGuid(name){if(!(self.crypto&&crypto.subtle))return null;const ns=[0x6b,0xa7,0xb8,0x12,0x9d,0xad,0x11,0xd1,0x80,0xb4,0x00,0xc0,0x4f,0xd4,0x30,0xc8];
+  const buf=new Uint8Array([...ns,...new TextEncoder().encode(name)]);
+  const h=new Uint8Array(await crypto.subtle.digest('SHA-1',buf)).slice(0,16);h[6]=(h[6]&15)|80;h[8]=(h[8]&63)|128;return h;}
 function itemHideNodes(){const out=[];if(!CH||!CH.itemEdits)return out;
   for(const it of CH.items){const ed=CH.itemEdits[it.path];if(!ed||!(ed.model||ed.custom)||saberOf(it))continue;
     for(const r of it.renders){if(r.model.toLowerCase()==it.model.toLowerCase()||/(^|\/)loc(ator)?_[^/]*$/i.test(r.path))continue;
@@ -1037,7 +1041,8 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   // the preview scene shows the items too: their changed models are swapped there by path
   const itemPathSwaps=[...itemSwaps(),...customSwaps].filter(h=>/\.(gsc|ghg)$/i.test(h.path)).map(h=>{const it=CH.items.find(i=>PF.itemHandles(CH.C,i).some(x=>x.pos==h.pos));return it&&{from:it.model,path:h.path,id:h.id};}).filter(Boolean)
     .filter((x,i,a)=>a.findIndex(y=>y.from==x.from)==i);
-  const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps),floats:saberFloats().concat(itemTintWrites().floats),flags:itemTintWrites().flags,hideNodes:itemHideNodes()};
+  const rosterGuid=replace?null:await entryGuid('OMP_'+id);
+  const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps),floats:saberFloats().concat(itemTintWrites().floats),flags:itemTintWrites().flags,hideNodes:itemHideNodes()};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
