@@ -345,6 +345,10 @@ function charBones(){if(CH&&CH.bodyModel&&CH.bodyModel.bones){const B={};for(con
 function inv4(m){const r=new Float32Array(16);for(let i=0;i<3;i++)for(let j=0;j<3;j++)r[i*4+j]=m[j*4+i];
   for(let j=0;j<3;j++)r[12+j]=-(m[12]*r[j]+m[13]*r[4+j]+m[14]*r[8+j]);r[15]=1;return r;}
 function boneFit(model){if(!model||!model.skinned||!model.bones)return null;const C=charBones();
+  // skinned hair: its skeleton's root (SkinnedHair_Rebel_Female, HairRoot) sits on the head; its own Hair bone is a
+  // swinging bone that need not be over the head's (Rey's is 3.3 cm back), so it is not lined up with the body's
+  const root=model.bones.find(b=>b.parent<0);const hk=Object.keys(C).find(k=>k.toLowerCase()=='head');
+  if(root&&hk&&/hair/i.test(root.name)&&model.bones.some(b=>/^hair$/i.test(b.name)))return {bone:hk,own:root.name,mat:mul4(inv4(root.world),new Float32Array(C[hk]))};
   for(const b of model.bones){const base=b.name.replace(/_match$/i,'').replace(/^HipsBase$/i,'Hips');if(b.parent<0&&base==b.name)continue;
     const key=Object.keys(C).find(k=>k.toLowerCase()==base.toLowerCase());if(!key)continue;
     return {bone:key,own:b.name,mat:mul4(inv4(b.world),new Float32Array(C[key]))};}
@@ -371,10 +375,14 @@ function hiddenSlots(){const h=new Set();for(const p of parts){if(!p.visible||!p
 const HIDE_MAT=/shadow|occ?ulder|occluder/i;
 const nameToks=(s)=>s.replace(/([a-z])([A-Z])/g,'$1_$2').toLowerCase().split(/[^a-z0-9]+/).map(t=>t.replace(/\d+$/,'')).filter(t=>t.length>=3&&!/^(mat|dx11|variant|auto)$/.test(t));
 function matchMaterials(names,ovs){const res=new Array(names.length).fill(null);const used=new Set();const pairs=[];
-  names.forEach((n,i)=>{if(HIDE_MAT.test(n))return;const tk=nameToks(n);for(const o of ovs){const txt=Object.values(o.refs).map(r=>r.path.split('/').pop()).join(' ');const sc=tk.filter(t=>txt.includes(t)).length;if(sc)pairs.push([sc,i,o]);}});
+  names.forEach((n,i)=>{if(HIDE_MAT.test(n))return;const tk=nameToks(n);for(const o of ovs){const txt=Object.values(o.refs).map(r=>r.path.split('/').pop()).join(' ');
+    // the colour picture's name counts double: Ackbar's eye override also lists the head's normal map
+    const cn=o.refs.color?o.refs.color.path.split('/').pop():'';const sc=tk.filter(t=>txt.includes(t)).length+tk.filter(t=>cn.includes(t)).length;if(sc)pairs.push([sc,i,o]);}});
   pairs.sort((a,b)=>b[0]-a[0]||a[1]-b[1]||a[2].id-b[2].id);
   for(const [sc,i,o] of pairs){if(res[i]||used.has(o))continue;res[i]=o;used.add(o);}
-  const free=ovs.filter(o=>!used.has(o));let k=0;names.forEach((n,i)=>{if(!res[i]&&!HIDE_MAT.test(n)&&k<free.length)res[i]=free[k++];});
+  // left over: the overrides that change something (a picture or a tint) first; an empty one changes nothing in the game
+  const busy=o=>Object.keys(o.refs||{}).length||o.tint?1:0;
+  const free=ovs.filter(o=>!used.has(o)).sort((a,b)=>busy(b)-busy(a)||(a.id??0)-(b.id??0));let k=0;names.forEach((n,i)=>{if(!res[i]&&!HIDE_MAT.test(n)&&k<free.length)res[i]=free[k++];});
   return res;}
 function setupMats(p){p.mats=null;p.pieceMat=null;const m=p.model;if(!m||!m.materials||m.materials.length<2)return;
   const hasUV1=m.hasUV1;let ovs;
@@ -433,7 +441,7 @@ function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;
   const layered=!rigid&&!(model.materials||[]).some(n=>MINIFIG_PIECE.test(n||''));
   const colourLayer1=!(surface.refs&&surface.refs.color&&surface.refs.color.field=='diffuse_0');
   for(const [k] of MAPS){const m=surface.maps[k];
-    const decal=k=='dnormal'||k=='dbrdf'||(k=='color'&&(rigid||colourLayer1));
+    const decal=k=='dnormal'||k=='dbrdf'||(k=='color'&&colourLayer1);   // a base-layer picture (diffuse_0: Kanan's hair and goggles) uses the first UV set
     const d=model.hasUV1?(rigid?(decal?1:0):layered?(decal?1:0):0):0;   // the decal's maps follow the print
   if(m.uv===m.uvDef)m.uv=d;m.uvDef=d;}}
 function renderParts(){if(CH)CH.hidden=hiddenSlots();const box=$('partList');box.textContent='';$('noParts').hidden=parts.length>0;
@@ -1335,14 +1343,17 @@ async function loadFromGame(list){try{say('Opening '+list.map(e=>e.path.split('/
 // a character from anywhere gets its models, prints, normal and BRDF maps and preview scene from the game
 async function autoLoadCharacter(){if(!CH||!GAME.entries.size)return;const me=CH;const tried=new Set();let total=0;
   // models can bring more materials with their own textures, so look again after each batch
-  for(let pass=0;pass<4;pass++){const want=new Map();const add=(e)=>{if(e&&!tried.has(e.path)){want.set(e.path,e);}};
+  // a texture read before its model split the part into one surface per material is given again to the new surfaces
+  const got=new Map();
+  for(let pass=0;pass<4;pass++){const want=new Map(),again=new Map();const add=(e)=>{if(e&&!tried.has(e.path)){want.set(e.path,e);}};
     for(const p of parts)if(p.entity&&!p.model&&!p.newModel)add(findGame(p.origModel));
-    for(const o of allOwners())if(o.surface.refs)for(const [k,r] of Object.entries(o.surface.refs)){if(o.surface.maps[k].img)continue;add(findGame(r.path));}
+    for(const o of allOwners())if(o.surface.refs)for(const [k,r] of Object.entries(o.surface.refs)){if(o.surface.maps[k].img)continue;const e=findGame(r.path);
+      if(e&&got.has(e.path))again.set(e.path,got.get(e.path));else add(e);}
     if(CH.bodyModelPath&&!CH.bodyModel)add(findGame(CH.bodyModelPath));
     if(!CH.scene&&!CH.C.root)add(findGame(CH.C.selfPath.replace(/\.prefab_baked$/i,'_cheapminifig.scene_baked')));
-    if(!want.size)break;for(const k of want.keys())tried.add(k);total+=want.size;
+    if(!want.size&&!again.size)break;for(const k of want.keys())tried.add(k);total+=want.size;
     say('Loading '+total+' game files for '+CH.C.baseName+'…');
-    const files=[];for(const e of want.values()){if(CH!==me)return;try{files.push(await gameFile(e));}catch(err){console.warn(e.path,err);}}
+    const files=[...again.values()];for(const e of want.values()){if(CH!==me)return;try{const f=await gameFile(e);got.set(e.path,f);files.push(f);}catch(err){console.warn(e.path,err);}}
     if(CH!==me)return;   // another character was opened meanwhile
     await handleFiles(files,null);if(CH!==me)return;}
   if(total)say(CH.C.baseName+' loaded from the game files.');

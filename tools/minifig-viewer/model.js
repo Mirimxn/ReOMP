@@ -133,6 +133,10 @@ function parseModel(buf){
   // a skeleton without a minifig's hips: the body is made of named rigid meshes (droids)
   if(bones&&!bones.some(b=>/^hips$/i.test(b.name))&&bones.some(b=>/^body$/i.test(b.name))){const np=namedPieces([...pieces.map(p=>Object.assign(p,{skin:true})),...rigid],meshTable(u8,dv),bones);
     if(np){pieces=np;rigid=[];variants=[...new Set(np.map(p=>p.variant).filter(Boolean))].sort();}}
+  // a head or attachment (no body skeleton) can carry rigid meshes of its own beside the skinned ones (Ackbar's eyes):
+  // a rigid mesh whose material no skinned piece uses is drawn too; the others are posed copies
+  if(skinned&&!variants&&!(bones&&bones.some(b=>/^hips$/i.test(b.name)))){const own=new Set(pieces.map(p=>p.mat));
+    for(const r of rigid)if(r.mat>=0&&!/shadow|occ?ulder/i.test(mats[r.mat]||'')&&!own.has(r.mat))pieces.push(r);}
   return {pieces,rigid,skinned,hasUV1,bones,materials:mats,variants};
 }
 if(typeof module!='undefined')module.exports={parseModel,mul4,minifigBody,meshParts};
