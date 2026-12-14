@@ -814,9 +814,16 @@ function sceneItemSync(sceneBytes,done){if(!CH)return [];
   return out;}
 // an item whose model is swapped loses its other meshes (the DC15's barrel end): their render names, for PF.apply
 // the GUID v1 gives a custom roster row (GetCustomCharacterCApi1Guid): UUID v5, OID namespace, of the entry name
-async function entryGuid(name){if(!(self.crypto&&crypto.subtle))return null;const ns=[0x6b,0xa7,0xb8,0x12,0x9d,0xad,0x11,0xd1,0x80,0xb4,0x00,0xc0,0x4f,0xd4,0x30,0xc8];
-  const buf=new Uint8Array([...ns,...new TextEncoder().encode(name)]);
-  const h=new Uint8Array(await crypto.subtle.digest('SHA-1',buf)).slice(0,16);h[6]=(h[6]&15)|80;h[8]=(h[8]&63)|128;return h;}
+// (plain SHA-1 here: crypto.subtle isn't there in every page the Mod Manager opens)
+function entryGuid(name){const ns=[0x6b,0xa7,0xb8,0x12,0x9d,0xad,0x11,0xd1,0x80,0xb4,0x00,0xc0,0x4f,0xd4,0x30,0xc8];
+  const h=sha1(new Uint8Array([...ns,...new TextEncoder().encode(name)])).slice(0,16);h[6]=(h[6]&15)|80;h[8]=(h[8]&63)|128;return h;}
+function sha1(m){const l=m.length,n=((l+8>>6)+1)*16,w=new Uint32Array(n);for(let i=0;i<l;i++)w[i>>2]|=m[i]<<(24-(i&3)*8);
+  w[l>>2]|=0x80<<(24-(l&3)*8);w[n-1]=l*8;let a=0x67452301,b=0xefcdab89,c=0x98badcfe,d=0x10325476,e=0xc3d2e1f0;const x=new Uint32Array(80);
+  for(let i=0;i<n;i+=16){for(let t=0;t<80;t++)x[t]=t<16?w[i+t]:((v=>v<<1|v>>>31)(x[t-3]^x[t-8]^x[t-14]^x[t-16]));
+    let A=a,B=b,C=c,D=d,E=e;for(let t=0;t<80;t++){const f=t<20?(B&C|~B&D)+0x5a827999:t<40?(B^C^D)+0x6ed9eba1:t<60?(B&C|B&D|C&D)+0x8f1bbcdc:(B^C^D)+0xca62c1d6;
+      const T=((A<<5|A>>>27)+f+E+x[t])>>>0;E=D;D=C;C=(B<<30|B>>>2)>>>0;B=A;A=T;}
+    a=a+A>>>0;b=b+B>>>0;c=c+C>>>0;d=d+D>>>0;e=e+E>>>0;}
+  const o=new Uint8Array(20);[a,b,c,d,e].forEach((v,i)=>{o[i*4]=v>>>24;o[i*4+1]=v>>>16&255;o[i*4+2]=v>>>8&255;o[i*4+3]=v&255;});return o;}
 function itemHideNodes(){const out=[];if(!CH||!CH.itemEdits)return out;
   for(const it of CH.items){const ed=CH.itemEdits[it.path];if(!ed||!(ed.model||ed.custom)||saberOf(it))continue;
     for(const r of it.renders){if(r.model.toLowerCase()==it.model.toLowerCase()||/(^|\/)loc(ator)?_[^/]*$/i.test(r.path))continue;
@@ -1041,8 +1048,11 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   // the preview scene shows the items too: their changed models are swapped there by path
   const itemPathSwaps=[...itemSwaps(),...customSwaps].filter(h=>/\.(gsc|ghg)$/i.test(h.path)).map(h=>{const it=CH.items.find(i=>PF.itemHandles(CH.C,i).some(x=>x.pos==h.pos));return it&&{from:it.model,path:h.path,id:h.id};}).filter(Boolean)
     .filter((x,i,a)=>a.findIndex(y=>y.from==x.from)==i);
-  const rosterGuid=replace?null:await entryGuid('OMP_'+id);
-  const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps),floats:saberFloats().concat(itemTintWrites().floats),flags:itemTintWrites().flags,hideNodes:itemHideNodes()};
+  // its roster row: a new character's OMP_<ID>, or the row an updated mod's character already names (re-written
+  // with its GUID, which mods made before 0.20.28 have as zero)
+  const ownRow=!replace?'OMP_'+id:(update&&CH.C.roster&&/^OMP_/i.test(CH.C.roster.name)?CH.C.roster.name:null);
+  const rosterGuid=ownRow?entryGuid(ownRow):null;
+  const plan={internalName:pname,rosterRow:ownRow,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps),floats:saberFloats().concat(itemTintWrites().floats),flags:itemTintWrites().flags,hideNodes:itemHideNodes()};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
