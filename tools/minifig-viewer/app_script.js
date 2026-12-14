@@ -348,7 +348,12 @@ function boneFit(model){if(!model||!model.skinned||!model.bones)return null;cons
   // skinned hair: its skeleton's root (SkinnedHair_Rebel_Female, HairRoot) sits on the head; its own Hair bone is a
   // swinging bone that need not be over the head's (Rey's is 3.3 cm back), so it is not lined up with the body's
   const root=model.bones.find(b=>b.parent<0);const hk=Object.keys(C).find(k=>k.toLowerCase()=='head');
-  if(root&&hk&&/hair/i.test(root.name)&&model.bones.some(b=>/^hair$/i.test(b.name)))return {bone:hk,own:root.name,mat:mul4(inv4(root.world),new Float32Array(C[hk]))};
+  // its inside ceiling (the lowest point straight above the stud) goes where a rigid hair's is: 0.3742 + 0.028 on the
+  // standard figure, 0.1025 above the head bone (Rey's skinned hair otherwise hovers 2 cm up)
+  if(root&&hk&&/hair/i.test(root.name)&&model.bones.some(b=>/^hair$/i.test(b.name))){const mat=mul4(inv4(root.world),new Float32Array(C[hk]));
+    let ceil=Infinity;for(const pc of model.pieces)for(let i=0;i<pc.pos.length;i+=3)if(Math.abs(pc.pos[i])<0.006&&Math.abs(pc.pos[i+2])<0.012&&pc.pos[i+1]>0.05)ceil=Math.min(ceil,pc.pos[i+1]);
+    if(isFinite(ceil))mat[13]+=0.1025-ceil;
+    return {bone:hk,own:root.name,mat};}
   for(const b of model.bones){const base=b.name.replace(/_match$/i,'').replace(/^HipsBase$/i,'Hips');if(b.parent<0&&base==b.name)continue;
     const key=Object.keys(C).find(k=>k.toLowerCase()==base.toLowerCase());if(!key)continue;
     return {bone:key,own:b.name,mat:mul4(inv4(b.world),new Float32Array(C[key]))};}
@@ -384,17 +389,21 @@ function matchMaterials(names,ovs){const res=new Array(names.length).fill(null);
   const busy=o=>Object.keys(o.refs||{}).length||o.tint?1:0;
   const free=ovs.filter(o=>!used.has(o)).sort((a,b)=>busy(b)-busy(a)||(a.id??0)-(b.id??0));let k=0;names.forEach((n,i)=>{if(!res[i]&&!HIDE_MAT.test(n)&&k<free.length)res[i]=free[k++];});
   return res;}
-function setupMats(p){p.mats=null;p.pieceMat=null;const m=p.model;if(!m||!m.materials||m.materials.length<2)return;
+// a face picture (facetex_*: Ackbar's eyes, a pilot's goggles) is a cut-out: where it is transparent the eye or the face shell is not drawn
+const FACETEX=/(^|\/)facetex_/i;
+function cutFacetex(sf){if(sf&&sf.refs&&sf.refs.color&&FACETEX.test(sf.refs.color.path))sf.cutout=true;}
+function setupMats(p){p.mats=null;p.pieceMat=null;const m=p.model;cutFacetex(p.surface);if(!m||!m.materials||m.materials.length<2)return;
   const hasUV1=m.hasUV1;let ovs;
   if(p.ovs&&p.ovs.length>1)ovs=p.ovs;else if(!p.ovs)ovs=m.materials.filter(n=>!HIDE_MAT.test(n)).map((n,i)=>({id:null,label:n,refs:{},tint:null}));else return;
   // a material the character leaves untinted shows its picture as it is (white), not the part's tint from another material
   const mats=ovs.map(o=>{const surface=makeSurface(o.tint||(o.id!=null&&p.ovs?'#ffffff':p.surface.color),hasUV1);surface.tinted=!!o.tint;surface.refs=o.refs;surface.origColor=surface.color;uvDefaults(surface,m);
-    return {id:o.id,label:o.label||'',surface,ov:o};});
+    cutFacetex(surface);return {id:o.id,label:o.label||'',surface,ov:o};});
   const byOv=new Map(mats.map(x=>[x.ov,x]));
   const match=p.ovs?matchMaterials(m.materials,ovs):m.materials.map(n=>ovs.find(o=>o.label==n)||null);
   match.forEach((o,i)=>{if(o){const x=byOv.get(o);if(!x.label)x.label=m.materials[i];else if(!x.label.includes(m.materials[i]))x.label+=', '+m.materials[i];}});
-  if(/super_face/i.test(p.origModel||p.name||'')||/super_face/i.test((p.newModel&&p.newModel.path)||''))for(const x of mats){x.surface.cutout=true;x.surface.tinted=!!(x.ov&&x.ov.tint);paintColor(x.surface);}
-  const face=mats.length&&mats[0].surface.cutout;
+  const isFace=/super_face/i.test(p.origModel||p.name||'')||/super_face/i.test((p.newModel&&p.newModel.path)||'');
+  if(isFace)for(const x of mats){x.surface.cutout=true;x.surface.tinted=!!(x.ov&&x.ov.tint);paintColor(x.surface);}
+  const face=isFace&&mats.length>0;
   p.mats=mats;p.pieceMat=m.pieces.map((pc,i)=>pc.mat<0?null:HIDE_MAT.test(m.materials[pc.mat]||'')?'hide':(match[pc.mat]?byOv.get(match[pc.mat]):null));
   // a face piece the model gives no material is the mirrored half of the piece before it (the other brow); the face has no solid layer to fall back on
   if(face)p.pieceMat.forEach((x,i)=>{if(m.pieces[i].mat<0)p.pieceMat[i]=i>0&&m.pieces[i-1].mat>=0?p.pieceMat[i-1]:'hide';});
