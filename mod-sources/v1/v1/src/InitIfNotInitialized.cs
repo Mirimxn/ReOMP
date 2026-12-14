@@ -29,6 +29,7 @@ public static partial class V1
         _cApi1UIRenderTargetModelLoaderLoadGraphMethodHook.Enable();
 
         EnablePartyDiagnostics();
+        EnableGameLog();
 
         _isInitialized = true;
     }
