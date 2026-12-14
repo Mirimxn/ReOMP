@@ -107,6 +107,9 @@ function parseModel(buf){
   const has=(P,v)=>!!listWith(P,v);
   // which material each part draws with: LTMU names (variants and shadow impostors aside) and the PSID draw list
   const mats=materialNames(u8,dv);const pm=partMaterials(u8,dv,parts.length,mats.length);parts.forEach((P,i)=>P.mat=pm?pm[i]:-1);
+  // shadow impostors carry no UVs: a textured part read as one (Luke Starkiller's attachment, whose draw-list records
+  // name no material) is a real piece of unknown material
+  for(const P of parts)if(P.mat>=0&&/shadow|occ?ulder/i.test(mats[P.mat]||'')&&listWith(P,VAR_UV01))P.mat=-1;
   let use=parts.filter(P=>has(P,VAR_POS));const textured=use.filter(P=>has(P,VAR_UV01));if(textured.length)use=textured;
   let rigidUse=[];
   if(use.some(P=>has(P,VAR_BLEND))){rigidUse=use.filter(P=>!has(P,VAR_BLEND));use=use.filter(P=>has(P,VAR_BLEND));}   // skinned model: the rest are posed copies and break-up pieces
@@ -116,14 +119,18 @@ function parseModel(buf){
       const mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];for(let j=P.voff;j<P.voff+P.vcnt;j+=Math.max(1,P.vcnt>>6)){const p=readPos(P,j);for(let c=0;c<3;c++){mn[c]=Math.min(mn[c],p[c]);mx[c]=Math.max(mx[c],p[c]);}}
       const same=(g)=>[0,1,2].every(c=>{const ca=(g.mn[c]+g.mx[c])/2,cb=(mn[c]+mx[c])/2,ea=g.mx[c]-g.mn[c],eb=mx[c]-mn[c];
         return Math.abs(ca-cb)<0.012&&Math.abs(ea-eb)<=0.2*Math.max(ea,eb)+0.004;});
-      const g=groups.find(g=>(g.key==key||(P.mat<0&&g.key.split('|')[0]==key.split('|')[0]))&&same(g));
-      if(!g)groups.push({key,mn,mx,part:P});else if(P.icnt>g.part.icnt)g.part=P;}
+      // a copy the draw list gives no material (Aftab Ackbar's third head) goes with the named piece of the same size and place
+      // (a shadow impostor never takes the place of a real piece: Luke on Ahch-To's hair has only that material named)
+      const shadow=(Q)=>Q.mat>=0&&/shadow|occ?ulder/i.test(mats[Q.mat]||'');
+      const g=groups.find(g=>(g.key==key||((P.mat<0||g.part.mat<0)&&!shadow(P)&&!shadow(g.part)))&&same(g));
+      if(!g)groups.push({key,mn,mx,part:P});
+      else{const named=(P.mat>=0)-(g.part.mat>=0);if(named>0||(named==0&&P.icnt>g.part.icnt)){g.part=P;g.key=key;}}}
     return groups.map(g=>{const P=g.part,I=idxs[P.idx];
       const pos=new Float32Array(P.vcnt*3),uv0=new Float32Array(P.vcnt*2),uv1=new Float32Array(P.vcnt*2);
       for(let j=0;j<P.vcnt;j++){const p=readPos(P,P.voff+j);pos.set(p,j*3);uv0.set(readUV(P,P.voff+j,0),j*2);uv1.set(readUV(P,P.voff+j,1),j*2);}
-      // only kept when it paints something: most models carry plain white
+      // only kept when it paints something: most models carry plain white or one near-white grey (Luke's hair, 0.96)
       let col=has(P,VAR_COL)?new Float32Array(P.vcnt*4):null,painted=false;
-      if(col)for(let j=0;j<P.vcnt;j++){const c=readCol(P,P.voff+j);if(!c){col=null;break;}col.set(c,j*4);if(c[0]<0.98||c[1]<0.98||c[2]<0.98)painted=true;}
+      if(col)for(let j=0;j<P.vcnt;j++){const c=readCol(P,P.voff+j);if(!c){col=null;break;}col.set(c,j*4);if(Math.max(c[0],c[1],c[2])-Math.min(c[0],c[1],c[2])>0.04||Math.min(c[0],c[1],c[2])<0.85)painted=true;}
       if(!painted)col=null;
       const idx=new Uint16Array(P.icnt);for(let k=0;k<P.icnt;k++)idx[k]=dv.getUint16(I.data+2*(P.ioff+k),true);
       return {pos,uv0,uv1,idx,col,mn:g.mn,mx:g.mx,mat:P.mat};});};

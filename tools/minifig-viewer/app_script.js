@@ -382,7 +382,10 @@ const nameToks=(s)=>s.replace(/([a-z])([A-Z])/g,'$1_$2').toLowerCase().split(/[^
 function matchMaterials(names,ovs){const res=new Array(names.length).fill(null);const used=new Set();const pairs=[];
   names.forEach((n,i)=>{if(HIDE_MAT.test(n))return;const tk=nameToks(n);for(const o of ovs){const txt=Object.values(o.refs).map(r=>r.path.split('/').pop()).join(' ');
     // the colour picture's name counts double: Ackbar's eye override also lists the head's normal map
-    const cn=o.refs.color?o.refs.color.path.split('/').pop():'';const sc=tk.filter(t=>txt.includes(t)).length+tk.filter(t=>cn.includes(t)).length;if(sc)pairs.push([sc,i,o]);}});
+    const cn=o.refs.color?o.refs.color.path.split('/').pop():'';let sc=tk.filter(t=>txt.includes(t)).length+tk.filter(t=>cn.includes(t)).length;
+    // a face picture (facetex_*) belongs to the FaceTex material and to no other (Aftab Ackbar's and the Aki-Aki's heads matched it by name)
+    const ftMat=/face_?tex/i.test(n),ftPic=/^facetex_/i.test(cn);if(ftPic&&!ftMat)sc=0;else if(ftPic&&ftMat)sc+=10;
+    if(sc)pairs.push([sc,i,o]);}});
   pairs.sort((a,b)=>b[0]-a[0]||a[1]-b[1]||a[2].id-b[2].id);
   for(const [sc,i,o] of pairs){if(res[i]||used.has(o))continue;res[i]=o;used.add(o);}
   // left over: the overrides that change something (a picture or a tint) first; an empty one changes nothing in the game

@@ -1040,7 +1040,8 @@ function makeDrawable(g) {
   const attr = (loc, data, size) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0); };
   attr(0, g.pos, 3); attr(1, g.n, 3); attr(2, g.uv[0], 2); attr(3, g.uv[1], 2); attr(4, g.uv[2], 2); attr(5, g.col, 4);
   // painted: its vertex colours aren't all white (shaded view then shows them instead of the part colour)
-  for (let i = 0; i < g.col.length && !d.paint; i += 4) if (g.col[i] < 0.98 || g.col[i + 1] < 0.98 || g.col[i + 2] < 0.98) d.paint = true;
+  // (one near-white grey all over, like Luke's hair at 0.96, is not paint)
+  for (let i = 0; i < g.col.length && !d.paint; i += 4) { const a = g.col[i], b = g.col[i + 1], c = g.col[i + 2]; if (Math.max(a, b, c) - Math.min(a, b, c) > 0.04 || Math.min(a, b, c) < 0.85) d.paint = true; }
   const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.idx, gl.STATIC_DRAW);
   // wireframe index
   const w = new Uint32Array(g.idx.length * 2);

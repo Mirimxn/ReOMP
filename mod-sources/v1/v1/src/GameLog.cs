@@ -87,7 +87,7 @@ public static partial class V1
     {
         try
         {
-            if (_keyLogCount > 3000) return;
+            if (_keyLogCount > 6000) return;
             var hex = "null";
             if (key != nint.Zero) { var k = new byte[16]; Marshal.Copy(key, k, 0, 16); hex = Convert.ToHexString(k).ToLowerInvariant(); }
             lock (_lastKey)
@@ -96,7 +96,15 @@ public static partial class V1
                 _lastKey[self] = hex;
             }
             _keyLogCount++;
-            VehicleLog($"[party-key] {what} 0x{(long)self:x}: {hex}");
+            // a member entry's entity (+0x48, low bit is a flag) and the entry's own key (+0x108)
+            var extra = "";
+            if (what == "member")
+            {
+                var ent = Marshal.ReadInt64(self, 0x48) & ~1L;
+                var own = new byte[16]; Marshal.Copy(self + 0x108, own, 0, 16);
+                extra = $" (entity 0x{ent:x}, own {Convert.ToHexString(own).ToLowerInvariant()})";
+            }
+            VehicleLog($"[party-key] {what} 0x{(long)self:x}: {hex}{extra}");
         }
         catch { }
     }
@@ -112,6 +120,8 @@ public static partial class V1
                 {
                     _gameLogCount++;
                     VehicleLog("[game] " + Format(f, [a1, a2, a3, a4, a5, a6, a7]));
+                    // a character change: log every party key read again from here (a read that returns the old key shows too)
+                    if (f.Contains("ReplaceCreatedEntity") || f.Contains("RequestChangeIdentityTo")) lock (_lastKey) _lastKey.Clear();
                 }
             }
         }
