@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -520,12 +521,15 @@ public static partial class V1
             }
 
             VehicleDebug($"'{info.Id}': adding entry...");
-            var emptyGuid = new NuGuid.NativeData();
+            // the row's GUID: the one the character maker writes into the prefab's collectable reference (the party
+            // pairs spawned characters with its members by it). AddEntry2's hook gives the same one.
+            var entryGuid = GetCustomCharacterCApi1Guid(info.EntryName);
             unsafe
             {
-                var emptyGuidNativeHandle = (NuGuid.NativeHandle)(&emptyGuid);
-                table.AddEntry(info.EntryName, emptyGuidNativeHandle);
+                var entryGuidNativeHandle = (NuGuid.NativeHandle)(&entryGuid);
+                table.AddEntry(info.EntryName, entryGuidNativeHandle);
             }
+            unsafe { var gb = new byte[16]; Marshal.Copy((nint)(&entryGuid), gb, 0, 16); VehicleLog($"'{info.Id}': row GUID {Convert.ToHexString(gb).ToLowerInvariant()}"); }
 
             // Find the new row by its id: the last row is not always the one just added.
             if (FindEntryIndex(table, info.EntryName) is not uint newIndex)

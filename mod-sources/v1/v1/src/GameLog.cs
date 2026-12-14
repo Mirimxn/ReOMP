@@ -49,8 +49,56 @@ public static partial class V1
             _gameLogHook.Enable();
             Marshal.WriteInt32(levelVar, 10);
             VehicleLog($"[game] game log on (level {old} -> 10)");
+            EnablePartyKeyLog(b);
         }
         catch (Exception e) { VehicleLog($"[game] could not enable the game log: {e.Message}"); }
+    }
+
+    // The party pairs the characters it spawned with its member list by a 16-byte key, the GUID of each one's
+    // collectable reference (0x14109a6d0 for a spawned character's party component, 0x1410860f0 for a member
+    // entry). Logged when a key changes, to see which key a custom character has.
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate nint CreatedKeyDelegate(nint self);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate nint DesiredKeyDelegate(nint self, byte resolve);
+    static CFuncHook1<CreatedKeyDelegate>? _createdKeyHook;
+    static CFuncHook1<DesiredKeyDelegate>? _desiredKeyHook;
+    static readonly System.Collections.Generic.Dictionary<nint, string> _lastKey = new();
+    static int _keyLogCount;
+    static readonly byte[] _createdKeyBytes = [0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0x33, 0xc0];
+    static readonly byte[] _desiredKeyBytes = [0x48, 0x89, 0x5c, 0x24, 0x18, 0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xf1];
+
+    static void EnablePartyKeyLog(nint b)
+    {
+        bool Is(int rva, byte[] want) { var x = new byte[want.Length]; Marshal.Copy(b + rva, x, 0, x.Length); return x.AsSpan().SequenceEqual(want); }
+        if (Is(0x109a6d0, _createdKeyBytes))
+        {
+            _createdKeyHook = new CFuncHook1<CreatedKeyDelegate>(b + 0x109a6d0, self => { var r = _createdKeyHook!.Trampoline!(self); LogKey("spawned", self, r); return r; });
+            _createdKeyHook.Enable();
+        }
+        else VehicleLog("[game] party key (spawned) not found");
+        if (Is(0x10860f0, _desiredKeyBytes))
+        {
+            _desiredKeyHook = new CFuncHook1<DesiredKeyDelegate>(b + 0x10860f0, (self, resolve) => { var r = _desiredKeyHook!.Trampoline!(self, resolve); LogKey("member", self, r); return r; });
+            _desiredKeyHook.Enable();
+        }
+        else VehicleLog("[game] party key (member) not found");
+    }
+
+    static void LogKey(string what, nint self, nint key)
+    {
+        try
+        {
+            if (_keyLogCount > 3000) return;
+            var hex = "null";
+            if (key != nint.Zero) { var k = new byte[16]; Marshal.Copy(key, k, 0, 16); hex = Convert.ToHexString(k).ToLowerInvariant(); }
+            lock (_lastKey)
+            {
+                if (_lastKey.TryGetValue(self, out var old) && old == hex) return;
+                _lastKey[self] = hex;
+            }
+            _keyLogCount++;
+            VehicleLog($"[party-key] {what} 0x{(long)self:x}: {hex}");
+        }
+        catch { }
     }
 
     static void GameLogDetour(nint fmt, nint a1, nint a2, nint a3, nint a4, nint a5, nint a6, nint a7)
