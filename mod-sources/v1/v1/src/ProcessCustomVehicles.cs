@@ -158,6 +158,59 @@ public static partial class V1
         catch (Exception e) { return $"(unreadable: {e.Message})"; }
     }
 
+    // Cells of the richer column types (LinkedCharacters, CollectableInfo, Blip Data, …) know where they sit: the table
+    // at +24, their column (u32) at +32 and row (u32) at +36. The game fills that in for its own rows, but AddEntry
+    // leaves new rows' cells at table 0, row ffffffff, so whatever asks a cell for its row (the party, saving) gets
+    // nothing for a custom character. Columns are bound only where two game rows show exactly that layout.
+    static void BindCellOwners(Collectables.Table.NativeHandle table, string tableName)
+    {
+        int rows = table.Values.Length;
+        if (rows < 3) return;
+        var cols = (uint)table.Values[0].Values.Length;
+        nint tablePtr = 0;
+        var bindable = new List<uint>();
+        bool Owned(uint r, uint c, out long w3)
+        {
+            w3 = 0;
+            var p = GetValuePtr(table.Values[r], c);
+            if (p == nint.Zero) return false;
+            w3 = System.Runtime.InteropServices.Marshal.ReadInt64(p, 24);
+            var col = (uint)System.Runtime.InteropServices.Marshal.ReadInt32(p, 32);
+            var row = (uint)System.Runtime.InteropServices.Marshal.ReadInt32(p, 36);
+            return w3 != 0 && col == c && row == r;
+        }
+        for (uint c = 0; c < cols; c++)
+        {
+            if (KindOf(c) != ValueKind.Unknown) continue;      // only the custom-data cells were seen with this layout
+            if (Owned(0, c, out var a) && Owned(1, c, out var b) && a == b && (tablePtr == 0 || tablePtr == (nint)a))
+            {
+                tablePtr = (nint)a;
+                bindable.Add(c);
+            }
+        }
+        if (tablePtr == 0 || bindable.Count == 0) { VehicleLog($"Cell owners ({tableName}): no column with the owner layout"); return; }
+
+        int bound = 0, stale = 0;
+        for (uint r = 0; r < (uint)rows; r++)
+            foreach (var c in bindable)
+            {
+                var p = GetValuePtr(table.Values[r], c);
+                if (p == nint.Zero) continue;
+                var w3 = System.Runtime.InteropServices.Marshal.ReadInt64(p, 24);
+                var col = (uint)System.Runtime.InteropServices.Marshal.ReadInt32(p, 32);
+                var row = (uint)System.Runtime.InteropServices.Marshal.ReadInt32(p, 36);
+                if (w3 == 0 && row == 0xffffffff)
+                {
+                    System.Runtime.InteropServices.Marshal.WriteInt64(p, 24, (long)tablePtr);
+                    System.Runtime.InteropServices.Marshal.WriteInt32(p, 32, (int)c);
+                    System.Runtime.InteropServices.Marshal.WriteInt32(p, 36, (int)r);
+                    bound++;
+                }
+                else if (w3 == (long)tablePtr && (row != r || col != c)) stale++;
+            }
+        VehicleLog($"Cell owners ({tableName}): bound {bound} cells of new rows in {bindable.Count} columns ({string.Join(",", bindable)}); {stale} game cells name another row");
+    }
+
     static string DescribeValue(nint p, uint column)
     {
         if (p == nint.Zero) return "(null)";
@@ -528,6 +581,9 @@ public static partial class V1
             for (uint c = 0; c < columns; c++)
                 VehicleDebug($"  {ColumnLabel(table, c)}: {DescribeValue(GetValuePtr(created, c), c)}");
         }
+
+        try { BindCellOwners(table, tableName); }
+        catch (Exception e) { VehicleLog($"Cell owners ({tableName}): {e.Message}"); }
 
         // An outfit shares its character's roster slot: the same BaseCharacter (col 7) and CharacterBaseNameID (col 10)
         // as that character's row, and it is not the slot's selected outfit (col 8).
