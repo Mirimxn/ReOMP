@@ -1,6 +1,6 @@
 {
   "name": "V1",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "actions": [
     {
       "typeId": "register-shared-assembly-action",

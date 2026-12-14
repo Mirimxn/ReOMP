@@ -453,8 +453,10 @@ function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;
   const layered=!rigid&&!(model.materials||[]).some(n=>MINIFIG_PIECE.test(n||''));
   const colourLayer1=!(surface.refs&&surface.refs.color&&surface.refs.color.field=='diffuse_0');
   for(const [k] of MAPS){const m=surface.maps[k];
-    const decal=k=='dnormal'||k=='dbrdf'||(k=='color'&&colourLayer1);   // a base-layer picture (diffuse_0: Kanan's hair and goggles) uses the first UV set
-    const d=model.hasUV1?(rigid?(decal?1:0):layered?(decal?1:0):0):0;   // the decal's maps follow the print
+    // only the print (a diffuse_1 picture) goes on UV 2; a base-layer picture (diffuse_0: Kanan's hair and goggles), the
+    // decal normal and BRDF and the emission map use UV 1
+    const decal=k=='color'&&colourLayer1;
+    const d=model.hasUV1?(rigid?(decal?1:0):layered?(decal?1:0):0):0;
   if(m.uv===m.uvDef)m.uv=d;m.uvDef=d;}}
 function renderParts(){if(CH)CH.hidden=hiddenSlots();const box=$('partList');box.textContent='';$('noParts').hidden=parts.length>0;
   for(const p of parts){const el=document.createElement('div');el.className='part';const key='p'+p.id;

@@ -1,0 +1,100 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace OMP.LSWTSS;
+
+// Keeps a custom character in the party after a character change.
+//
+// A change goes old character -> hologram -> new character. Each step calls PartySettings::ReplaceCreatedEntity
+// (0x14108cf60), which removes the old member and adds one for the new character, keyed by the new character's
+// party component: first its cached key (+0x73a), then +0x72a, then its collectable reference. For a custom character
+// the cache still holds the hologram's key, so the member is added under the hologram's key, the party later finds
+// no member for the custom character it spawned, and prunes it (the uncontrolled character disappears).
+//
+// Before ReplaceCreatedEntity runs, this reads the new character's collectable key (the cache emptied for the read)
+// and, when it is one of v1's custom rows and the cache holds something else, puts it in the cache. Game characters
+// are left alone. Steam build only: each address is checked against the bytes it should hold.
+public static partial class V1
+{
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate void ReplaceCreatedEntityDelegate(nint self, int index, nint oldEntity, nint newEntity, byte flag);
+
+    static CFuncHook1<ReplaceCreatedEntityDelegate>? _replaceCreatedEntityHook;
+    static nint _partyComponentType;   // 0x1410954c0: the party component's type
+    static nint _findComponent;        // 0x14133ac70: (entity, type, int* flags) -> component
+    static nint _createdKey;           // 0x14109a6d0: (party component) -> key (cache, else collectable reference)
+    static HashSet<string>? _customRowKeys;
+    static int _partyFixCount;
+
+    static readonly byte[] _replaceCreatedEntityBytes = [0x48, 0x8b, 0xc4, 0x89, 0x50, 0x10, 0x48, 0x89, 0x48, 0x08, 0x55, 0x56, 0x57];
+    static readonly byte[] _partyComponentTypeBytes = [0x48, 0x83, 0xec, 0x28, 0xe8];
+    static readonly byte[] _findComponentBytes = [0x41, 0x57, 0x48, 0x83, 0xec, 0x50];
+
+    static void EnablePartyFix()
+    {
+        try
+        {
+            var module = Process.GetCurrentProcess().MainModule;
+            if (module == null) return;
+            nint b = module.BaseAddress;
+            bool Is(nint at, byte[] want) { var x = new byte[want.Length]; Marshal.Copy(at, x, 0, x.Length); return x.AsSpan().SequenceEqual(want); }
+            if (!Is(b + 0x108cf60, _replaceCreatedEntityBytes) || !Is(b + 0x10954c0, _partyComponentTypeBytes)
+                || !Is(b + 0x133ac79, _findComponentBytes) || !Is(b + 0x109a6d0, _createdKeyBytes))
+            { VehicleLog("[party-fix] game code not found (not the Steam build?): off"); return; }
+            _partyComponentType = b + 0x10954c0;
+            _findComponent = b + 0x133ac70;
+            _createdKey = b + 0x109a6d0;
+            _replaceCreatedEntityHook = new CFuncHook1<ReplaceCreatedEntityDelegate>(b + 0x108cf60, ReplaceCreatedEntityDetour);
+            _replaceCreatedEntityHook.Enable();
+            VehicleLog("[party-fix] on");
+        }
+        catch (Exception e) { VehicleLog($"[party-fix] could not start: {e.Message}"); }
+    }
+
+    static HashSet<string> CustomRowKeys()
+    {
+        if (_customRowKeys != null) return _customRowKeys;
+        var keys = new HashSet<string>();
+        foreach (var info in _customVehiclesInfo)
+        {
+            if (info.TableName != "Characters") continue;
+            var g = GetCustomCharacterCApi1Guid(info.EntryName);
+            var gb = new byte[16];
+            unsafe { Marshal.Copy((nint)(&g), gb, 0, 16); }
+            keys.Add(Convert.ToHexString(gb));
+        }
+        return _customRowKeys = keys;
+    }
+
+    static unsafe void ReplaceCreatedEntityDetour(nint self, int index, nint oldEntity, nint newEntity, byte flag)
+    {
+        try { if (newEntity != 0) FixPartyKey(newEntity); }
+        catch (Exception e) { if (_partyFixCount++ < 50) VehicleLog($"[party-fix] {e.Message}"); }
+        _replaceCreatedEntityHook!.Trampoline!(self, index, oldEntity, newEntity, flag);
+    }
+
+    static unsafe void FixPartyKey(nint entity)
+    {
+        var type = ((delegate* unmanaged[Cdecl]<nint>)_partyComponentType)();
+        int flags = 1;
+        var pc = ((delegate* unmanaged[Cdecl]<nint, nint, int*, nint>)_findComponent)(entity, type, &flags);
+        if (pc == 0) return;
+
+        var cache = new byte[16];
+        Marshal.Copy(pc + 0x73a, cache, 0, 16);
+        // read the collectable key with the cache empty, then put the cache back
+        Marshal.Copy(new byte[16], 0, pc + 0x73a, 16);
+        var k = ((delegate* unmanaged[Cdecl]<nint, nint>)_createdKey)(pc);
+        var key = new byte[16];
+        if (k != 0) Marshal.Copy(k, key, 0, 16);
+        Marshal.Copy(cache, 0, pc + 0x73a, 16);
+
+        var keyHex = Convert.ToHexString(key);
+        if (!CustomRowKeys().Contains(keyHex) || keyHex == Convert.ToHexString(cache)) return;
+        Marshal.Copy(key, 0, pc + 0x73a, 16);
+        if (_partyFixCount++ < 200)
+            VehicleLog($"[party-fix] custom character 0x{(long)entity:x}: party key {Convert.ToHexString(cache).ToLowerInvariant()} -> {keyHex.ToLowerInvariant()}");
+    }
+}

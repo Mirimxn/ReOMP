@@ -30,6 +30,7 @@ public static partial class V1
 
         EnablePartyDiagnostics();
         EnableGameLog();
+        EnablePartyFix();
 
         _isInitialized = true;
     }
