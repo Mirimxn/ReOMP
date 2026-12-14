@@ -521,15 +521,15 @@ public static partial class V1
             }
 
             VehicleDebug($"'{info.Id}': adding entry...");
-            // the row's GUID: the one the character maker writes into the prefab's collectable reference (the party
-            // pairs spawned characters with its members by it). AddEntry2's hook gives the same one.
-            var entryGuid = GetCustomCharacterCApi1Guid(info.EntryName);
+            // AddEntry(name, x) calls AddEntry2(name, <zero GUID>, x): the row's own GUID is generated (AddEntry2's hook
+            // makes it the UUID v5 of the entry name, the one the character maker writes into the prefab), and x goes
+            // into a second GUID field that must stay empty (filling it locks the character and mixes up rows).
+            var emptyGuid = new NuGuid.NativeData();
             unsafe
             {
-                var entryGuidNativeHandle = (NuGuid.NativeHandle)(&entryGuid);
-                table.AddEntry(info.EntryName, entryGuidNativeHandle);
+                var emptyGuidNativeHandle = (NuGuid.NativeHandle)(&emptyGuid);
+                table.AddEntry(info.EntryName, emptyGuidNativeHandle);
             }
-            unsafe { var gb = new byte[16]; Marshal.Copy((nint)(&entryGuid), gb, 0, 16); VehicleLog($"'{info.Id}': row GUID {Convert.ToHexString(gb).ToLowerInvariant()}"); }
 
             // Find the new row by its id: the last row is not always the one just added.
             if (FindEntryIndex(table, info.EntryName) is not uint newIndex)
@@ -537,6 +537,18 @@ public static partial class V1
                 VehicleLog($"ERROR: '{info.Id}' was not found in '{tableName}' after adding it (rows: {table.Values.Length}).");
                 continue;
             }
+            try
+            {
+                // entries: vector at table +0x48, 0x30 bytes each; the row GUID is at +0x10
+                var entries = Marshal.ReadIntPtr((nint)table, 0x48);
+                var gb = new byte[16];
+                Marshal.Copy(entries + (nint)newIndex * 0x30 + 0x10, gb, 0, 16);
+                var expected = GetCustomCharacterCApi1Guid(info.EntryName);
+                var eb = new byte[16];
+                unsafe { Marshal.Copy((nint)(&expected), eb, 0, 16); }
+                VehicleLog($"'{info.Id}': row GUID {Convert.ToHexString(gb).ToLowerInvariant()}{(gb.SequenceEqual(eb) ? "" : $" (expected {Convert.ToHexString(eb).ToLowerInvariant()})")}");
+            }
+            catch (Exception e) { VehicleLog($"'{info.Id}': row GUID unreadable: {e.Message}"); }
             // Re-fetch both rows after AddEntry (the row vector may have been reallocated).
             var template = table.Values[templateIndex.Value];
             var created = table.Values[newIndex];
