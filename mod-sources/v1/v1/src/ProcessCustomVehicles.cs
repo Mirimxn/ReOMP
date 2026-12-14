@@ -145,6 +145,19 @@ public static partial class V1
         return entry.Values[column].ValueNativeData.SelfNativeDataRawPtr;
     }
 
+    // The first words of a cell object the API doesn't describe (LinkedCharacters, CollectableInfo, …), so template and
+    // custom rows can be compared in the log while looking for why custom characters leave the party
+    static string RawWords(nint p, int count)
+    {
+        try
+        {
+            var w = new long[count];
+            System.Runtime.InteropServices.Marshal.Copy(p, w, 0, count);
+            return string.Join(" ", w.Select(x => x.ToString("x16")));
+        }
+        catch (Exception e) { return $"(unreadable: {e.Message})"; }
+    }
+
     static string DescribeValue(nint p, uint column)
     {
         if (p == nint.Zero) return "(null)";
@@ -158,7 +171,7 @@ public static partial class V1
                 ValueKind.Int => $"int {((Collectables.IntVal.NativeHandle)p).Val}",
                 ValueKind.Float => $"float {((Collectables.FloatVal.NativeHandle)p).Val}",
                 ValueKind.Enum => $"enum #{((Collectables.EnumVal.NativeHandle)p).Val.Index}",
-                _ => "(custom data, not copied)",
+                _ => $"(custom data, not copied) raw {RawWords(p, 8)}",
             };
         }
         catch (Exception e)

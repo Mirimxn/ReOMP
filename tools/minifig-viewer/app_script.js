@@ -804,12 +804,20 @@ function sceneItemSync(sceneBytes,done){if(!CH)return [];
     return {name:((it.renders[0]&&it.renders[0].path)||it.path).split('/').pop().toLowerCase(),model:(sw?sw.path:it.model).toLowerCase(),
       id:sw?sw.id:h?CH.bytes.slice(h.pos+5,h.pos+21):null};}).filter(f=>f.id);
   const used=new Set(finals.map(f=>f.model)),out=[];
-  const left=[...seen].filter(p=>!used.has(p)&&!done.some(x=>x.from.toLowerCase()==p));
+  const known=new Set(CH.items.flatMap(it=>it.renders.map(r=>r.model.toLowerCase())));   // an item's other meshes are not stale models
+  const left=[...seen].filter(p=>!used.has(p)&&!known.has(p)&&!done.some(x=>x.from.toLowerCase()==p));
   const want=finals.filter(f=>!seen.has(f.model));
   for(const p of left){const stem=p.split('/').pop().replace(/_dx11\.gsc$/,'');
     let f=want.filter(w=>w.name.startsWith(stem));
     if(f.length!=1){const custom=want.filter(w=>/\/custom\//.test(w.model)||!findGame(w.model));if(left.length==1&&custom.length==1)f=custom;}
     if(f.length==1)out.push({from:p,path:f[0].model,id:f[0].id});}
+  return out;}
+// an item whose model is swapped loses its other meshes (the DC15's barrel end): their render names, for PF.apply
+function itemHideNodes(){const out=[];if(!CH||!CH.itemEdits)return out;
+  for(const it of CH.items){const ed=CH.itemEdits[it.path];if(!ed||!(ed.model||ed.custom)||saberOf(it))continue;
+    for(const r of it.renders){if(r.model.toLowerCase()==it.model.toLowerCase()||/(^|\/)loc(ator)?_[^/]*$/i.test(r.path))continue;
+      const h=r.handles.find(x=>x.field=='Model Resource'&&x.path);const at=h&&PF.nodeNameAt(CH.bytes,h.pos);
+      if(at&&!/^loc_/i.test(at.name))out.push({path:r.model,name:at.name});}}
   return out;}
 function itemSwaps(){const out=[];if(!CH||!CH.itemEdits)return out;
   for(const it of CH.items){const ed=CH.itemEdits[it.path];if(!ed)continue;const hs=PF.itemHandles(CH.C,it);
@@ -1029,7 +1037,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   // the preview scene shows the items too: their changed models are swapped there by path
   const itemPathSwaps=[...itemSwaps(),...customSwaps].filter(h=>/\.(gsc|ghg)$/i.test(h.path)).map(h=>{const it=CH.items.find(i=>PF.itemHandles(CH.C,i).some(x=>x.pos==h.pos));return it&&{from:it.model,path:h.path,id:h.id};}).filter(Boolean)
     .filter((x,i,a)=>a.findIndex(y=>y.from==x.from)==i);
-  const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps),floats:saberFloats().concat(itemTintWrites().floats),flags:itemTintWrites().flags};
+  const plan={internalName:pname,rosterRow:replace?null:'OMP_'+id,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps),floats:saberFloats().concat(itemTintWrites().floats),flags:itemTintWrites().flags,hideNodes:itemHideNodes()};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
@@ -1071,7 +1079,9 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   let scenePath=null;
   if(CH.scene&&!npc){const scSwaps=itemPathSwaps.concat(sceneItemSync(CH.scene.bytes,itemPathSwaps));
     const scNames={...plan.nodeNames,...await modelNodeNames({pathSwaps:scSwaps},files)};
-    const sc=PF.apply(CH.scene.bytes,{...plan,handleSwaps:[],floats:[],flags:[],pathSwaps:scSwaps,nodeNames:scNames},{textures:texList});   // item changes hold places in the prefab, not in the preview scene
+    // the scene names its objects its own way (CloneBlasterRifle, not MESH_DC15_BlasterRifleEnd): hidden by model only
+    const finalModels=new Set(scSwaps.map(x=>x.path.toLowerCase()));const scHide=[...new Set((plan.hideNodes||[]).map(h=>h.path.toLowerCase()))].filter(p=>!finalModels.has(p)).map(path=>({path,name:null}));
+    const sc=PF.apply(CH.scene.bytes,{...plan,handleSwaps:[],floats:[],flags:[],pathSwaps:scSwaps,nodeNames:scNames,hideNodes:scHide},{textures:texList});   // item changes hold places in the prefab, not in the preview scene
     sceneRel=dir+pname.toUpperCase()+'_CHEAPMINIFIG.SCENE_BAKED';scenePath=sc.selfPath;files.push([sceneRel,sc.data]);}
   // a population character's new files take over the resource ids of the files they replace (PF.apply's idMap)
   {const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');const ids=Object.keys(pre.idMap||{});
@@ -1365,6 +1375,7 @@ async function loadItemProps(me){const gen=++propGen;const out=[];if(!CH||!CH.it
       if(sc&&/lightsaberblade/i.test(r.model))continue;                          // the VFX blade is drawn instead
       // a model changed in the Items section (a game model, or one from your computer) shows in place of the one it replaces
       const main=r.model.toLowerCase()==it.model.toLowerCase();
+      if(!main&&ed&&(ed.model||ed.custom)&&!sc)continue;                       // its other meshes go when the model is swapped (hideNodes)
       const custom=main&&ed&&ed.custom,path=main&&ed&&ed.model?ed.model.path:r.model;
       try{let bytes;if(custom)bytes=ed.custom.bytes;else{const e=findGame(path);if(!e)continue;bytes=await readGame(e);}
         const model=parseModel(bytes.slice().buffer);if(!model.pieces.length)continue;

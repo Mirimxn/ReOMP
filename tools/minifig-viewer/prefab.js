@@ -340,7 +340,10 @@ function itemsOf(C){const items=[];
       const hs=[];const seen={};for(const [n,k,p] of T){if(k!='handle')continue;const path=handlePath(C.d,p);const i=seen[n]=(seen[n]||0)+1;hs.push({field:n,n:i,pos:p,path});}
       const model=hs.find(h=>h.field=='Model Resource'&&h.path);if(model){const ro=renderOf(C.D.d,C.D,y);renders.push({path:y.path,handles:hs,model:model.path,at:worldAt(C,y.path),shown:shownPath(C,y.path),overrides:ro?ro.overrides:[]});}}
     if(renders.length){const root=worldAt(C,x.path)||[0,0,0];for(const r of renders)r.at=r.at?r.at.map((c,i)=>c-root[i]):[0,0,0];
-      items.push({name:m[1],path:x.path,renders,model:renders[0].model});}}
+      // the item's main model: the render on the item itself (DC15: the rifle body, not its barrel end), else the
+      // first that isn't a locator
+      const main=renders.find(r=>r.path==x.path)||renders.find(r=>!/(^|\/)loc(ator)?_[^/]*$/i.test(r.path))||renders[0];
+      items.push({name:m[1],path:x.path,renders,model:main.model});}}
   return items;}
 // every file handle of an item and its components, by field name: its model ("Model Resource"), its shot ("Projectile
 // Graph", in RangedAttack and the projectile launcher), sounds, effects
@@ -470,8 +473,16 @@ function apply(d0,plan,ctx){
     const names=plan.nodeNames[np];if(!names||!/\.gsc$/.test(np))continue;const at=nodeNameAt(d0,p0);if(!at)continue;
     if(names.includes(at.name)||/^loc_/i.test(at.name))continue;const want=names.find(n=>!/^loc_/i.test(n));if(!want)continue;
     const b=enc(want+'\0');edits.push([at.pos,at.len,cat([u32le(b.length),b])]);log.push(np.split('/').pop()+': draws '+want+' (was '+at.name+')');}
+  // an item's other meshes, hidden when its main model is swapped (the DC15's barrel end would stay on the new
+  // gun): their renders name an object their model doesn't have, so nothing is drawn
+  const done=new Set(edits.map(e=>e[0]));
+  if(plan.hideNodes&&plan.hideNodes.length){const low=latin(d0,0,d0.length).toLowerCase();
+    for(const hn of plan.hideNodes){let i=-1;const np=hn.path.toLowerCase();
+      while((i=low.indexOf(np+'\0',i+1))>=0){const h=i-25;if(h<0||d0[h]!==2||d0[h+4]!==1)continue;
+        const at=nodeNameAt(d0,h);if(!at||done.has(at.pos)||/^loc_/i.test(at.name)||(hn.name&&at.name.toLowerCase()!==hn.name.toLowerCase()))continue;   // no name: every object drawn from that modeldone.add(at.pos);
+        const b=enc('omp_hidden\0');edits.push([at.pos,at.len,cat([u32le(b.length),b])]);log.push(np.split('/').pop()+': '+at.name+' hidden');}}}
   // models already in place (a mod made before this fix, reopened): their renders get a name their file has too
-  if(plan.nodeNames){const low=latin(d0,0,d0.length).toLowerCase();const done=new Set(edits.map(e=>e[0]));
+  if(plan.nodeNames){const low=latin(d0,0,d0.length).toLowerCase();
     for(const [np,names] of Object.entries(plan.nodeNames)){let i=-1;
       while((i=low.indexOf(np+'\0',i+1))>=0){const h=i-25;if(h<0||d0[h]!==2||d0[h+4]!==1||done.has(h))continue;
         const at=nodeNameAt(d0,h);if(!at||done.has(at.pos)||names.includes(at.name)||/^loc_/i.test(at.name))continue;
