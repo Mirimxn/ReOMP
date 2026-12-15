@@ -1319,7 +1319,7 @@ const TABS: [Tab, string][] = [
   ["npcs", "NPC editor"],
   ["meshes", "Forge"],
   ["cutscenes", "Cutscene editor"],
-  ["spaceships", "Spaceship editor"],
+  ["spaceships", "Hangar"],
   ["vehicles", "Vehicle editor"],
   ["levels", "Level editor"],
 ];
@@ -1329,7 +1329,7 @@ const PLANNED = new Set<Tab>(["cutscenes", "vehicles", "levels"]);
 /// Tabs whose page takes files dropped on the window (the character maker and the tool pages).
 const DROP_TABS = new Set<Tab>(["characters", "spaceships", "meshes"]);
 
-/// A tool page from public/ (the spaceship editor, Forge), with the bridge in
+/// A tool page from public/ (the Hangar, Forge), with the bridge in
 /// public/reomp-bridge.js for saving, files dropped on the window and the game's files. With `game`, the
 /// game's file index is opened first (as on the Characters tab), so the page can search and read it.
 function ToolPage({ src, title, targets, game }: { src: string; title: string; targets: TargetView[]; game?: boolean }) {
@@ -1494,7 +1494,7 @@ function App() {
           }}
         />
       )}
-      {tab === "spaceships" && <ToolPage src="spaceship-editor.html" title="Spaceship editor" targets={library.targets} game />}
+      {tab === "spaceships" && <ToolPage src="spaceship-editor.html" title="Hangar" targets={library.targets} game />}
       {tab === "meshes" && <ToolPage src="forge.html" title="Forge" targets={library.targets} game />}
       {PLANNED.has(tab) && <Planned label={TABS.find(([id]) => id === tab)![1]} />}
       <div hidden={tab !== "mods"}>
