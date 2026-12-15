@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace OMP.LSWTSS;
@@ -28,6 +29,17 @@ public static partial class V1
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     delegate nint AddMemberDelegate(nint self, nint reference, nint r8, nint key);
     static CFuncHook1<AddMemberDelegate>? _addMemberHook;
+
+    // 0x1433ec6c0: does this file exist (string object, char* at +0). A party member's reference is its prefab path and
+    // is valid only when that file exists; a custom character's prefab is served by v1 from its mod folder, so the
+    // game's file system says no and the character is never added to the party. Answer yes for v1's custom resources.
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate byte FileExistsDelegate(nint path);
+    static CFuncHook1<FileExistsDelegate>? _fileExistsHook;
+    static readonly byte[] _fileExistsBytes = [0x40, 0x53, 0x48, 0x83, 0xec, 0x40, 0x48, 0xc7, 0x44, 0x24, 0x20, 0xfe, 0xff, 0xff, 0xff, 0x48, 0x8b, 0xd9];
+    static string[] _customResourcePaths = [];
+    static int _customResourceCount = -1;
+    static int _fileExistsLogCount;
     static readonly byte[] _addMemberBytes = [0x48, 0x8b, 0xc4, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57];
     static nint _partyComponentType;   // 0x1410954c0: the party component's type
     static nint _findComponent;        // 0x14133ac70: (entity, type, int* flags) -> component
@@ -62,6 +74,12 @@ public static partial class V1
                 _addMemberHook.Enable();
             }
             else VehicleLog("[party-fix] add-member log: code not found");
+            if (Is(b + 0x33ec6c0, _fileExistsBytes))
+            {
+                _fileExistsHook = new CFuncHook1<FileExistsDelegate>(b + 0x33ec6c0, FileExistsDetour);
+                _fileExistsHook.Enable();
+            }
+            else VehicleLog("[party-fix] file-exists hook: code not found");
             VehicleLog("[party-fix] on");
         }
         catch (Exception e) { VehicleLog($"[party-fix] could not start: {e.Message}"); }
@@ -87,6 +105,36 @@ public static partial class V1
         try { if (newEntity != 0) FixPartyKey(newEntity); }
         catch (Exception e) { if (_partyFixCount++ < 50) VehicleLog($"[party-fix] {e.Message}"); }
         _replaceCreatedEntityHook!.Trampoline!(self, index, oldEntity, newEntity, flag);
+    }
+
+    static byte FileExistsDetour(nint path)
+    {
+        var r = _fileExistsHook!.Trampoline!(path);
+        if (r != 0 || path == 0) return r;
+        try
+        {
+            var p = Marshal.ReadIntPtr(path);
+            if (p == 0) return r;
+            var s = Marshal.PtrToStringAnsi(p);
+            if (string.IsNullOrEmpty(s) || !s.EndsWith(".prefab_baked", StringComparison.OrdinalIgnoreCase)) return r;
+            // v1's custom resources and the prefabs of its custom characters (served by the asset-replacement mod)
+            if (_customResourceCount != _customResourcesInfo.Count + _customVehiclesInfo.Count)
+            {
+                _customResourcePaths = _customResourcesInfo.Select(x => x.Path)
+                    .Concat(_customVehiclesInfo.Select(x => x.PrefabResourcePath ?? ""))
+                    .Where(x => x.Length > 0).Select(x => x.Replace('\\', '/').ToLowerInvariant()).Distinct().ToArray();
+                _customResourceCount = _customResourcesInfo.Count + _customVehiclesInfo.Count;
+            }
+            var n = s.Replace('\\', '/').ToLowerInvariant();
+            foreach (var c in _customResourcePaths)
+                if (n.EndsWith(c, StringComparison.Ordinal) && (n.Length == c.Length || n[n.Length - c.Length - 1] == '/'))
+                {
+                    if (_fileExistsLogCount++ < 100) VehicleLog($"[party-fix] '{s}' is a custom resource: exists");
+                    return 1;
+                }
+        }
+        catch (Exception e) { if (_fileExistsLogCount++ < 100) VehicleLog($"[party-fix] file-exists: {e.Message}"); }
+        return r;
     }
 
     static unsafe nint AddMemberDetour(nint self, nint reference, nint r8, nint key)
