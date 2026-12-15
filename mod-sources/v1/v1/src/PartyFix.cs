@@ -9,8 +9,8 @@ namespace OMP.LSWTSS;
 //
 // A change goes old character -> hologram -> new character. Each step calls PartySettings::ReplaceCreatedEntity
 // (0x14108cf60), which removes the old member and adds one for the new character, keyed by the new character's
-// party component: first its cached key (+0x73a), then +0x72a, then its collectable reference. For a custom character
-// the cache still holds the hologram's key, so the member is added under the hologram's key, the party later finds
+// party component: first +0x72a, then +0x73a, then its collectable reference. For a custom character
+// +0x72a still holds the hologram's key, so the member is added under the hologram's key, the party later finds
 // no member for the custom character it spawned, and prunes it (the uncontrolled character disappears).
 //
 // Before ReplaceCreatedEntity runs, this reads the new character's collectable key (the cache emptied for the read)
@@ -93,9 +93,17 @@ public static partial class V1
         Marshal.Copy(cache, 0, pc + 0x73a, 16);
 
         var keyHex = Convert.ToHexString(key);
-        if (!CustomRowKeys().Contains(keyHex) || keyHex == Convert.ToHexString(cache)) return;
-        Marshal.Copy(key, 0, pc + 0x73a, 16);
-        if (_partyFixCount++ < 200)
-            VehicleLog($"[party-fix] custom character 0x{(long)entity:x}: party key {Convert.ToHexString(cache).ToLowerInvariant()} -> {keyHex.ToLowerInvariant()}");
+        if (!CustomRowKeys().Contains(keyHex)) return;
+        // ReplaceCreatedEntity reads +0x72a first and +0x73a second: both must hold the character's own key
+        foreach (var off in new[] { 0x72a, 0x73a })
+        {
+            var cur = new byte[16];
+            Marshal.Copy(pc + off, cur, 0, 16);
+            var curHex = Convert.ToHexString(cur);
+            if (curHex == keyHex) continue;
+            Marshal.Copy(key, 0, pc + off, 16);
+            if (_partyFixCount++ < 200)
+                VehicleLog($"[party-fix] custom character 0x{(long)entity:x}: +0x{off:x} {curHex.ToLowerInvariant()} -> {keyHex.ToLowerInvariant()}");
+        }
     }
 }
