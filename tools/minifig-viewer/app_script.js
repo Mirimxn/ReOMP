@@ -25,7 +25,7 @@ uniform mat4 mvp;uniform mat4 model;varying vec4 vvc;varying vec3 vn;varying vec
 void main(){vec4 w=model*vec4(p,1.);vw=w.xyz;vn=mat3(model)*n;vg0=vec4(mat3(model)*g0.xyz,g0.w);vg1=vec4(mat3(model)*g1.xyz,g1.w);vt0=t0;vt1=t1;vvc=vc;gl_Position=mvp*vec4(p,1.);}`;
 const FS=`precision mediump float;varying vec4 vvc;varying vec3 vn;varying vec2 vt0;varying vec2 vt1;varying vec4 vg0;varying vec4 vg1;varying vec3 vw;
 uniform sampler2D mC,mN,mB,mE,mDN,mDB,mP;uniform vec4 use;uniform vec4 uvs;uniform vec4 flp;uniform vec3 eye;uniform float flatc;uniform vec4 tint;uniform float dxn;uniform float unlit;uniform float cut;
-uniform vec3 useD;uniform vec2 uvsD;uniform vec2 flpD;uniform float paint;
+uniform vec3 useD;uniform vec2 uvsD;uniform vec2 flpD;uniform float paint;uniform float fx;uniform float tm;
 vec2 pick(float s,float f){vec2 u=s>0.5?vt1:vt0;return f>0.5?vec2(u.x,1.-u.y):u;}
 void main(){
   vec4 c=flatc>0.5?tint:texture2D(mC,pick(uvs.x,flp.x));if(flatc<0.5)c.rgb=paint>0.5?vvc.rgb:c.rgb;vec3 base=pow(c.rgb,vec3(2.2));   // a vertex-painted model (classic blasters) shows its own colours, not the item's tint, as in Forge
@@ -48,14 +48,21 @@ void main(){
   float fres=.04+.96*pow(1.-max(dot(N,V),0.),5.);
   col+=vec3(.9*spec)*pow(max(dot(N,H),0.),shin)*(shin+8.)/(8.*3.14159)*.25*max(dot(N,L1),0.);col+=vec3(.10*spec)*fres*(1.-rough);
   if(use.w>0.5)col+=pow(texture2D(mE,pick(uvs.w,flp.w)).rgb,vec3(2.2));
-  gl_FragColor=vec4(pow(col,vec3(1./2.2)),alpha);}`;
+  vec3 o=pow(col,vec3(1./2.2));
+  // the game's two looks for spirits and projections: a Force ghost (its materials remapped to a pale glowing blue,
+  // see-through) and a hologram (blue, rim-lit, horizontal scan lines and grain); approximations of the game's shaders
+  if(fx>0.5){float lum=dot(o,vec3(.3,.59,.11));float rim=pow(1.-abs(dot(normalize(vn)*side,V)),2.5);
+    if(fx<1.5){o=mix(vec3(.45,.68,1.)*(.55+.6*lum),vec3(.85,.95,1.),rim*.8);alpha*=.55+.35*rim;}
+    else{float ln=.72+.28*step(.5,fract(vw.y*160.-tm*1.5));float gr=fract(sin(dot(floor(gl_FragCoord.xy),vec2(12.9898,78.233))+tm)*43758.5);
+      o=(vec3(.25,.62,1.)*(.35+.9*lum)+vec3(.5,.85,1.)*rim)*ln*(.9+.2*gr);alpha*=(.45+.45*rim)*ln;}}
+  gl_FragColor=vec4(o,alpha);}`;
 let prog,loc,uni,whiteTex,flatNormalTex;
 function initGL(){
   const sh=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s));return s;};
   prog=gl.createProgram();gl.attachShader(prog,sh(gl.VERTEX_SHADER,VS));gl.attachShader(prog,sh(gl.FRAGMENT_SHADER,FS));gl.linkProgram(prog);
   if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));gl.useProgram(prog);
   loc={};for(const a of ['p','n','t0','t1','g0','g1','vc'])loc[a]=gl.getAttribLocation(prog,a);
-  uni={};for(const u of ['mvp','model','eye','flatc','unlit','cut','tint','mC','mN','mB','mE','mDN','mDB','mP','use','uvs','flp','dxn','useD','uvsD','flpD','paint'])uni[u]=gl.getUniformLocation(prog,u);
+  uni={};for(const u of ['mvp','model','eye','flatc','unlit','cut','tint','mC','mN','mB','mE','mDN','mDB','mP','use','uvs','flp','dxn','useD','uvsD','flpD','paint','fx','tm'])uni[u]=gl.getUniformLocation(prog,u);
   gl.uniform1i(uni.mC,0);gl.uniform1i(uni.mN,1);gl.uniform1i(uni.mB,2);gl.uniform1i(uni.mE,3);gl.uniform1i(uni.mDN,4);gl.uniform1i(uni.mDB,5);gl.uniform1i(uni.mP,6);
   const one=(rgba)=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(rgba));return t;};
   whiteTex=one([255,255,255,255]);flatNormalTex=one([128,128,255,255]);
@@ -133,7 +140,7 @@ function drawFrame(){if(!gl||!prog)return;
   if(canvas.width!=w||canvas.height!=h){canvas.width=w;canvas.height=h;}
   gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   // while the pipette is out the view shows the colours themselves, without light and shade, so that is what it takes
-  gl.useProgram(prog);gl.uniform1f(uni.unlit,(pendingPick||screenPicking)?1:0);
+  gl.useProgram(prog);gl.uniform1f(uni.unlit,(pendingPick||screenPicking)?1:0);gl.uniform1f(uni.fx,0);
   if(spinning)figRot+=0.006;
   const eye=[cam.tgt[0]+cam.dist*Math.cos(cam.el)*Math.sin(cam.az),cam.tgt[1]+cam.dist*Math.sin(cam.el),cam.tgt[2]+cam.dist*Math.cos(cam.el)*Math.cos(cam.az)];
   // the game's coordinates are left-handed: mirror the screen so left and right match the game
@@ -141,6 +148,7 @@ function drawFrame(){if(!gl||!prog)return;
   if(!disc){const k=48,pos=[0,-0.001,0],uv=[0,0],idx=[];for(let i=0;i<=k;i++){const a=i/k*Math.PI*2;pos.push(Math.cos(a)*0.3,-0.001,Math.sin(a)*0.3);uv.push(0,0);if(i)idx.push(0,i,i+1);}
     disc=geom(new Float32Array(pos),new Float32Array(uv),null,new Uint16Array(idx));}
   const m0=M.model(0,0,0,0);gl.depthMask(false);drawMesh(disc,M.mul(vp,m0),m0,eye,null,[0,0,0,0.10]);gl.depthMask(true);
+  if(!(pendingPick||screenPicking)){gl.uniform1f(uni.fx,charLook=='ghost'?1:charLook=='hologram'?2:0);gl.uniform1f(uni.tm,performance.now()/1000%600);}
   const mb=M.model(figRot,0,0,0),mvpb=M.mul(vp,mb);const dy=headMode=='up'?HEAD_UP:0;lastView={vp,dy,w,h};
   const hid=CH?CH.hidden:null;
   for(const m of bodyMeshes){if(!showBody())continue;const onHead=m.slot=='head'||m.slot=='neck';if(onHead&&headMode=='hidden')continue;if(hid&&hid.has(m.follows||m.slot))continue;
@@ -227,6 +235,12 @@ function pickAt(cx,cy){if(!gl||!lastView)return null;const {vp,dy,w,h}=lastView;
 // (it is outlined in the view; the menu stays where it is, its row only marked)
 function select(ref){const isPart=parts.includes(ref);setTarget({ref,el:null});renderBodyRows();renderParts();
   say((isPart?ref.name:ref.label)+' selected: textures you load now go to it.');}
+// how the character is drawn: as itself, as a Force ghost or as a hologram. A prefab that remaps its materials to
+// material_remap_ghost is a ghost; one built on the hologram character (hologram_character) is a hologram
+let charLook='regular';
+function detectLook(bytes){const t=new TextDecoder('latin1').decode(bytes);return /material_remap_ghost/i.test(t)?'ghost':/hologram_character/i.test(t)?'hologram':'regular';}
+function setLook(v){charLook=v;const sel=$('look');if(sel)sel.value=v;}
+$('look').onchange=e=>setLook(e.target.value);
 $('spin').onclick=()=>{spinning=!spinning;$('spin').setAttribute('aria-pressed',spinning);$('spin').classList.toggle('primary',spinning);};
 $('front').onclick=()=>view(1);$('back').onclick=()=>view(-1);
 
@@ -620,7 +634,7 @@ function loadCharacter(name,bytes){
     if(C.baseName.toLowerCase()!=CH.C.baseName.toLowerCase())throw new Error('this preview scene is for '+C.baseName+', not '+CH.C.baseName);
     CH.scene={name,bytes,C,src:GAME.srcOf.get(name.toUpperCase())||null};renderCharacter();say('Preview scene added: the roster will show the new look.');return;}
   resetAll();
-  CH={name,bytes,C,src:GAME.srcOf.get(name.toUpperCase())||null,donors:[],copy:{anim:-1,sounds:-1,items:{}},items:PF.itemsOf(C),droidTop:hat?hat[1].toUpperCase():null,scene:null,refIndex:new Map(),hidden:new Set(),bodyModel:null,
+  setLook(detectLook(bytes));CH={name,bytes,C,src:GAME.srcOf.get(name.toUpperCase())||null,donors:[],copy:{anim:-1,sounds:-1,items:{}},items:PF.itemsOf(C),droidTop:hat?hat[1].toUpperCase():null,scene:null,refIndex:new Map(),hidden:new Set(),bodyModel:null,
     bodyModelPath:C.body&&!/super_minifig_dx11/i.test(C.body.model.path)?C.body.model.path:null};
   const index=(refs)=>{for(const r of Object.values(refs))CH.refIndex.set(keyOf(r.path),r);};
   const BI=PF.bodyIds(C),BT=PF.bodyTexIds(C);
