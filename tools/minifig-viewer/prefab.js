@@ -398,6 +398,50 @@ function itemPairs(C,item,U,uitem){const out=[];
   return out;}
 const handleAt=(d,p)=>d.slice(p,p+handleLen(d,p));
 
+// ---------- a character's look: regular, Force ghost or hologram
+// read from the game's own ghosts and holograms (Anakin_JediKnight_Ghost against Anakin_JediKnight, the Hologram character):
+// a ghost's drawn models get a material remap in their mtl_gsc handle (super_face uses its own) and Opacity 0.8; its body
+// is also drawn in the alpha stage with a pale blue Albedo Tint. A hologram's models have Render as hologram switched on,
+// with the shader's own hologram settings. Items keep their look as a ghost (Anakin's saber does); a hologram's are holograms too.
+const REMAP_DIR='chars/super_character/material_remap/';
+const hexb=(h)=>Uint8Array.from(h.match(/../g).map(x=>parseInt(x,16)));
+// load-list records of the remap files, as in the ghost's prefab
+const REMAP_RECS={
+  'material_remap_ghost_dx11.gsc':'0000000100000168000000004fffffff0000000000000000ffffffff4a32b67515534fe48b779bd93c74f2470000000200000000000000000000000000000000',
+  'material_remap_ghost_nxg.gsc':'0000000100000169000000008fffffff0000000000000000ffffffff6f848ee0a8ec4ab28110a6fa9daaf07b0000000200000000000000000000000000000000',
+  'material_remap_superface_dx11.gsc':'000000010000016a000000004fffffff0000000000000000ffffffff22d4937b0be14bb1b58d6d5d597dac310000000200000000000000000000000000000000',
+  'material_remap_superface_nxg.gsc':'000000010000016b000000008fffffff0000000000000000ffffffff6865dc6111284bb9b941705b9a8931550000000200000000000000000000000000000000'};
+const GHOST_TINT=[0.698,0.925,0.925];
+function lookFields(C){const out=[];
+  for(const x of C.O){if(x.class!='nttRenderTTExportObject')continue;const T=C.D.traceOf(x);if(C.D.bad)continue;const f={obj:x,item:/^Items(\/|$)/.test(x.path||'')};
+    for(const [n,k,p] of T){if(n=='mtl_gsc'&&f.mtl==null)f.mtl=p;else if(n=='Model Resource'&&f.model==null)f.model=handlePath(C.d,p);
+      else if(f.opacity==null&&n=='Opacity')f.opacity=p;else if(f.force==null&&n=='Force Into Alpha Stage')f.force=p;
+      else if(f.holo==null&&n=='Render as hologram')f.holo=p;else if(f.albedo==null&&n=='Albedo Tint')f.albedo=p;else if(f.draw==null&&n=='Draw Mesh')f.draw=p;}
+    if(f.mtl!=null&&f.holo!=null)out.push(f);}
+  return out;}
+function lookOf(C){const F=lookFields(C);
+  if(F.some(f=>!f.item&&/material_remap_ghost/i.test(handlePath(C.d,f.mtl)||'')))return 'ghost';
+  if(F.some(f=>!f.item&&C.d[f.holo]==1)||/hologram_character/i.test(latin(C.d,0,Math.min(C.d.length,C.hdrEnd||0))))return 'hologram';
+  return 'regular';}
+// the writes that give the character a look, as an apply plan's handleSwaps, floats and flags, and the load-list records
+// (ctx.textures entries with their own record) the remap files need
+function lookWrites(C,look){const v=dv(C.d);const w={handleSwaps:[],floats:[],flags:[],textures:[]};const used=new Set();
+  const isRemap=(p)=>!!p&&p.toLowerCase().startsWith(REMAP_DIR);
+  for(const f of lookFields(C)){if(f.draw!=null&&!C.d[f.draw])continue;const cur=handlePath(C.d,f.mtl);
+    const ghost=look=='ghost'&&!f.item,holo=look=='hologram';
+    if(ghost){if(cur&&!isRemap(cur))continue;   // a model with a material file of its own keeps it
+      const file=/super_face/i.test(f.model||'')?'material_remap_superface_dx11.gsc':'material_remap_ghost_dx11.gsc';
+      if((cur||'').toLowerCase()!==REMAP_DIR+file){const rec=hexb(REMAP_RECS[file]);w.handleSwaps.push({pos:f.mtl,path:REMAP_DIR+file,id:rec.slice(28,44)});}
+      used.add(file);used.add(file.replace('_dx11.','_nxg.'));
+      if(f.opacity!=null)w.floats.push({pos:f.opacity,values:[0.8]});
+      if(/super_minifig/i.test(f.model||'')){if(f.force!=null)w.flags.push({pos:f.force,value:1});if(f.albedo!=null)w.floats.push({pos:f.albedo,values:GHOST_TINT});}}
+    else if(isRemap(cur)){w.handleSwaps.push({pos:f.mtl,path:null,id:null});   // back from a ghost
+      if(f.opacity!=null&&Math.abs(v.getFloat32(f.opacity,true)-0.8)<0.01)w.floats.push({pos:f.opacity,values:[1]});
+      if(f.albedo!=null&&Math.abs(v.getFloat32(f.albedo,true)-GHOST_TINT[0])<0.01){w.floats.push({pos:f.albedo,values:[1,1,1]});if(f.force!=null)w.flags.push({pos:f.force,value:0});}}
+    if(C.d[f.holo]!=(holo?1:0))w.flags.push({pos:f.holo,value:holo?1:0});}
+  for(const file of used)w.textures.push({path:REMAP_DIR+file,id:hexb(REMAP_RECS[file]).slice(28,44),rec:hexb(REMAP_RECS[file])});
+  return w;}
+
 // ---------- applying edits to a prefab or scene
 function apply(d0,plan,ctx){
   const C=readCharacter(d0,ctx&&ctx.root);const d=d0.slice();const v=dv(d);const edits=[];const log=[];
@@ -451,7 +495,7 @@ function apply(d0,plan,ctx){
       const hp=handlePath(d0,h);if(!hp||hp.toLowerCase()!==want||edits.some(e=>e[0]==h))continue;putHandle(h,sw.path,sw.id);
       if(!modelSwaps.some(m=>m[0]==hp&&m[1]==sw.path))modelSwaps.push([hp,sw.path,sw.id]);}}   // and the new file joins the load list
   for(const h of plan.handleSwaps||[]){if(edits.some(e=>e[0]==h.pos))continue;const old=handlePath(d0,h.pos);putHandle(h.pos,h.path,h.id);
-    if(old&&!modelSwaps.some(m=>m[0]==old&&m[1]==h.path))modelSwaps.push([old,h.path,h.id]);}
+    if(old&&h.path&&!modelSwaps.some(m=>m[0]==old&&m[1]==h.path))modelSwaps.push([old,h.path,h.id]);}
   // donors: swap handles for the donor's (same resource ids), and remember their load-list records
   const donorPaths=[];
   for(const dn of plan.donors||[]){const U=dn.C;let prs=[];
@@ -544,7 +588,7 @@ function apply(d0,plan,ctx){
   // header load list: new textures, swapped models
   const H=Deps(out);const paths=[];for(let k=0;k<H.nrec;k++)paths.push(H.path(H.recNode(k)));
   const entries=[];
-  for(const t of ctx.textures){if(!paths.includes(t.path)){const r=new Uint8Array(64);const rv=dv(r);[36,0,0,0xffffffff,0,0,0xffffffff].forEach((x,i)=>rv.setUint32(4*i,x,false));r.set(t.id,28);rv.setUint32(44,2,false);entries.push([t.path,r]);}}
+  for(const t of ctx.textures){if(!paths.includes(t.path)){if(t.rec){entries.push([t.path,t.rec.slice()]);continue;}const r=new Uint8Array(64);const rv=dv(r);[36,0,0,0xffffffff,0,0,0xffffffff].forEach((x,i)=>rv.setUint32(4*i,x,false));r.set(t.id,28);rv.setUint32(44,2,false);entries.push([t.path,r]);}}
   const dropOld=new Set();
   for(const [oldp,newp,nid] of modelSwaps){for(const [a,b] of [[oldp,newp],[oldp.replace(/_dx11\./,'_nxg.'),newp.replace(/_dx11\./,'_nxg.')]]){
       const k=paths.indexOf(a);if(k<0||paths.includes(b)||entries.some(e=>e[0]===b))continue;let rec=H.recs[k];if(nid&&b===newp){rec=rec.slice();rec.set(nid,28);}entries.push([b,rec]);
@@ -698,6 +742,6 @@ function objectNames(m){const seen=new Map();const isId=(c)=>(c>=48&&c<=57)||(c>
   return [...seen].filter(([,k])=>k.prefixed).sort((a,b)=>b[1].n-a[1].n||a[1].at-b[1].at).map(([s])=>s);}
 
 const unhex=(h)=>{const c=h.replace(/\s+/g,'');const o=new Uint8Array(c.length>>1);for(let i=0;i<o.length;i++)o[i]=parseInt(c.substr(2*i,2),16);return o;};
-return {itemRenderPairs,itemExtras,gscNodeNames,nodeNameAt,companionDir,bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
+return {lookOf,lookWrites,lookFields,itemRenderPairs,itemExtras,gscNodeNames,nodeNameAt,companionDir,bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
 })();
 if(typeof module!='undefined')module.exports=PF;

@@ -235,10 +235,10 @@ function pickAt(cx,cy){if(!gl||!lastView)return null;const {vp,dy,w,h}=lastView;
 // (it is outlined in the view; the menu stays where it is, its row only marked)
 function select(ref){const isPart=parts.includes(ref);setTarget({ref,el:null});renderBodyRows();renderParts();
   say((isPart?ref.name:ref.label)+' selected: textures you load now go to it.');}
-// how the character is drawn: as itself, as a Force ghost or as a hologram. A prefab that remaps its materials to
-// material_remap_ghost is a ghost; one built on the hologram character (hologram_character) is a hologram
+// how the character is drawn: as itself, as a Force ghost or as a hologram (PF.lookOf reads it from the prefab; the choice is exported)
+
 let charLook='regular';
-function detectLook(bytes){const t=new TextDecoder('latin1').decode(bytes);return /material_remap_ghost/i.test(t)?'ghost':/hologram_character/i.test(t)?'hologram':'regular';}
+function detectLook(bytes,C){if(C)try{return PF.lookOf(C);}catch(e){}const t=new TextDecoder('latin1').decode(bytes);return /material_remap_ghost/i.test(t)?'ghost':/hologram_character/i.test(t)?'hologram':'regular';}
 function setLook(v){charLook=v;const sel=$('look');if(sel)sel.value=v;}
 $('look').onchange=e=>setLook(e.target.value);
 $('spin').onclick=()=>{spinning=!spinning;$('spin').setAttribute('aria-pressed',spinning);$('spin').classList.toggle('primary',spinning);};
@@ -634,7 +634,7 @@ function loadCharacter(name,bytes){
     if(C.baseName.toLowerCase()!=CH.C.baseName.toLowerCase())throw new Error('this preview scene is for '+C.baseName+', not '+CH.C.baseName);
     CH.scene={name,bytes,C,src:GAME.srcOf.get(name.toUpperCase())||null};renderCharacter();say('Preview scene added: the roster will show the new look.');return;}
   resetAll();
-  setLook(detectLook(bytes));CH={name,bytes,C,src:GAME.srcOf.get(name.toUpperCase())||null,donors:[],copy:{anim:-1,sounds:-1,items:{}},items:PF.itemsOf(C),droidTop:hat?hat[1].toUpperCase():null,scene:null,refIndex:new Map(),hidden:new Set(),bodyModel:null,
+  const look0=detectLook(bytes,C);setLook(look0);CH={look:look0,name,bytes,C,src:GAME.srcOf.get(name.toUpperCase())||null,donors:[],copy:{anim:-1,sounds:-1,items:{}},items:PF.itemsOf(C),droidTop:hat?hat[1].toUpperCase():null,scene:null,refIndex:new Map(),hidden:new Set(),bodyModel:null,
     bodyModelPath:C.body&&!/super_minifig_dx11/i.test(C.body.model.path)?C.body.model.path:null};
   const index=(refs)=>{for(const r of Object.values(refs))CH.refIndex.set(keyOf(r.path),r);};
   const BI=PF.bodyIds(C),BT=PF.bodyTexIds(C);
@@ -1123,7 +1123,10 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   const ownRow=!replace?'OMP_'+id:(update&&CH.C.roster&&/^OMP_/i.test(CH.C.roster.name)?CH.C.roster.name:null);
   const rosterGuid=ownRow?entryGuid(ownRow):null;
   const itemTex=await itemTexSwaps(texFor);
-  const plan={internalName:pname,rosterRow:ownRow,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps,itemTex),floats:saberFloats().concat(itemTintWrites().floats),flags:itemTintWrites().flags,hideNodes:itemHideNodes()};
+  // the look chosen beside Back (regular, Force ghost, hologram) is exported too, when it isn't the character's own
+  const lw=(!inScene&&CH.look&&charLook!=CH.look)?PF.lookWrites(C,charLook):{handleSwaps:[],floats:[],flags:[],textures:[]};
+  for(const t of lw.textures)texList.push(t);if(lw.flags.length||lw.handleSwaps.length)say('Exporting as '+(charLook=='ghost'?'a Force ghost':charLook=='hologram'?'a hologram':'the regular character')+'.');
+  const plan={internalName:pname,rosterRow:ownRow,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps,itemTex,lw.handleSwaps),floats:saberFloats().concat(itemTintWrites().floats,lw.floats),flags:itemTintWrites().flags.concat(lw.flags),hideNodes:itemHideNodes()};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
