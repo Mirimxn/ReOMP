@@ -22,6 +22,13 @@ public static partial class V1
     delegate void ReplaceCreatedEntityDelegate(nint self, int index, nint oldEntity, nint newEntity, byte flag);
 
     static CFuncHook1<ReplaceCreatedEntityDelegate>? _replaceCreatedEntityHook;
+
+    // 0x1410821a0 adds a party member from (collectable reference, key); it returns early when the reference's name is
+    // empty or the reference is not valid. Logged to see why no member is added for a custom character.
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate nint AddMemberDelegate(nint self, nint reference, nint r8, nint key);
+    static CFuncHook1<AddMemberDelegate>? _addMemberHook;
+    static readonly byte[] _addMemberBytes = [0x48, 0x8b, 0xc4, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57];
     static nint _partyComponentType;   // 0x1410954c0: the party component's type
     static nint _findComponent;        // 0x14133ac70: (entity, type, int* flags) -> component
     static nint _createdKey;           // 0x14109a6d0: (party component) -> key (cache, else collectable reference)
@@ -49,6 +56,12 @@ public static partial class V1
             _createdKey = b + 0x109a6d0;
             _replaceCreatedEntityHook = new CFuncHook1<ReplaceCreatedEntityDelegate>(b + 0x108cf60, ReplaceCreatedEntityDetour);
             _replaceCreatedEntityHook.Enable();
+            if (Is(b + 0x10821a0, _addMemberBytes))
+            {
+                _addMemberHook = new CFuncHook1<AddMemberDelegate>(b + 0x10821a0, AddMemberDetour);
+                _addMemberHook.Enable();
+            }
+            else VehicleLog("[party-fix] add-member log: code not found");
             VehicleLog("[party-fix] on");
         }
         catch (Exception e) { VehicleLog($"[party-fix] could not start: {e.Message}"); }
@@ -74,6 +87,25 @@ public static partial class V1
         try { if (newEntity != 0) FixPartyKey(newEntity); }
         catch (Exception e) { if (_partyFixCount++ < 50) VehicleLog($"[party-fix] {e.Message}"); }
         _replaceCreatedEntityHook!.Trampoline!(self, index, oldEntity, newEntity, flag);
+    }
+
+    static unsafe nint AddMemberDetour(nint self, nint reference, nint r8, nint key)
+    {
+        try
+        {
+            if (_partyFixCount++ < 400 && reference != 0)
+            {
+                nint vt = Marshal.ReadIntPtr(reference);
+                var nameObj = ((delegate* unmanaged[Cdecl]<nint, nint>)Marshal.ReadIntPtr(vt, 0x88))(reference);
+                string name = "?"; int len = -1;
+                if (nameObj != 0) { len = Marshal.ReadInt16(nameObj, 0xa); var p = Marshal.ReadIntPtr(nameObj); name = ((long)p > 0x10000 && ((long)p >> 47) == 0) ? Marshal.PtrToStringAnsi(p) ?? "" : $"<0x{(long)p:x}>"; }
+                var valid = ((delegate* unmanaged[Cdecl]<nint, byte>)Marshal.ReadIntPtr(vt, 0x60))(reference);
+                var kb = new byte[16]; if (key != 0) Marshal.Copy(key, kb, 0, 16);
+                VehicleLog($"[party-add] ref '{name}' (len {len}) valid {valid} key {Convert.ToHexString(kb).ToLowerInvariant()} busy {Marshal.ReadByte(self, 0x6a4)}");
+            }
+        }
+        catch (Exception e) { VehicleLog($"[party-add] {e.Message}"); }
+        return _addMemberHook!.Trampoline!(self, reference, r8, key);
     }
 
     static unsafe void FixPartyKey(nint entity)
