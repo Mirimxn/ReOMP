@@ -207,7 +207,7 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
       </section>
     </div>
     <div class="savebar" id="saveBar" hidden>
-      <button class="btn primary" id="saveBtn" type="button">Save recolored GHG</button>
+      <button class="btn primary" id="saveBtn" type="button">Save GHG</button>
       <button class="btn" id="fbxBtn" type="button">Export shown parts as FBX (with colors)</button>
       <div class="msg" id="saveMsg" role="status"></div>
     </div>
@@ -1110,14 +1110,15 @@ function buildPatched(){
 async function save(){
   const msg = $('#saveMsg'), btn = $('#saveBtn');
   const {out, vertsChanged, partsChanged} = buildPatched();
-  if (!vertsChanged){ msg.className = 'msg err'; msg.textContent = 'Nothing to save yet. Recolor a chip or paint something first.'; return; }
+  // with nothing painted the file is saved as it is: a copy of the original
+  const what = vertsChanged ? fmt(vertsChanged) + ' vertices in ' + partsChanged + ' parts changed.' : 'unchanged copy of the original.';
   btn.disabled = true;
   try {
     const base = S.name.replace(/\.[^.]*$/, '');
     if (window.REOMP){   // inside the Mod Manager: a save dialog, the file itself (no zip)
       const where = await REOMP.save(S.name, out);
       msg.className = where ? 'msg ok' : 'msg';
-      msg.textContent = where ? where + ' ' + fmt(vertsChanged) + ' vertices in ' + partsChanged + ' parts changed.' : 'Not saved.';
+      msg.textContent = where ? where + ' ' + what : 'Not saved.';
       return;
     }
     let dl = null;
@@ -1127,7 +1128,7 @@ async function save(){
       msg.className = 'msg ok'; msg.textContent = 'Saved a zip with the recolored file inside (' + fmt(vertsChanged) + ' vertices in ' + partsChanged + ' parts). Unzip it and use it in place of the original.';
     } else {
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([out], {type:'application/octet-stream'})); a.download = S.name; document.body.append(a); a.click(); a.remove();
-      msg.className = 'msg ok'; msg.textContent = 'Saved ' + S.name + ' (' + fmt(vertsChanged) + ' vertices in ' + partsChanged + ' parts changed).';
+      msg.className = 'msg ok'; msg.textContent = 'Saved ' + S.name + ': ' + what;
     }
   } catch (e){
     msg.className = 'msg err';
