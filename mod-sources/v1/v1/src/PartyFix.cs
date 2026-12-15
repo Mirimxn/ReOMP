@@ -41,8 +41,9 @@ public static partial class V1
             nint b = module.BaseAddress;
             bool Is(nint at, byte[] want) { var x = new byte[want.Length]; Marshal.Copy(at, x, 0, x.Length); return x.AsSpan().SequenceEqual(want); }
             if (!Is(b + 0x108cf60, _replaceCreatedEntityBytes) || !Is(b + 0x10954c0, _partyComponentTypeBytes)
-                || !Is(b + 0x133ac79, _findComponentBytes) || !Is(b + 0x109a6d0, _createdKeyBytes))
+                || !Is(b + 0x133ac79, _findComponentBytes) || (_createdKeyHook == null && !Is(b + 0x109a6d0, _createdKeyBytes)))
             { VehicleLog("[party-fix] game code not found (not the Steam build?): off"); return; }
+            // (0x109a6d0 is already hooked by the party key log when that is on: its bytes are then the hook's jump)
             _partyComponentType = b + 0x10954c0;
             _findComponent = b + 0x133ac70;
             _createdKey = b + 0x109a6d0;
