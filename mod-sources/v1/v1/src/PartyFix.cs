@@ -68,12 +68,7 @@ public static partial class V1
             _createdKey = b + 0x109a6d0;
             _replaceCreatedEntityHook = new CFuncHook1<ReplaceCreatedEntityDelegate>(b + 0x108cf60, ReplaceCreatedEntityDetour);
             _replaceCreatedEntityHook.Enable();
-            if (Is(b + 0x10821a0, _addMemberBytes))
-            {
-                _addMemberHook = new CFuncHook1<AddMemberDelegate>(b + 0x10821a0, AddMemberDetour);
-                _addMemberHook.Enable();
-            }
-            else VehicleLog("[party-fix] add-member log: code not found");
+            // (the add-member log, AddMemberDetour, is not hooked: it found the bug and is kept for future checks)
             if (Is(b + 0x33ec6c0, _fileExistsBytes))
             {
                 _fileExistsHook = new CFuncHook1<FileExistsDelegate>(b + 0x33ec6c0, FileExistsDetour);

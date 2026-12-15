@@ -724,19 +724,51 @@ function renderCopy(){const box=$('copyRows'),chips=$('donorChips');box.textCont
   const all=D.findIndex((d,i)=>CH.copy.anim==i&&CH.copy.sounds==i&&CH.items.every((it,k)=>{const c=CH.copy.items[it.path];return d.items[k]?c&&c[0]==i&&c[1]==d.items[k].path:!c;}));
   const none=CH.copy.anim<0&&CH.copy.sounds<0&&CH.items.every(it=>!CH.copy.items[it.path]);
   selectRow('Everything',[['mix',none?'—':'Mixed (set below)',true],['-1',base],...D.map((d,i)=>[String(i),d.name])],none?'-1':all>=0?String(all):'mix',(v)=>{const i=+v;
-    CH.copy.anim=i;CH.copy.sounds=i;for(const [k,it] of CH.items.entries()){const u=i>=0&&D[i].items[k];CH.copy.items[it.path]=u?[i,u.path]:null;}});
+    CH.copy.anim=i;CH.copy.sounds=i;for(const [k,it] of CH.items.entries()){const u=i>=0&&D[i].items[k];CH.copy.items[it.path]=u?[i,u.path]:null;}loadItemProps(CH);});
   const sep=document.createElement('div');sep.className='sep';box.append(sep);
   selectRow('Animations',[['-1',base],...D.map((d,i)=>[String(i),d.name+(d.anim?'':' (none found)'),!d.anim])],String(CH.copy.anim),(v)=>CH.copy.anim=+v);
   selectRow('Voice and sounds',[['-1',base],...D.map((d,i)=>[String(i),d.name+' ('+d.sounds.pairs.length+' of '+d.sounds.total+' match)',!d.sounds.pairs.length])],String(CH.copy.sounds),(v)=>CH.copy.sounds=+v);
   if(!CH.items.length){const l=document.createElement('label');l.textContent='Items';const t=document.createElement('span');t.className='hint';t.textContent=CH.C.baseName+' carries no items.';box.append(l,t);}
   for(const it of CH.items){const c=CH.copy.items[it.path];const opts=[['',base+': '+itemLabel(it)]];
     D.forEach((d,i)=>d.items.forEach(u=>opts.push([i+'|'+u.path,d.name+': '+itemLabel(u)])));
-    selectRow('Item: '+cleanName(it.name),opts,c?c[0]+'|'+c[1]:'',(v)=>{if(!v){CH.copy.items[it.path]=null;return;}const j=v.indexOf('|');CH.copy.items[it.path]=[+v.slice(0,j),v.slice(j+1)];});}
+    selectRow('Item: '+cleanName(it.name),opts,c?c[0]+'|'+c[1]:'',(v)=>{if(!v){CH.copy.items[it.path]=null;loadItemProps(CH);return;}const j=v.indexOf('|');CH.copy.items[it.path]=[+v.slice(0,j),v.slice(j+1)];loadItemProps(CH);});}
   issueKey='';renderIssues();}
 // ---------- items: each item's model and the shot it fires, pointed at other game files
 // CH.itemEdits[item path] = {model:{path,id}, shot:{path,id}}
 const gamePaths=(re)=>[...new Set([...GAME.entries.values()].map(e=>e.path).filter(p=>re.test(p)))].sort();
 async function gameFileRef(path){const e=findGame(path);if(!e)throw new Error(path+' is not in the game files');const b=await readGame(e);return {path:e.path,id:PF.headerId(b)};}
+// an item mesh's pictures: the slots of its fullest material override (the one the preview shows), by field
+const ITEM_TEX=[['diffuse','Colour'],['normal_0','Normal'],['specular_0','BRDF'],['normal_1','Decal normal'],['specular_1','Decal BRDF']];
+const ITEM_TEX_KIND={diffuse_0:'color',diffuse_1:'color',normal_0:'normal',specular_0:'brdf',normal_1:'dnormal',specular_1:'dbrdf'};
+function itemTexOverride(r){const n=(o)=>Object.values(o.slots||{}).filter(x=>x.path).length;return [...(r.overrides||[])].filter(o=>o.id>=1).sort((a,b)=>n(b)-n(a)||b.id-a.id)[0]||null;}
+// the colour picture goes where the override already has one (diffuse_1 is the print layer, diffuse_0 the base), else the print
+function itemColourField(ov){return ov.slots.diffuse_1&&ov.slots.diffuse_1.path?'diffuse_1':ov.slots.diffuse_0&&ov.slots.diffuse_0.path?'diffuse_0':ov.slots.diffuse_1?'diffuse_1':'diffuse_0';}
+function itemTexRows(it,ed,row,lab){
+  const meshes=it.renders.filter(r=>r.shown&&!/(^|\/)loc(ator)?_[^/]*$/i.test(r.path));
+  for(const r of meshes){const ov=itemTexOverride(r);if(!ov)continue;
+    const box=document.createElement('div');box.style.cssText='display:flex;flex-direction:column;gap:4px;min-width:0';
+    for(const [key,label] of ITEM_TEX){const field=key=='diffuse'?itemColourField(ov):key;const sl=ov.slots[field];if(!sl)continue;
+      ed.tex=ed.tex||{};const te=ed.tex[r.path]||(ed.tex[r.path]={});const m=te[field];
+      const line=document.createElement('div');line.style.cssText='display:flex;gap:6px;align-items:center;flex-wrap:wrap';
+      const nm=document.createElement('span');nm.className='tex';
+      nm.textContent=label+': '+(m?(m.cleared?'none':m.src?m.src.name+' (your file)':m.game.path.split('/').pop()+' (game)'):(sl.path?sl.path.split('/').pop():'none'));
+      const fin=document.createElement('input');fin.type='file';fin.accept='.png,.jpg,.jpeg,.webp,.dds,.texture';fin.hidden=true;
+      fin.onchange=async()=>{const f=fin.files[0];fin.value='';if(!f)return;try{te[field]={src:f,img:await loadImage(f)};say(cleanName(it.name)+': '+label.toLowerCase()+' set to '+f.name+'.');}catch(e){say('Could not read '+f.name+': '+e.message,true);}renderItems();loadItemProps(CH);};
+      const bf=btn('File…','icon',()=>fin.click(),'Use a picture from your computer (PNG, JPG, DDS or a game .texture)');
+      const bg=btn('Game…','icon',()=>openPicker(line,/\.texture$/i,'Search game textures',async(p)=>{te[field]={game:{path:p}};renderItems();loadItemProps(CH);}),'Use a texture from the game files');
+      const bc=btn(m?'Undo':'Clear','icon',()=>{if(m)delete te[field];else te[field]={cleared:true};renderItems();loadItemProps(CH);},m?'Back to its own':'Leave this slot empty');
+      if(!m&&!sl.path)bc.hidden=true;
+      line.append(nm,bf,bg,bc,fin);box.append(line);}
+    row.append(lab(meshes.length>1?'Textures · '+r.model.split('/').pop().replace(/_dx11\.[^.]+$/i,''):'Textures'),box);}}
+// what export writes for the item texture edits: one handle per slot, pointed at the encoded or game picture (or emptied)
+async function itemTexSwaps(texFor){const out=[];if(!CH||!CH.itemEdits)return out;
+  for(const it of CH.items){const ed=CH.itemEdits[it.path];if(!ed||!ed.tex||CH.copy.items[it.path])continue;
+    for(const [rp,te] of Object.entries(ed.tex)){const r=it.renders.find(x=>x.path==rp);const ov=r&&itemTexOverride(r);if(!ov)continue;
+      const stem=(r.model.split('/').pop().replace(/_dx11\.[^.]+$/i,'')+'_'+it.name).replace(/[^A-Za-z0-9_]/g,'_');
+      for(const [field,m] of Object.entries(te)){const sl=ov.slots[field];if(!sl)continue;
+        const t=m.cleared?null:await texFor(m,'items',stem+'_'+(ITEM_TEX_KIND[field]=='color'?'diff':KIND_TAG[ITEM_TEX_KIND[field]]),null);
+        if(t===undefined)continue;out.push({pos:sl.pos,path:t?t.path:null,id:t?t.id:null});}}}
+  return out;}
 function renderItems(){const sec=$('itemsSec'),box=$('itemRows');box.textContent='';sec.hidden=!CH||!CH.items.length;if(!CH)return;
   CH.itemEdits=CH.itemEdits||{};
   for(const it of CH.items){const ed=CH.itemEdits[it.path]||(CH.itemEdits[it.path]={});const hs=PF.itemHandles(CH.C,it);
@@ -778,6 +810,8 @@ function renderItems(){const sec=$('itemsSec'),box=$('itemRows');box.textContent
       col.onchange=()=>{und.hidden=false;};
       const cw=document.createElement('div');cw.style.cssText='display:flex;gap:6px;align-items:center';cw.append(col,pipette(col),und);row.append(lab('Blade'),cw);}
     const cols=document.createElement('div');cols.className='item-cols';cols.dataset.item=it.path;row.append(lab('Colours'),cols);
+    // pictures: not while the item is copied whole from another character (its look is the donor's then)
+    if(!CH.copy.items[it.path]&&!ed.model&&!ed.custom)itemTexRows(it,ed,row,lab);
     box.append(row);}
   renderAddItems(box);fillItemColours();}
 // one colour box per material of each drawn part of an item (from the loaded view models); changes show at once and are
@@ -1088,7 +1122,8 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   // with its GUID, which mods made before 0.20.28 have as zero)
   const ownRow=!replace?'OMP_'+id:(update&&CH.C.roster&&/^OMP_/i.test(CH.C.roster.name)?CH.C.roster.name:null);
   const rosterGuid=ownRow?entryGuid(ownRow):null;
-  const plan={internalName:pname,rosterRow:ownRow,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps),floats:saberFloats().concat(itemTintWrites().floats),flags:itemTintWrites().flags,hideNodes:itemHideNodes()};
+  const itemTex=await itemTexSwaps(texFor);
+  const plan={internalName:pname,rosterRow:ownRow,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps,itemTex),floats:saberFloats().concat(itemTintWrites().floats),flags:itemTintWrites().flags,hideNodes:itemHideNodes()};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
@@ -1123,6 +1158,14 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root,inPlace:inScene});
   for(const a of CH.addItems||[]){const d=CH.donors[a.donor];if(!d)continue;const g=PF.graft(pre.data,d.bytes,a.name,{parent:'Items',merge:true});pre.data=g.data;
     for(const l of g.log)say(l);if(g.unlisted.length)console.warn('not in the load list of '+d.name,g.unlisted);}
+  // a whole weapon copied from another character (Copy from other characters → Item): its meshes past the paired ones
+  // (the DC15's barrel end) are grafted into the item, and the item's own unpaired meshes are switched off
+  for(const it of CH.items){const c=CH.copy.items[it.path];if(!c)continue;const d=CH.donors[c[0]];const ut=d&&d.items.find(x=>x.path==c[1]);if(!ut)continue;
+    const ex=PF.itemExtras(it,ut);
+    for(const key of ex.graft){try{const g=PF.graft(pre.data,d.bytes,key,{parent:it.path,from:ut.path,merge:true,allowSameName:true});pre.data=g.data;for(const l of g.log)say(l);}
+      catch(e){say('Could not add '+key+' of '+d.name+"'s "+cleanName(ut.name)+': '+e.message,true);}}
+    if(ex.hide.length){const C2=PF.readCharacter(pre.data);
+      for(const path of ex.hide){const o=C2.O.find(x=>x.class=='nttRenderTTExportObject'&&x.path==path);if(o&&pre.data[o.o+17]<=1)pre.data[o.o+17]=0;}}}
   const dir=pre.selfPath.slice(0,pre.selfPath.lastIndexOf('/')+1).toUpperCase();
   const prefabRel=inScene?pre.selfPath.toUpperCase():dir+pname.toUpperCase()+'.PREFAB_BAKED';files.unshift([prefabRel,pre.data]);
   if(!replace)resources.unshift(prefabRel);
@@ -1421,7 +1464,9 @@ async function loadItemProps(me){const gen=++propGen;const out=[];if(!CH||!CH.it
   const all=[...CH.items,...(CH.addItems||[]).map(a=>{const d=CH.donors[a.donor];const it=d&&d.items.find(x=>x.name==a.name);return it&&{...it,_src:{C:d.C,d:d.bytes}};}).filter(Boolean)];const hold=itemHands(all);
   const texs=new Map();   // one load per texture file
   const tex=(path)=>{const key=path.toLowerCase();if(!texs.has(key))texs.set(key,(async()=>{const e=findGame(path);if(!e)return null;try{return {img:await loadImage(await gameFile(e)),e};}catch(err){console.warn(err);return null;}})());return texs.get(key);};
-  for(const it of all){const hand=hold.get(it)||null;const ed=!it._src&&CH.itemEdits&&CH.itemEdits[it.path];
+  // an item copied whole from another character (Copy from other characters → Item) shows the donor's meshes in its hand
+  const copied=(it)=>{const c=!it._src&&CH.copy&&CH.copy.items[it.path];const d=c&&CH.donors[c[0]];const ut=d&&d.items.find(x=>x.path==c[1]);return ut?{...ut,_src:{C:d.C,d:d.bytes}}:null;};
+  for(const it0 of all){const hand=hold.get(it0)||null;const it=copied(it0)||it0;const ed=!it._src&&CH.itemEdits&&CH.itemEdits[it.path];
     const src=it._src||{C:CH.C,d:CH.C.d};const C=src.C;if(!C.d)C.d=src.d;
     const sc=saberOf(it);
     for(const r of it.renders){if(CH!==me||gen!==propGen)return;
@@ -1453,6 +1498,13 @@ async function loadItemProps(me){const gen=++propGen;const out=[];if(!CH||!CH.it
           for(const e of pr.edit)if(saved[e.key]){e.surface.color=saved[e.key];e.surface.tinted=true;paintColor(e.surface);}}
         for(const s of [pr.surface,...(pr.mats||[]).map(m=>m.surface)])for(const [kk,ref] of Object.entries(s.refs||{})){
           const t=await tex(ref.path);if(t&&s.maps[kk]&&!s.maps[kk].img)setMap(s,kk,t.img,t.e.path.split('/').pop(),{game:{path:t.e.path}});}
+        // pictures changed in the Items section (Textures): on the material of the override they write to
+        const te=!it._src&&ed&&ed.tex&&ed.tex[r.path];
+        if(te){const ov=itemTexOverride(r);const tgt=(pr.mats&&ov&&pr.mats.find(m=>m.id==ov.id))||null;const sf=tgt?tgt.surface:pr.surface;
+          for(const [field,m] of Object.entries(te)){const kind=ITEM_TEX_KIND[field];if(!kind)continue;
+            if(m.cleared){setMap(sf,kind,null,'',{cleared:true});continue;}
+            if(m.img)setMap(sf,kind,m.img,m.src.name,{src:m.src});
+            else if(m.game){const t=await tex(m.game.path);if(t)setMap(sf,kind,t.img,t.e.path.split('/').pop(),{game:{path:t.e.path}});}}}
         // no picture named in the prefab: the model's own print in its .nxg_textures (a clone grenade's, a datapad's screen)
         if(!pr.surface.maps.color.img){const nx=await companionBytes(custom?ed.custom.name:path,'nxg_textures');const pic=nx&&nxgPrint(nx);
           if(pic){const c=document.createElement('canvas');c.width=pic.w;c.height=pic.h;c.getContext('2d').putImageData(new ImageData(pic.rgba,pic.w,pic.h),0,0);

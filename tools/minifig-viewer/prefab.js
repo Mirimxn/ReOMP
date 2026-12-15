@@ -373,8 +373,25 @@ function itemHandles(C,item){const out=[];
     for(const [n,k,p] of T){if(k!='handle')continue;out.push({field:n,pos:p,path:handlePath(C.d,p),cls:y.class,obj:y.path});}}
   return out;}
 // the handles that make a base item look like a donor item: renders paired in order, fields by name and occurrence
+// an item's meshes paired with a donor item's: the main mesh (the render on the item itself, the DC15's rifle body)
+// with the main mesh, then the other meshes in order, locators (loc_shoot…) by name. Pairing in plain order made a
+// one-mesh pistol take the DC15's barrel end, listed first. Returns the pairs and what is left on either side.
+const isLocRender=(r)=>/(^|\/)loc(ator)?_[^/]*$/i.test(r.path);
+function itemRenderPairs(item,uitem){const pairs=[];const used=new Set();
+  const mainOf=(it)=>it.renders.find(r=>r.path==it.path)||it.renders.find(r=>!isLocRender(r)&&r.model==it.model)||it.renders.find(r=>!isLocRender(r));
+  const rm=mainOf(item),um=mainOf(uitem);if(rm&&um){pairs.push([rm,um]);used.add(um);}
+  const restU=uitem.renders.filter(u=>u!==um&&!isLocRender(u));let k=0;
+  for(const r of item.renders){if(r===rm)continue;
+    if(isLocRender(r)){const nm=r.path.split('/').pop().toLowerCase();const u=uitem.renders.find(u=>isLocRender(u)&&!used.has(u)&&u.path.split('/').pop().toLowerCase()==nm);if(u){pairs.push([r,u]);used.add(u);}continue;}
+    const u=restU[k++];if(u){pairs.push([r,u]);used.add(u);}}
+  return {pairs,extraBase:item.renders.filter(r=>!isLocRender(r)&&!pairs.some(q=>q[0]===r)),extraDonor:uitem.renders.filter(u=>!isLocRender(u)&&!used.has(u))};}
+// what a whole-weapon copy adds and switches off: the donor's unpaired meshes that sit in child entities of its item are
+// grafted into the base item (by their child entity), the base's unpaired meshes are switched off
+function itemExtras(item,uitem){const {extraBase,extraDonor}=itemRenderPairs(item,uitem);
+  const graft=[...new Set(extraDonor.filter(u=>u.path!==uitem.path).map(u=>u.path.slice(uitem.path.length+1).split('/')[0]))];
+  return {graft,hide:extraBase.map(r=>r.path),stay:extraDonor.filter(u=>u.path===uitem.path).length};}
 function itemPairs(C,item,U,uitem){const out=[];
-  item.renders.forEach((r,i)=>{const u=uitem.renders[i];if(!u)return;
+  itemRenderPairs(item,uitem).pairs.forEach(([r,u])=>{
     for(const h of r.handles){const g=u.handles.find(q=>q.field==h.field&&q.n==h.n);if(!g)continue;
       if((g.path||'').toLowerCase()===(h.path||'').toLowerCase())continue;if(!g.path&&!h.path)continue;
       out.push({pos:h.pos,from:g.pos,old:h.path,path:g.path,what:item.name+' '+h.field});}});
@@ -588,6 +605,7 @@ function mergeClasses(d,ud,names){const S=Schema(d),U=Schema(ud);
   const BR=classRecords(d);const ins=cat(blocks);const out=cat([d.slice(0,BR.e),ins,d.slice(BR.e)]);const ov=dv(out),v=dv(d);
   ov.setUint32(BR.o,v.getUint32(BR.o,true)+ins.length,true);ov.setUint32(BR.cntPos,BR.count+add.length,true);
   return {data:out,added:add.map(ui=>U.classes[ui].name)};}
+// parent: where the part sits in the donor ('Items', or a nested 'Items/DC15' for an item's own visual entity)
 function graftable(C,U,key,parent){const e=U.O.find(x=>x.class=='apiEntity'&&x.entity==key&&(parent?x.path==parent:!x.path));if(!e)return {why:'no '+(parent?parent+'/':'top-level entity ')+key+' in '+U.baseName};
   const sub=U.O.filter(x=>x.o>=e.o&&x.end<=e.end);const map=new Map();const missing=[],differ=[];
   // a class is matched by name and layout: a file may list a class twice in different layouts (see mergeClasses)
@@ -599,9 +617,10 @@ function graftable(C,U,key,parent){const e=U.O.find(x=>x.class=='apiEntity'&&x.e
   return {e,sub,map,missing,differ,why:missing.length?C.baseName+' has no '+missing.join(', '):differ.length?'different layout of '+differ.join(', '):null};}
 // opt.parent: graft under a top-level entity instead of the root (an item under "Items": Rex's left pistol into a one-pistol
 // character); the parent's child count sits 9 bytes before its first child, as the root's does
-function graft(d0,ud,key,opt){opt=opt||{};let C=readCharacter(d0);const U=readCharacter(ud);let g=graftable(C,U,key,opt.parent);
+// opt.from: the donor's parent when it differs from opt.parent (a weapon's visual entity from another character's item)
+function graft(d0,ud,key,opt){opt=opt||{};let C=readCharacter(d0);const U=readCharacter(ud);const from=opt.from||opt.parent;let g=graftable(C,U,key,from);
   // classes the base lacks are brought over from the donor first (opt.merge), then the part is copied as usual
-  let merged=[];if(g.why&&g.sub&&opt.merge){const m=mergeClasses(d0,ud,[...new Set(g.sub.map(x=>x.ci))]);d0=m.data;merged=m.added;C=readCharacter(d0);g=graftable(C,U,key,opt.parent);}
+  let merged=[];if(g.why&&g.sub&&opt.merge){const m=mergeClasses(d0,ud,[...new Set(g.sub.map(x=>x.ci))]);d0=m.data;merged=m.added;C=readCharacter(d0);g=graftable(C,U,key,from);}
   if(g.why)throw new Error(g.why);
   const done=(r)=>{if(merged.length)r.log.unshift('added '+merged.length+' component classes from '+U.baseName+': '+merged.join(', '));return r;};
   if(C.O.some(x=>x.class=='apiEntity'&&x.entity==key&&(opt.parent?x.path==opt.parent:!x.path))&&!opt.allowSameName)throw new Error(C.baseName+' already has '+key);
@@ -630,7 +649,8 @@ function graft(d0,ud,key,opt){opt=opt||{};let C=readCharacter(d0);const U=readCh
   return done({data:out,log:['grafted '+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')],paths:[...paths],unlisted});}
 
 function graftUnder(C,U,d0,ud,key,g,parent){const {e,sub,map}=g;const v=dv(d0);
-  const P=C.O.find(x=>x.class=='apiEntity'&&x.entity==parent&&!x.path);if(!P)throw new Error(C.baseName+' has no '+parent);
+  const pp=parent.split('/'),pe=pp.pop(),ppath=pp.join('/');   // a nested parent is found by its own path
+  const P=C.O.find(x=>x.class=='apiEntity'&&x.entity==pe&&x.path==ppath);if(!P)throw new Error(C.baseName+' has no '+parent);
   const inside=C.O.filter(x=>x.o>P.o&&x.end<=P.end);const kids=inside.filter(x=>!inside.some(y=>y!==x&&y.o<x.o&&x.end<=y.end));
   if(!kids.length)throw new Error(C.baseName+"'s "+parent+' is empty');
   const cntPos=kids[0].o-9;if(v.getUint32(cntPos,true)!==kids.length)throw new Error('unexpected layout of '+parent+' in '+C.file);
@@ -678,6 +698,6 @@ function objectNames(m){const seen=new Map();const isId=(c)=>(c>=48&&c<=57)||(c>
   return [...seen].filter(([,k])=>k.prefixed).sort((a,b)=>b[1].n-a[1].n||a[1].at-b[1].at).map(([s])=>s);}
 
 const unhex=(h)=>{const c=h.replace(/\s+/g,'');const o=new Uint8Array(c.length>>1);for(let i=0;i<o.length;i++)o[i]=parseInt(c.substr(2*i,2),16);return o;};
-return {gscNodeNames,nodeNameAt,companionDir,bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
+return {itemRenderPairs,itemExtras,gscNodeNames,nodeNameAt,companionDir,bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
 })();
 if(typeof module!='undefined')module.exports=PF;
