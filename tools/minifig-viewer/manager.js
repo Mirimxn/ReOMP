@@ -30,10 +30,10 @@ window.MM=(()=>{
       say('Reading the game file list…');
       const text=new TextDecoder().decode(await invoke('assets_paths'));
       const lines=text.split('\n');const archives=lines[0]?lines[0].split('\t'):[];
-      resetGame();GAME.name='Game folder';GAME.dats=archives;
+      resetGame();GAME.name='Game folder';GAME.dats=archives;GAME.archived=new Set();
       for(let i=1;i<lines.length;i++){const line=lines[i];if(!line)continue;const tab=line.indexOf('\t');
         const path=line.slice(tab+1);if(!WANT.test(path))continue;
-        const src=line.slice(0,tab);const loose=src.startsWith('L:');const owner=loose?src.slice(2):null;
+        const src=line.slice(0,tab);const loose=src.startsWith('L:');const owner=loose?src.slice(2):null;if(!loose)GAME.archived.add(normPath(path));
         addEntry(path,{mm:{path,source:loose?LOOSE:Number(src),owner},src:loose?'mod '+owner:archives[Number(src)]||'archive'});
         if(loose)GAME.loose++;}
       const body=findGame(BODY_PATH);
@@ -83,7 +83,13 @@ window.MM=(()=>{
       if(e.data.type=='reomp-drag')$('drop').hidden=!e.data.on;
       if(e.data.type=='reomp-drop')this.dropped(e.data);
       if(e.data.type=='reomp-undo')undo();
-      if(e.data.type=='reomp-redo')redo();});},
+      if(e.data.type=='reomp-redo')redo();
+      if(e.data.type=='reomp-mods-changed')this.refresh();});},
+    // mods were enabled, disabled or updated: read the game file list and the roster again; the open character stays
+    async refresh(){if(this.refreshing)return;this.refreshing=true;
+      try{const keep=CH;await this.connect();if(keep&&!CH)CH=keep;say('Game files read again after the mod change.'+(CH?' Reopen '+CH.C.baseName+' to see its new files.':''));}
+      catch(e){say('The game files could not be read again: '+(e&&e.message||e),true);}
+      finally{this.refreshing=false;}},
     // BC7 with every mip level, compressed by the manager: {mips, data}
     async encodeBC7(px,w,h){
       const out=new Uint8Array(await invoke('encode_bc7',new Uint8Array(px.buffer,px.byteOffset,px.byteLength),{headers:{width:String(w),height:String(h)}}));

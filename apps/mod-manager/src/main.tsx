@@ -1396,6 +1396,14 @@ function App() {
     invoke<LibraryView>("get_library").then(setLibrary);
   }, []);
 
+  // when mods finish deploying, the character maker reads the game file list again (mods add, replace and remove files)
+  const deployState = library?.deploy.state;
+  const lastDeploy = useRef(deployState);
+  useEffect(() => {
+    if (lastDeploy.current === "working" && deployState && deployState !== "working") toCharacterMaker({ type: "reomp-mods-changed" });
+    lastDeploy.current = deployState;
+  }, [deployState]);
+
   const showOutcome = useCallback((o: Outcome) => {
     setOutcome(o.ok && o.details.length === 0 ? null : o);
     refresh();

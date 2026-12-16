@@ -1115,7 +1115,10 @@ function paletteActions(plan){const who=self.MM&&isPopulation()?$('expPalette').
   return [...els].map(([element,colour])=>({typeId:'population-palette/set',payload:{character:who,element,apply:true,colour}}));}
 
 // inside the Mod Manager (MM, manager.js) packaged files go through asset-replacement; on its own the page writes v1's action
-const RES_ACTION=self.MM?'asset-replacement/register':'v1/register-custom-resource-action';
+// A file that replaces one in the game's archives goes through asset-replacement; a new file (a texture or model the
+// game doesn't have) through v1, whose registration makes the game find it (asset-replacement only reroutes files
+// the archives list: Rex's new kama picture stayed blank)
+const RES_ACTION=(path)=>self.MM&&GAME.archived&&GAME.archived.has(normPath(path))?'asset-replacement/register':'v1/register-custom-resource-action';
 const MOD_DEPS=()=>self.MM?[{id:'v1',minVersion:'0.2.0'},{id:'asset-replacement',minVersion:'1.0.0'}]:[{id:'v1'}];
 async function exportMod(){if(!CH)return;const C=CH.C;
   const name=$('expName').value.trim(),id=$('expId').value.trim().toUpperCase(),mod=$('expMod').value.trim(),desc=$('expDesc').value.trim();
@@ -1260,7 +1263,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     if(sceneRel){const ss=modOf(CH.scene.src);out.push([ss&&ss.id==src.id?caseOf(relOf(ss)):sceneRel,files.find(f=>f[0]==sceneRel)[1]]);}
     const added=[];
     for(const [n,d] of files){if(n==prefabRel||n==sceneRel||n=='mod.json')continue;const k=known(n);out.push([k||n,d]);
-      if(!k&&resources.includes(n)){acts.push({typeId:RES_ACTION,payload:{path:n,srcPath:n}});added.push(n.split('/').pop());}}
+      if(!k&&resources.includes(n)){acts.push({typeId:RES_ACTION(n),payload:{path:n,srcPath:n}});added.push(n.split('/').pop());}}
     // "Outfit of" and "Preview slot" apply to the mod's existing registration too
     {const reg=acts.find(a=>a.typeId=='v1/register-custom-vehicle-action'&&a.payload&&(a.payload.prefabResourcePath||'').toLowerCase()==CH.C.selfPath.toLowerCase());
       if(reg){const outfit=$('expOutfit').value.trim(),pb=$('expPreview').value.trim();
@@ -1280,8 +1283,8 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(inScene){   // NPC editor, puzzle character: the puzzle scene with this character changed replaces the game's
     const manifest={name:name||(npc.alias+' ('+npc.area+')'),version:'1.0.0',description:desc||('Changes '+npc.alias+' in '+npc.scene.split('/').pop()+'.'),
       dependencies:[{id:'asset-replacement',minVersion:'1.2.0'}],
-      actions:[{typeId:RES_ACTION,payload:{path:npc.scene.toLowerCase(),srcPath:prefabRel}},
-        ...resources.filter(r=>r!=prefabRel).map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}}))]};
+      actions:[{typeId:RES_ACTION(npc.scene.toLowerCase()),payload:{path:npc.scene.toLowerCase(),srcPath:prefabRel}},
+        ...resources.filter(r=>r!=prefabRel).map(r=>({typeId:RES_ACTION(r),payload:{path:r,srcPath:r}}))]};
     files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
     await saveFile(mod+'.zip',PF.zip(files.map(([n,d])=>[mod+'/'+n,d])));
     const others=(typeof sceneCharacters=='function'?sceneCharacters(CH.bytes):[]).filter(r=>r!==C.root);
@@ -1301,8 +1304,8 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     const pal=paletteActions(plan);
     const manifest={name:name||(npc.alias+' ('+npc.area+')'),version:'1.0.0',description:desc||('Changes '+npc.alias+' close up in '+npc.area+'.'),
       dependencies:[{id:'asset-replacement',minVersion:'1.2.0'}].concat(pal.length?[PALETTE_DEP]:[]),
-      actions:[{typeId:RES_ACTION,payload:{path:newPath.toLowerCase(),srcPath:prefabRel}},
-        ...resources.filter(r=>r!=prefabRel).map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}})),
+      actions:[{typeId:RES_ACTION(newPath.toLowerCase()),payload:{path:newPath.toLowerCase(),srcPath:prefabRel}},
+        ...resources.filter(r=>r!=prefabRel).map(r=>({typeId:RES_ACTION(r),payload:{path:r,srcPath:r}})),
         {typeId:'asset-replacement/patch',payload:{path:npc.scene,find:hx(find),replace:hx(rep)}},...pal]};
     files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
     await saveFile(mod+'.zip',PF.zip(files.map(([n,d])=>[mod+'/'+n,d])));
@@ -1310,9 +1313,9 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(replace){   // the game's own files at their own paths: the roster row and preview stay the base's
     const pal=paletteActions(plan);
     const manifest={name:name||C.baseName,version:'1.0.0',description:desc||('Replaces '+C.baseName),dependencies:MOD_DEPS().concat(pal.length?[PALETTE_DEP]:[]),
-      actions:[{typeId:RES_ACTION,payload:{path:pre.selfPath,srcPath:prefabRel}},
-        ...(sceneRel?[{typeId:RES_ACTION,payload:{path:scenePath,srcPath:sceneRel}}]:[]),
-        ...resources.map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}})),...pal]};
+      actions:[{typeId:RES_ACTION(pre.selfPath),payload:{path:pre.selfPath,srcPath:prefabRel}},
+        ...(sceneRel?[{typeId:RES_ACTION(scenePath),payload:{path:scenePath,srcPath:sceneRel}}]:[]),
+        ...resources.map(r=>({typeId:RES_ACTION(r),payload:{path:r,srcPath:r}})),...pal]};
     files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
     await saveFile(mod+'.zip',PF.zip(files.map(([n,d])=>[mod+'/'+n,d])));
     say((self.MM?MM.done(mod):'Exported '+mod+'.zip')+': it replaces '+C.baseName+' in the game.'+(pal.length?' Its palette colours ('+pal[0].payload.character+') now match for '+pal.map(a=>a.payload.element.toLowerCase()).join(', ')+'.':'')+' Turn off other mods that change '+C.baseName+"'s files.");return;}
@@ -1328,7 +1331,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   const manifestDeps=(outfit||payload.iconOf)&&self.MM?MOD_DEPS().map(d=>d.id==='v1'?{...d,minVersion:payload.iconOf?'0.3.5':'0.3.2'}:d):MOD_DEPS();
   const fac=$('expFaction').value;if(fac!=='')payload.columnOverrides={CharacterClass:fac};
   const manifest={name,version:'1.0.0',description:desc||name,dependencies:manifestDeps,
-    actions:[...resources.map(r=>({typeId:RES_ACTION,payload:{path:r,srcPath:r}})),{typeId:'v1/register-custom-vehicle-action',payload}]};
+    actions:[...resources.map(r=>({typeId:RES_ACTION(r),payload:{path:r,srcPath:r}})),{typeId:'v1/register-custom-vehicle-action',payload}]};
   files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
   const zipped=PF.zip(files.map(([n,d])=>[mod+'/'+n,d]));
   const kept=parts.filter(p=>!p.entity).length;

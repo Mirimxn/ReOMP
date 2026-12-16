@@ -84,6 +84,15 @@ fn walk_loose(base: &Path, dir: &Path, top: bool, out: &mut Vec<(String, u64)>) 
     }
 }
 
+/// The game folder's loose asset files as they are now (paths lower case, `/`), with their sizes: the index
+/// keeps the list from when it was built, and mods placed or removed since change it.
+pub fn loose_files(game_dir: &Path) -> Vec<(String, u64)> {
+    let mut loose = Vec::new();
+    walk_loose(game_dir, game_dir, true, &mut loose);
+    loose.sort();
+    loose
+}
+
 impl AssetIndex {
     pub fn is_current(&self, game_dir: &Path) -> bool {
         crate::targets::same_dir(&self.game_dir, game_dir) && self.fingerprint == fingerprint(game_dir)

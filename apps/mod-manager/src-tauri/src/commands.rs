@@ -965,16 +965,19 @@ pub async fn assets_paths(app: AppHandle) -> Result<tauri::ipc::Response, String
             .collect();
         out.push_str(&names.join("\t"));
         out.push('\n');
-        for item in &index.items {
-            if item.source == crate::assets::LOOSE {
-                let Some(owner) = loaded.get(&canon(&item.path)) else { continue };
-                out.push_str("L:");
-                out.push_str(owner);
-            } else {
-                out.push_str(&item.source.to_string());
-            }
+        for item in index.items.iter().filter(|i| i.source != crate::assets::LOOSE) {
+            out.push_str(&item.source.to_string());
             out.push('\t');
             out.push_str(&item.path);
+            out.push('\n');
+        }
+        // the loose files as they are now: mods enabled or removed since the index was built count
+        for (path, _) in crate::assets::loose_files(&index.game_dir) {
+            let Some(owner) = loaded.get(&canon(&path)) else { continue };
+            out.push_str("L:");
+            out.push_str(owner);
+            out.push('\t');
+            out.push_str(&path);
             out.push('\n');
         }
         tauri::ipc::Response::new(out.into_bytes())
@@ -988,6 +991,11 @@ pub async fn assets_paths(app: AppHandle) -> Result<tauri::ipc::Response, String
 pub async fn assets_read(app: AppHandle, path: String, source: u32) -> Result<tauri::ipc::Response, String> {
     let index = asset_index(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
+        // a loose file is read from the game folder as it is now (it may be newer than the index)
+        if source == crate::assets::LOOSE {
+            let file = crate::assets::safe_join(&index.game_dir, &path)?;
+            return std::fs::read(&file).map(tauri::ipc::Response::new).map_err(|e| format!("can't read {}: {e}", file.display()));
+        }
         let item = index.find(&path, source).ok_or_else(|| format!("{path} isn't in the game index"))?;
         let codecs = crate::assets::GameCodecs::for_game(&index.game_dir);
         index.read(item, &codecs).map(tauri::ipc::Response::new)
