@@ -669,6 +669,41 @@ function mergeClasses(d,ud,names){const S=Schema(d),U=Schema(ud);
   const BR=classRecords(d);const ins=cat(blocks);const out=cat([d.slice(0,BR.e),ins,d.slice(BR.e)]);const ov=dv(out),v=dv(d);
   ov.setUint32(BR.o,v.getUint32(BR.o,true)+ins.length,true);ov.setUint32(BR.cntPos,BR.count+add.length,true);
   return {data:out,added:add.map(ui=>U.classes[ui].name)};}
+// ---------- links: a field linking to another object is not stored in the object. After the object list comes one
+// table of object numbers (u32, -1 for none), one entry per link field, in the order the fields appear in the file.
+// Copying objects in therefore means copying their entries into the table at the matching place, and renumbering
+// every entry that points at an object after the insertion (a grafted kama left Rex's links one table step and 26
+// objects off: he slid around without animations).
+function linkTable(d,tail){const v=dv(d);const vals=[];for(let q=tail;q+4<=d.length;q+=4)vals.push(v.getInt32(q,true));return vals;}
+// link fields per object: each traced link belongs to the innermost object holding its place
+function linkCounts(C,objs){const counts=new Map();let bad=false;
+  for(const x of objs){const T=C.D.traceOf(x);if(C.D.bad)bad=true;const kids=objs.filter(y=>y!==x&&y.o>x.o&&y.end<=x.end);
+    let n=0;for(const [nm,k,p] of T)if(k=='link'&&!kids.some(y=>y.o<p&&p<=y.end))n++;counts.set(x,n);}
+  return {counts,bad};}
+// where an entity's links start in the table: its transform links to itself first (Rex's HAT transform, #12, has 12)
+function selfAnchor(C,vals,e){const t=C.O.find(x=>x.class=='apiTransformComponent'&&x.o>e.o&&x.end<=e.end&&x.path==(e.path?e.path+'/':'')+e.entity);
+  if(!t)return null;const hits=[];vals.forEach((v,q)=>{if(v===t.i)hits.push(q);});return hits.length?{t,hits}:null;}
+// the table place of object k's first link, from the nearest transform before or after it that links to itself, counting
+// the links of the objects in between (which must all be readable); null when there is none
+function streamPos(C,vals,k){const isT=(x)=>x.class=='apiTransformComponent';
+  for(let j=k;j>=Math.max(1,k-400);j--){const T=C.O[j];if(!isT(T))continue;const hits=[];vals.forEach((v,q)=>{if(v===T.i)hits.push(q);});if(!hits.length)continue;
+    const mid=C.O.slice(j,k);const {counts,bad}=linkCounts(C,mid);if(bad)break;const n=mid.reduce((a,x)=>a+counts.get(x),0);return hits[0]+n;}
+  for(let j=k;j<Math.min(C.O.length,k+400);j++){const T=C.O[j];if(!isT(T))continue;const hits=[];vals.forEach((v,q)=>{if(v===T.i)hits.push(q);});if(!hits.length)continue;
+    const mid=C.O.slice(k,j);const {counts,bad}=linkCounts(C,mid);if(bad)return null;const n=mid.reduce((a,x)=>a+counts.get(x),0);const q=hits.find(h=>h-n>=0);return q==null?null:q-n;}
+  return null;}
+// the donor part's run of table entries: {start, vals (donor numbers)}
+function donorLinks(U,e,sub){const {tail}=objtable(U.d,U.S);const vals=linkTable(U.d,tail);
+  const {counts,bad}=linkCounts(U,sub);if(bad)throw new Error("its components can't all be read, so their links can't be copied");
+  const len=sub.reduce((a,x)=>a+counts.get(x),0);const own=counts.get(e)||0;
+  const st=streamPos(U,vals,e.i);if(st==null||st+len>vals.length)throw new Error('its links could not be found');
+  return {start:st,vals:vals.slice(st,st+len),len};}
+// a donor object number in the base: inside the copied part by its place, outside by path, entity and class
+function linkMapper(C,U,e,sub,newFirst){const key=(x)=>x.path+'|'+x.entity+'|'+x.class;const occ=(O,x)=>{let n=0;for(const y of O){if(y===x)return n;if(key(y)===key(x))n++;}return n;};
+  const base=new Map();for(const x of C.O){const k=key(x);if(!base.has(k))base.set(k,[]);base.get(k).push(x);}
+  const missing=new Set();
+  return {map:(v)=>{if(v<0)return v;if(v>=e.i&&v<e.i+sub.length)return newFirst+(v-e.i);const x=U.O[v];if(!x)return -1;
+    const l=base.get(key(x));const b=l&&l[Math.min(occ(U.O,x),l.length-1)];if(!b){missing.add(x.class);return -1;}return b.i;},missing};}
+
 // parent: where the part sits in the donor ('Items', or a nested 'Items/DC15' for an item's own visual entity)
 function graftable(C,U,key,parent){const e=U.O.find(x=>x.class=='apiEntity'&&x.entity==key&&(parent?x.path==parent:!x.path));if(!e)return {why:'no '+(parent?parent+'/':'top-level entity ')+key+' in '+U.baseName};
   const sub=U.O.filter(x=>x.o>=e.o&&x.end<=e.end);const map=new Map();const missing=[],differ=[];
@@ -693,15 +728,17 @@ function graft(d0,ud,key,opt){opt=opt||{};let C=readCharacter(d0);const U=readCh
   // the block: class prefix + object, with class numbers remapped and fresh GUIDs on the entity and its components
   const s0=e.o-5;const blk=ud.slice(s0,e.end);const bv=dv(blk);
   for(const x of sub){bv.setUint32(x.o-4-s0,map.get(x.ci),true);if(U.D.isComp(x.ci))blk.set(rand16(),x.o+18-s0);}
-  // where: after the base's last top-level attachment, else before Assistant/Locators
+  // where: the root's last child, so every object keeps its number and every link entry its place; the part's link
+  // entries go at the end of the table, renumbered
   const root=C.O[0];const kids=C.O.filter(x=>x.i>0&&!C.O.some(y=>y.i>0&&y!==x&&y.o<x.o&&x.end<=y.end));
   const cntPos=kids[0].o-9;if(v.getUint32(cntPos,true)!==kids.length)throw new Error('unexpected root layout in '+C.file);
-  const tops=C.attachments.map(r=>r.obj).filter(o=>o.class=='apiEntity'&&!o.path);
-  let pos=tops.length?Math.max(...tops.map(o=>o.end)):(kids.find(k=>k.class=='apiEntity'&&/^(Assistant|Locators)$/.test(k.entity))||{}).o-5;
-  if(!(pos>root.o&&pos<root.end))throw new Error('no place for the new slot in '+C.file);
-  const n=blk.length;const d=cat([d0.slice(0,pos),blk,d0.slice(pos)]);const ov=dv(d);
+  const last=kids[kids.length-1];const pos=last.end;if(pos!==root.end)throw new Error('unexpected root layout in '+C.file+' (data after its last child)');
+  const L=donorLinks({...U,d:ud},e,sub);const M=linkMapper(C,U,e,sub,C.O.length);const run=L.vals.map(M.map);
+  const {tail}=objtable(d0,C.S);if(tail!==root.end)throw new Error('unexpected layout after the objects in '+C.file);
+  const n=blk.length;const tb=new Uint8Array(run.length*4);const tv=dv(tb);run.forEach((x,k)=>tv.setInt32(4*k,x,true));
+  const d=cat([d0.slice(0,pos),blk,d0.slice(pos),tb]);const ov=dv(d);
   ov.setUint32(cntPos,kids.length+1,true);
-  for(const x of C.O)if(x.o<pos&&pos<x.end)ov.setUint32(x.o,v.getUint32(x.o,true)+n,true);   // root and anything else around the slot
+  ov.setUint32(root.o,v.getUint32(root.o,true)+n,true);
   ov.setUint32(C.olo,v.getUint32(C.olo,true)+n,true);
   // the slot's resources: load-list records from the donor for every path the base doesn't list yet
   const paths=new Set();for(const x of sub){const T=U.D.traceOf(x);for(const [nm,k,p] of T)if(k=='handle'){const hp=handlePath(ud,p);if(hp)paths.add(hp.toLowerCase());}}
@@ -710,7 +747,7 @@ function graft(d0,ud,key,opt){opt=opt||{};let C=readCharacter(d0);const U=readCh
   const entries=[];const unlisted=[];
   for(const p of paths)for(const q of [p,p.replace(/_dx11\./,'_nxg.')]){if(known.has(q))continue;known.add(q);const r=recs.get(q);if(r)r.forEach(x=>entries.push([q,x]));else if(q==p)unlisted.push(p);}
   const out=entries.length?addDependencies(d,entries):d;
-  return done({data:out,log:['grafted '+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')],paths:[...paths],unlisted});}
+  return done({data:out,log:['grafted '+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes, '+run.length+' links) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')+(M.missing.size?' (links to '+[...M.missing].join(', ')+' left empty: '+C.baseName+' has none)':'')],paths:[...paths],unlisted});}
 
 function graftUnder(C,U,d0,ud,key,g,parent){const {e,sub,map}=g;const v=dv(d0);
   const pp=parent.split('/'),pe=pp.pop(),ppath=pp.join('/');   // a nested parent is found by its own path
@@ -720,7 +757,19 @@ function graftUnder(C,U,d0,ud,key,g,parent){const {e,sub,map}=g;const v=dv(d0);
   const cntPos=kids[0].o-9;if(v.getUint32(cntPos,true)!==kids.length)throw new Error('unexpected layout of '+parent+' in '+C.file);
   const s0=e.o-5;const blk=ud.slice(s0,e.end);const bv=dv(blk);
   for(const x of sub){bv.setUint32(x.o-4-s0,map.get(x.ci),true);if(U.D.isComp(x.ci))blk.set(rand16(),x.o+18-s0);}
-  const pos=kids[kids.length-1].end;const n=blk.length;const d=cat([d0.slice(0,pos),blk,d0.slice(pos)]);const ov=dv(d);
+  const pos=kids[kids.length-1].end;const n=blk.length;
+  // links: the objects after the insertion move up by the part's objects, and the part's entries go where its objects
+  // sit in the table: just before the links of the first object after it, found by the next entity's transform
+  const I=C.O.filter(x=>x.o<pos).length;const {tail}=objtable(d0,C.S);const vals=linkTable(d0,tail);
+  const L=donorLinks({...U,d:ud},e,sub);const M=linkMapper(C,U,e,sub,I);
+  const shiftV=(x)=>x>=I?x+sub.length:x;const run=L.vals.map(M.map);   // numbers of base objects are the ones before the move: shifted with the rest below
+  let at=null;
+  if(I>=C.O.length)at=vals.length;
+  else{at=streamPos(C,vals,I);if(at==null)throw new Error('no place for its links in '+C.file);}
+  const runF=L.vals.map((v0,k)=>{const x=run[k];return v0>=e.i&&v0<e.i+sub.length?x:shiftV(x);});
+  const nv=vals.map(shiftV);const all=[...nv.slice(0,at),...runF,...nv.slice(at)];
+  const tb=new Uint8Array(all.length*4);const tv=dv(tb);all.forEach((x,k)=>tv.setInt32(4*k,x,true));
+  const d=cat([d0.slice(0,pos),blk,d0.slice(pos,tail),tb]);const ov=dv(d);
   ov.setUint32(cntPos,kids.length+1,true);
   const last=kids[kids.length-1];for(const x of C.O)if(x.o<last.o&&x.end>=last.end)ov.setUint32(x.o,v.getUint32(x.o,true)+n,true);   // the parent and the root, which hold the new item
   ov.setUint32(C.olo,v.getUint32(C.olo,true)+n,true);
@@ -730,7 +779,7 @@ function graftUnder(C,U,d0,ud,key,g,parent){const {e,sub,map}=g;const v=dv(d0);
   const entries=[];const unlisted=[];
   for(const p of paths)for(const q of [p,p.replace(/_dx11\./,'_nxg.')]){if(known.has(q))continue;known.add(q);const r=recs.get(q);if(r)r.forEach(x=>entries.push([q,x]));else if(q==p)unlisted.push(p);}
   const out=entries.length?addDependencies(d,entries):d;
-  return {data:out,log:['grafted '+parent+'/'+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')],paths:[...paths],unlisted};}
+  return {data:out,log:['grafted '+parent+'/'+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes, '+run.length+' links) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')],paths:[...paths],unlisted};}
 
 // ---------- check: every top-level object decodes to its exact size
 function verify(d){const C=readCharacter(d);const D=new Dec(d,C.S);let bad=0;
