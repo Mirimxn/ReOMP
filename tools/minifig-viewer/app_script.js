@@ -301,7 +301,12 @@ if(typeof BODY!='undefined')addStdBody(BODY.map(p=>({slot:p.slot,pos:new Float32
 // a character's own minifig-shaped body (customiser, small): each piece goes to the body slot it sits in, judged against its skeleton
 function customBody(model){const B={};for(const b of model.bones||[])B[b.name]=b.world;const y=(n,d)=>B[n]?B[n][13]:d;
   const neck=y('Neck',0.289),hips=y('Hips',0.113),lh=B.LeftHand,rh=B.RightHand;const out=[];
-  for(const pc of model.pieces){const c=[0,1,2].map(i=>(pc.mn[i]+pc.mx[i])/2);let slot;
+  // pieces named after a body part go to that part (super_small: one HAND piece for both hands, one LEGS piece)
+  const named=(n)=>{n=(n||'').toUpperCase().replace(/_DX11$/,'');return {HEAD:'head',NECK:'head',HEAD_FRONT:'head',HEAD_BACK:'head',LEFT_ARM:'arm_l',RIGHT_ARM:'arm_r',LEFT_HAND:'hand_l',RIGHT_HAND:'hand_r',HAND:'hand_l',HANDS:'hand_l',
+    BODY_FRONT:'body_front',BODY_BACK:'body_back',LEGS:'leg_l',LEFT_LEG:'leg_l',RIGHT_LEG:'leg_r',HIPS:'hips'}[n]||null;};
+  for(const pc of model.pieces){const c=[0,1,2].map(i=>(pc.mn[i]+pc.mx[i])/2);let slot=named((model.materials||[])[pc.mat]);
+    // a body is coloured by its overrides: its vertex colours (super_small's torso and hands, 0.78–1 grey) are not paint
+    if(slot){out.push({g:geom(pc.pos,pc.uv0,model.hasUV1?pc.uv1:pc.uv0,pc.idx,null),slot,follows:null});continue;}
     const near=(h)=>h&&Math.hypot(c[0]-h[12],c[1]-h[13],c[2]-h[14])<0.035;
     if(c[1]>neck-0.004)slot='head';else if(near(lh)||near(rh))slot=c[0]>0?'hand_l':'hand_r';
     else if(Math.abs(c[0])>0.055&&c[1]>hips)slot=c[0]>0?'arm_l':'arm_r';
