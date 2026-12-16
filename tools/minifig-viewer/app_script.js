@@ -493,13 +493,29 @@ function meshesOf(model){return model.pieces.map(pc=>geom(pc.pos,pc.uv0,model.ha
 // Other skinned models (droids, Grievous, additional models) follow the game's layers: the decal layer (diffuse_1, normal_1,
 // specular_1) on UV 2 and the base layer on UV 1; checked on Grievous and Mister Bones, whose pictures only line up that way.
 const MINIFIG_PIECE=/^(BODY_FRONT|BODY_BACK|HIPS|LEFT_LEG|RIGHT_LEG|LEFT_ARM|RIGHT_ARM|HEAD|HANDS|NECK)_DX11$/i;
+// which UV a print with see-through parts sits on, from the picture itself: the UV whose triangles cover more of its
+// drawn texels (Yoda's head: the hair at the back is on UV 1; Akiaki's hood print on UV 2). Opaque pictures cover
+// either, so they keep the default. The decal normal and BRDF move with it, unless changed by hand
+function autoPrintUV(){const N=128;
+  for(const p of parts){if(!p.model||!p.model.hasUV1||!p.mats||!p.pieceMat)continue;
+    for(const x of p.mats){const m=x.surface.maps.color;if(!m||!m.img||m.uv!==m.uvDef)continue;
+      let A;try{const c=document.createElement('canvas');c.width=N;c.height=N;const g=c.getContext('2d');g.drawImage(m.img,0,0,N,N);A=g.getImageData(0,0,N,N).data;}catch(e){continue;}
+      let op=0;for(let z=0;z<N*N;z++)if(A[z*4+3]>128)op++;if(!op||op>0.9*N*N)continue;
+      const score=(k)=>{const cv=document.createElement('canvas');cv.width=N;cv.height=N;const q=cv.getContext('2d');q.fillStyle='#fff';q.beginPath();let any=false;
+        p.model.pieces.forEach((pc,i)=>{if(p.pieceMat[i]!==x)return;const uv=k?pc.uv1:pc.uv0;if(!uv)return;any=true;
+          for(let t=0;t<pc.idx.length;t+=3){for(let j=0;j<3;j++){const v=pc.idx[t+j];const X=uv[v*2]*N,Y=uv[v*2+1]*N;j?q.lineTo(X,Y):q.moveTo(X,Y);}q.closePath();}});
+        if(!any)return -1;q.fill();const D=q.getImageData(0,0,N,N).data;let n=0;for(let z=0;z<N*N;z++)if(A[z*4+3]>128&&D[z*4+3]>0)n++;return n/op;};
+      const s0=score(0),s1=score(1);if(s0<0||s1<0)continue;const best=s0>s1+0.1?0:s1>s0+0.1?1:m.uv;if(best===m.uv)continue;
+      for(const k of ['color','dnormal','dbrdf']){const q=x.surface.maps[k];if(q&&q.uv===q.uvDef){q.uv=best;q.uvDef=best;}}}}
+  if(typeof renderParts=='function')renderParts();}
 function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;
   const layered=!rigid&&!(model.materials||[]).some(n=>MINIFIG_PIECE.test(n||''));
   const colourLayer1=!(surface.refs&&surface.refs.color&&surface.refs.color.field=='diffuse_0');
   for(const [k] of MAPS){const m=surface.maps[k];
     // only the print (a diffuse_1 picture) goes on UV 2; a base-layer picture (diffuse_0: Kanan's hair and goggles), the
     // decal normal and BRDF and the emission map use UV 1
-    const decal=k=='color'&&colourLayer1;
+    // the decal normal and BRDF follow the print's UV
+    const decal=(k=='color'||k=='dnormal'||k=='dbrdf')&&colourLayer1;
     const d=model.hasUV1?(rigid?(decal?1:0):layered?(decal?1:0):0):0;
   if(m.uv===m.uvDef)m.uv=d;m.uvDef=d;}}
 function renderParts(){if(CH)CH.hidden=hiddenSlots();const box=$('partList');box.textContent='';$('noParts').hidden=parts.length>0;
@@ -1468,6 +1484,7 @@ async function autoLoadCharacter(){if(!CH||!GAME.entries.size)return;const me=CH
     if(CH!==me)return;   // another character was opened meanwhile
     await handleFiles(files,null);if(CH!==me)return;}
   if(total)say(CH.C.baseName+' loaded from the game files.');
+  autoPrintUV();
   // a modded character's preview scene is in its mod only (v1 reads it from there): without it the export would
   // keep the mod's old preview, with the old items
   if(self.MM){const m=modOf(CH.src);if(m&&m.id)try{const mj=JSON.parse(await MM.manifest(m.id));const self_=CH.C.selfPath.toLowerCase();
