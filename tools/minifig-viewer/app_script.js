@@ -284,7 +284,8 @@ function setHead(m){headMode=m;for(const b of document.querySelectorAll('#headSe
 for(const b of document.querySelectorAll('#headSeg button'))b.onclick=()=>setHead(b.dataset.h);
 // ---------- body
 const b64=(s)=>{const bin=atob(s);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u.buffer;};
-const slots={};for(const [id,label,color] of SLOT_INFO)slots[id]={id,label,surface:makeSurface(color,true),defColor:color};
+// the torso's print layer (colour picture, decal normal and BRDF) is on UV 1; the base normal and BRDF (normal_0, specular_0) on UV 2
+const slots={};for(const [id,label,color] of SLOT_INFO){const sf=makeSurface(color,true);if(/^body_/.test(id))for(const k of ['dnormal','dbrdf']){sf.maps[k].uv=0;sf.maps[k].uvDef=0;}slots[id]={id,label,surface:sf,defColor:color};}
 let bodyMeshes=[];const STD_BODY=bodyMeshes;
 let props=[],HAND_R=null,HAND_L=null;   // the character's items shown beside it, and where the right hand holds one
 // the character's left is +x in the game (LEFT_ARM_DX11 sits at x>0); the stored pieces were named by screen side
@@ -399,9 +400,13 @@ function hiddenSlots(){const h=new Set();for(const p of parts){if(!p.visible||!p
 const HIDE_MAT=/shadow|occ?ulder|occluder/i;
 const nameToks=(s)=>s.replace(/([a-z])([A-Z])/g,'$1_$2').toLowerCase().split(/[^a-z0-9]+/).map(t=>t.replace(/\d+$/,'')).filter(t=>t.length>=3&&!/^(mat|dx11|variant|auto)$/.test(t));
 function matchMaterials(names,ovs){const res=new Array(names.length).fill(null);const used=new Set();const pairs=[];
-  names.forEach((n,i)=>{if(HIDE_MAT.test(n))return;const tk=nameToks(n);for(const o of ovs){const txt=Object.values(o.refs).map(r=>r.path.split('/').pop()).join(' ');
+  // a word every override with pictures shares (Yoda's "head", "yoda") tells them apart from nothing: not counted
+  const withRefs=ovs.filter(o=>Object.keys(o.refs||{}).length);const txtOf=o=>Object.values(o.refs).map(r=>r.path.split('/').pop()).join(' ');
+  const common=(t)=>withRefs.length>1&&withRefs.every(o=>txtOf(o).includes(t));
+  names.forEach((n,i)=>{if(HIDE_MAT.test(n))return;const tk=nameToks(n).filter(t=>!common(t));for(const o of ovs){const txt=Object.values(o.refs).map(r=>r.path.split('/').pop()).join(' ');
     // the colour picture's name counts double: Ackbar's eye override also lists the head's normal map
-    const cn=o.refs.color?o.refs.color.path.split('/').pop():'';let sc=tk.filter(t=>txt.includes(t)).length+tk.filter(t=>cn.includes(t)).length;
+    const cn=o.refs.color?o.refs.color.path.split('/').pop():'';const has=(x,t)=>x.includes(t)||(t.length>3&&/s$/.test(t)&&x.includes(t.slice(0,-1)));   // Yoda's MAT_Yoda_Eyes ↔ head_yoda_eye_diff
+    let sc=tk.filter(t=>has(txt,t)).length+tk.filter(t=>has(cn,t)).length;
     // a face picture (facetex_*) belongs to the FaceTex material and to no other (Aftab Ackbar's and the Aki-Aki's heads matched it by name)
     const ftMat=/face_?tex/i.test(n),ftPic=/^facetex_/i.test(cn);if(ftPic&&!ftMat)sc=0;else if(ftPic&&ftMat)sc+=10;
     if(sc)pairs.push([sc,i,o]);}});
@@ -506,7 +511,10 @@ function autoPrintUV(){const N=128;
           for(let t=0;t<pc.idx.length;t+=3){for(let j=0;j<3;j++){const v=pc.idx[t+j];const X=uv[v*2]*N,Y=uv[v*2+1]*N;j?q.lineTo(X,Y):q.moveTo(X,Y);}q.closePath();}});
         if(!any)return -1;q.fill();const D=q.getImageData(0,0,N,N).data;let n=0;for(let z=0;z<N*N;z++)if(A[z*4+3]>128&&D[z*4+3]>0)n++;return n/op;};
       const s0=score(0),s1=score(1);if(s0<0||s1<0)continue;const best=s0>s1+0.1?0:s1>s0+0.1?1:m.uv;if(best===m.uv)continue;
-      for(const k of ['color','dnormal','dbrdf']){const q=x.surface.maps[k];if(q&&q.uv===q.uvDef){q.uv=best;q.uvDef=best;}}}}
+      for(const k of ['color','dnormal','dbrdf']){const q=x.surface.maps[k];if(q&&q.uv===q.uvDef){q.uv=best;q.uvDef=best;}}
+      // the base layer (normal_0, specular_0) is on the other UV: Yoda's print on UV 1 has its normal map on UV 2,
+      // Akiaki's print on UV 2 has it on UV 1
+      for(const k of ['normal','brdf']){const q=x.surface.maps[k];if(q&&q.uv===q.uvDef){q.uv=1-best;q.uvDef=1-best;}}}}
   if(typeof renderParts=='function')renderParts();}
 function uvDefaults(surface,model){if(!model)return;const rigid=!model.skinned;
   const layered=!rigid&&!(model.materials||[]).some(n=>MINIFIG_PIECE.test(n||''));
