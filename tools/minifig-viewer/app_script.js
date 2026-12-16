@@ -443,6 +443,31 @@ function composeLayers(comb){const w=Math.max(...comb.layers.map(s=>s.canvas.wid
   comb.canvas.width=w;comb.canvas.height=h;const g=comb.canvas.getContext('2d');g.clearRect(0,0,w,h);
   for(const s of comb.layers)if(s.maps.color.img)g.drawImage(s.canvas,0,0,w,h);comb.dirty=true;}
 function allOwners(){const o=[...Object.values(slots),...parts];for(const p of parts)if(p.mats)o.push(...p.mats);return o;}
+// a drawn attachment of a character (its own or, added, another's) as a part: placed where its entity puts it
+function partFromRender(C,r,index,extra){const skinned=/\.ghg$/i.test(r.model.path);
+    // every attachment sits where its entity puts it (faces on the head, skirts at the hips)
+    // a rigid part left at the origin hangs from its locator in the game (the 2019 stormtrooper helmet sits on Hat_Locator), so it takes the locator's usual height
+    const atOrigin=r.transform&&r.transform.world.every(v=>Math.abs(v)<1e-5);
+    const place=r.transform&&!(atOrigin&&!skinned)?{x:r.transform.world[0],y:r.transform.world[1],z:r.transform.world[2]}:(r.entity?null:{x:0,y:0,z:0});
+    const p=addPart(baseFile(r.model.path),null,{color:tintOf(C,r)||'#f2f2f0',place,collapsed:true});
+    if(!place)Object.assign(p.place,defaultPlacement(r.model.path,{skinned}));
+    Object.assign(p,{entity:r.key,entityName:r.entity||'(character root)',ownBody:!r.entity,slotKind:slotKind(r),origModel:r.model.path,origSpecial:r.special&&r.special.value,special:r.special&&r.special.value,
+      visible:r.enabled,origEnabled:r.enabled,rigid:!skinned,origPlace:{...p.place},origColor:p.surface.color});
+    p.surface.refs=refsOf(C,r);index(p.surface.refs);p.surface.tinted=!!tintOf(C,r);
+    p.ovs=r.overrides.filter(o=>o.id>=1).map(o=>({id:o.id,refs:refsOf(C,r,[o.id]),tint:(o.tintEn!=null&&C.d[o.tintEn]===1)?hexOf(o.colour):null}));
+    for(const o of p.ovs)index(o.refs);
+  if(extra)Object.assign(p,extra);return p;}
+const indexRefs=(refs)=>{for(const r of Object.values(refs||{}))CH.refIndex.set(keyOf(r.path),r);};
+// attachments added from another character (Copy from other characters → Add attachment): the donor's whole top-level
+// entity is grafted into the character on export, then the part's edits (colour, textures, model, place) are written to
+// it like to any of the character's own parts. p.added = {donor index, entity name}
+function donorAttachments(i){const d=CH.donors[i];if(!d)return [];const own=new Set(parts.filter(q=>q.entity).map(q=>q.entity.toLowerCase()));
+  return d.C.attachments.filter(r=>r.entity&&!r.entity.includes('/')&&r.model&&!own.has(r.entity.toLowerCase()));}
+function addAttachment(i,key){const d=CH.donors[i];const r=d&&d.C.attachments.find(x=>x.entity==key);if(!r)return;
+  try{const g=PF.graftable(CH.C,d.C,key,null);if(g.differ&&g.differ.includes('TypeList'))throw new Error('its file has other basic types');}
+  catch(e){say('Cannot add '+key+': '+e.message,true);return;}
+  const p=partFromRender(d.C,r,indexRefs,{added:{donor:i,key},entityName:key+' (from '+d.name+')'});p.visible=true;p.origEnabled=true;
+  renderParts();say(key+' from '+d.name+' will be added to '+CH.C.baseName+'.');if(GAME.entries.size)setTimeout(autoLoadCharacter,0);}
 // ---------- parts
 const parts=[];let partSeq=0;
 function defaultPlacement(name,model){const n=name.toUpperCase();if(!model)return {y:0};
@@ -481,6 +506,8 @@ function renderParts(){if(CH)CH.hidden=hiddenSlots();const box=$('partList');box
     const col=document.createElement('input');col.type='color';col.value=p.surface.color;col.id='pcol_'+p.id;col.setAttribute('aria-label',p.name+' colour');
     col.oninput=()=>{p.surface.color=col.value;paintColor(p.surface);};
     if(p.ownBody){vis.disabled=true;head.append(vis,nm,col,pipette(col));}
+    else if(p.added){vis.setAttribute('aria-label','Include '+p.entityName+' in the character');vis.title='Added from another character: untick to leave it out';
+      head.append(vis,nm,col,pipette(col),btn('Model…','icon',()=>{pending={replace:p};$('fileInput').click();},'Replace the model of '+p.entityName),btn('Remove','icon',()=>{parts.splice(parts.indexOf(p),1);if(target&&target.ref===p)target=null;renderParts();renderCopy();},'Leave '+p.entityName+' out'));}
     else if(p.entity){vis.setAttribute('aria-label','Include '+p.entityName+' in the character');vis.title='Part of the character: untick to leave it out of the exported character';
       head.append(vis,nm,col,pipette(col),btn('Model…','icon',()=>{pending={replace:p};$('fileInput').click();},'Replace the model of '+p.entityName));}
     else head.append(vis,nm,col,pipette(col),btn('Remove','icon',()=>{parts.splice(parts.indexOf(p),1);if(target&&target.ref===p)target=null;renderParts();}));
@@ -636,24 +663,12 @@ function loadCharacter(name,bytes){
   resetAll();
   const look0=detectLook(bytes,C);setLook(look0);CH={look:look0,name,bytes,C,src:GAME.srcOf.get(name.toUpperCase())||null,donors:[],copy:{anim:-1,sounds:-1,items:{}},items:PF.itemsOf(C),droidTop:hat?hat[1].toUpperCase():null,scene:null,refIndex:new Map(),hidden:new Set(),bodyModel:null,
     bodyModelPath:C.body&&!/super_minifig_dx11/i.test(C.body.model.path)?C.body.model.path:null};
-  const index=(refs)=>{for(const r of Object.values(refs))CH.refIndex.set(keyOf(r.path),r);};
+  const index=indexRefs;
   const BI=PF.bodyIds(C),BT=PF.bodyTexIds(C);
   if(C.body)for(const [id] of SLOT_INFO){const s=slots[id].surface;const ids=BI[id];
     s.refs=refsOf(C,C.body,BT[id]||ids);index(s.refs);
     s.color=tintOf(C,C.body,ids)||slots[id].defColor;s.origColor=s.color;paintColor(s);}
-  for(const r of C.attachments){const skinned=/\.ghg$/i.test(r.model.path);
-    // every attachment sits where its entity puts it (faces on the head, skirts at the hips)
-    // a rigid part left at the origin hangs from its locator in the game (the 2019 stormtrooper helmet sits on Hat_Locator), so it takes the locator's usual height
-    const atOrigin=r.transform&&r.transform.world.every(v=>Math.abs(v)<1e-5);
-    const place=r.transform&&!(atOrigin&&!skinned)?{x:r.transform.world[0],y:r.transform.world[1],z:r.transform.world[2]}:(r.entity?null:{x:0,y:0,z:0});
-    const p=addPart(baseFile(r.model.path),null,{color:tintOf(C,r)||'#f2f2f0',place,collapsed:true});
-    if(!place)Object.assign(p.place,defaultPlacement(r.model.path,{skinned}));
-    Object.assign(p,{entity:r.key,entityName:r.entity||'(character root)',ownBody:!r.entity,slotKind:slotKind(r),origModel:r.model.path,origSpecial:r.special&&r.special.value,special:r.special&&r.special.value,
-      visible:r.enabled,origEnabled:r.enabled,rigid:!skinned,origPlace:{...p.place},origColor:p.surface.color});
-    p.surface.refs=refsOf(C,r);index(p.surface.refs);p.surface.tinted=!!tintOf(C,r);
-    p.ovs=r.overrides.filter(o=>o.id>=1).map(o=>({id:o.id,refs:refsOf(C,r,[o.id]),tint:(o.tintEn!=null&&C.d[o.tintEn]===1)?hexOf(o.colour):null}));
-    for(const o of p.ovs)index(o.refs);
-}
+  for(const r of C.attachments)partFromRender(C,r,index);
   setHead(C.neck&&Math.abs(C.neck.y-HEAD_UP)<0.002?'up':'normal');CH.origHead=headMode;
   // the prefab's positions already include the lifts (Luke Starkiller's hair at 0.3842 = 0.3742 + his 1 cm neck lift,
   // Rex's hat 3.3 mm up for the pauldron): keep what is in them, so only later changes move a part
@@ -712,7 +727,7 @@ function addDonor(name,bytes){if(!CH)return;let C;try{C=PF.readCharacter(bytes);
   if(CH.donors.some(d=>d.C.baseName.toLowerCase()==C.baseName.toLowerCase())){say(C.baseName+' is in the list already.');return;}
   C.d=bytes;CH.donors.push({name:C.baseName,C,bytes,items:PF.itemsOf(C),anim:PF.animSet(C),sounds:PF.soundPairs(CH.C,C)});
   $('donorSearch').value='';$('donorHits').textContent='';renderCopy();renderItems();say(C.baseName+' added: choose below what to copy from it.');}
-function removeDonor(i){CH.donors.splice(i,1);CH.addItems=(CH.addItems||[]).filter(a=>a.donor!==i).map(a=>({...a,donor:a.donor>i?a.donor-1:a.donor}));renderItems();loadItemProps(CH);const fix=(v)=>v==i?-1:v>i?v-1:v;CH.copy.anim=fix(CH.copy.anim);CH.copy.sounds=fix(CH.copy.sounds);
+function removeDonor(i){CH.donors.splice(i,1);for(const q of parts.slice())if(q.added){if(q.added.donor==i)parts.splice(parts.indexOf(q),1);else if(q.added.donor>i)q.added.donor--;}renderParts();CH.addItems=(CH.addItems||[]).filter(a=>a.donor!==i).map(a=>({...a,donor:a.donor>i?a.donor-1:a.donor}));renderItems();loadItemProps(CH);const fix=(v)=>v==i?-1:v>i?v-1:v;CH.copy.anim=fix(CH.copy.anim);CH.copy.sounds=fix(CH.copy.sounds);
   for(const k of Object.keys(CH.copy.items)){const c=CH.copy.items[k];if(!c)continue;if(c[0]==i)CH.copy.items[k]=null;else if(c[0]>i)c[0]--;}renderCopy();}
 function selectRow(label,opts,value,onchange){const l=document.createElement('label');l.textContent=label;const s=document.createElement('select');
   for(const [v,t,dis] of opts){const o=document.createElement('option');o.value=v;o.textContent=t;if(dis)o.disabled=true;s.append(o);}
@@ -732,7 +747,12 @@ function renderCopy(){const box=$('copyRows'),chips=$('donorChips');box.textCont
   for(const it of CH.items){const c=CH.copy.items[it.path];const opts=[['',base+': '+itemLabel(it)]];
     D.forEach((d,i)=>d.items.forEach(u=>opts.push([i+'|'+u.path,d.name+': '+itemLabel(u)])));
     selectRow('Item: '+cleanName(it.name),opts,c?c[0]+'|'+c[1]:'',(v)=>{if(!v){CH.copy.items[it.path]=null;loadItemProps(CH);return;}const j=v.indexOf('|');CH.copy.items[it.path]=[+v.slice(0,j),v.slice(j+1)];loadItemProps(CH);});}
+  // attachments the donors have and the character hasn't (hats, capes, hair, satchels…)
+  {const opts=[['','Choose an attachment…']];D.forEach((d,i)=>{for(const r of donorAttachments(i))opts.push([i+'|'+r.entity,d.name+': '+r.entity+' ('+baseFile(r.model.path).toLowerCase()+')']);});
+    if(C_SCENE())opts.splice(1);
+    selectRow('Add attachment',opts.length>1?opts:[['',C_SCENE()?'Not for characters placed in a scene':'Nothing new to add',true]],'',(v)=>{if(!v)return;const j=v.indexOf('|');addAttachment(+v.slice(0,j),v.slice(j+1));});}
   issueKey='';renderIssues();}
+const C_SCENE=()=>!!(CH&&CH.C.root!=null);
 // ---------- items: each item's model and the shot it fires, pointed at other game files
 // CH.itemEdits[item path] = {model:{path,id}, shot:{path,id}}
 const gamePaths=(re)=>[...new Set([...GAME.entries.values()].map(e=>e.path).filter(p=>re.test(p)))].sort();
@@ -1134,8 +1154,9 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       const stem=[TEX_FOLDER[sid],P,TEX_PART[sid],KIND_TAG[k]].filter(Boolean).join('_');
       const t=await texFor(s.maps[k],TEX_FOLDER[sid],stem,ref);if(t!==undefined)(ch.tex=ch.tex||{})[field]=t;}
     if(ch.tint||ch.tex)plan.body[sid]=ch;}
-  for(const p of parts.filter(q=>q.entity)){const pc={entity:p.entity};const s=p.surface;
-    if(!p.visible){pc.enabled=false;plan.parts.push(pc);continue;}
+  // a part's edits as an apply plan entry (own parts now; parts added from other characters after their graft)
+  const partPlan=async(p)=>{const pc={entity:p.entity};const s=p.surface;
+    if(!p.visible){pc.enabled=false;return pc;}
     const folder=(p.newModel?p.newModel.path:p.origModel).split('/').slice(-2,-1)[0]||'additionalmodel';
     const same=parts.filter(q=>q.entity&&((q.newModel?q.newModel.path:q.origModel).split('/').slice(-2,-1)[0]||'additionalmodel')==folder);
     const tag=same.length>1?String(same.indexOf(p)+1):'';
@@ -1155,7 +1176,8 @@ async function exportMod(){if(!CH)return;const C=CH.C;
         const t=await texFor(s.maps[k],folder,[folder,P,tag,KIND_TAG[k]].filter(Boolean).join('_'),ref);if(t!==undefined)(pc.tex=pc.tex||{})[field]=t;}}
     if(!pc.mats&&(s.color.toLowerCase()!=(p.origColor||'').toLowerCase()||p.newModel))pc.tint=linOf(s.color);
     if(p.rigid&&p.origPlace&&['x','y','z'].some(a=>Math.abs(p.place[a]-p.origPlace[a])>1e-5))pc.place=[p.place.x,p.place.y,p.place.z];
-    plan.parts.push(pc);}
+    return pc;};
+  for(const p of parts.filter(q=>q.entity&&!q.added))plan.parts.push(await partPlan(p));
   say('Writing the prefab…');await tick();
   plan.nodeNames=await modelNodeNames(plan,files);
   const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root,inPlace:inScene});
@@ -1169,6 +1191,16 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       catch(e){say('Could not add '+key+' of '+d.name+"'s "+cleanName(ut.name)+': '+e.message,true);}}
     if(ex.hide.length){const C2=PF.readCharacter(pre.data);
       for(const path of ex.hide){const o=C2.O.find(x=>x.class=='nttRenderTTExportObject'&&x.path==path);if(o&&pre.data[o.o+17]<=1)pre.data[o.o+17]=0;}}}
+  // attachments added from other characters: grafted whole, then their part edits written in a second pass
+  const addedParts=parts.filter(q=>q.added&&q.visible&&CH.donors[q.added.donor]);
+  if(addedParts.length&&!inScene){const plan2={internalName:PF.readCharacter(pre.data).baseName,keepId:true,body:{},parts:[],donors:[]};
+    for(const p of addedParts){const d=CH.donors[p.added.donor];
+      try{const g=PF.graft(pre.data,d.bytes,p.added.key,{merge:true});pre.data=g.data;for(const l of g.log)say(l);if(g.unlisted&&g.unlisted.length)console.warn('not in the load list of '+d.name,g.unlisted);
+        plan2.parts.push(await partPlan(p));}
+      catch(e){say('Could not add '+p.added.key+' of '+d.name+': '+e.message,true);}}
+    // the look chosen (ghost, hologram) reaches the added attachments too
+    if(charLook!='regular'){const lw2=PF.lookWrites(PF.readCharacter(pre.data),charLook);Object.assign(plan2,{handleSwaps:lw2.handleSwaps,floats:lw2.floats,flags:lw2.flags,strings:lw2.strings});for(const t of lw2.textures)texList.push(t);}
+    if(plan2.parts.length){const sp=pre.selfPath;const r2=PF.apply(pre.data,plan2,{textures:texList});pre.data=r2.data;pre.selfPath=sp;}}
   const dir=pre.selfPath.slice(0,pre.selfPath.lastIndexOf('/')+1).toUpperCase();
   const prefabRel=inScene?pre.selfPath.toUpperCase():dir+pname.toUpperCase()+'.PREFAB_BAKED';files.unshift([prefabRel,pre.data]);
   if(!replace)resources.unshift(prefabRel);

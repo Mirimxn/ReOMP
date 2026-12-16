@@ -420,6 +420,7 @@ const GHOST_BODY=[null,'HEAD_FRONT_DX11','HEAD_BACK_DX11','BODY_FRONT_DX11','BOD
 function ghostMatName(model,id){const m=(model||'').toLowerCase();
   if(/super_minifig/.test(m))return GHOST_BODY[id]||null;
   if(/super_face/.test(m))return id==15?'Lip_MAT':null;
+  if(/facetex/.test(m))return null;   // a printed head keeps its own material, so its face stays (Hair_MAT has no print)
   if(/\.gsc$/.test(m))return 'Hair_MAT';   // rigid parts: hair, hats, helmets
   if(/cape|skirt|cloth|robe|tabard/.test(m))return 'Cape_MAT';
   return 'SkinnedHair_MAT';}
