@@ -88,11 +88,11 @@ class Dec{constructor(d,S){this.d=d;this.S=S||Schema(d);this.NT=this.S.types.len
     if(tn=='ClassObject'||tn=='ClassObjectRef'){if(r.u8()==0)return;const ci=r.u32();this.mobj(r,ci,depth+1);return;}
     if(f.type==23){r.u32();const h=r.u8();if(h){r.p+=16;const n=r.u32();r.p+=n;}return;}
     throw new Error('type '+f.type+' '+tn+' in '+f.name);}
-  mobj(r,ci,depth=0){const o=r.p;const sz=r.u32();const nm=r.str();if(nm!='MOBJ')throw new Error('expected MOBJ');const end=o+sz;
+  mobj(r,ci,depth=0){const o=r.p;if(this.trace)this.trace.push(['{','mobj',o]);const sz=r.u32();const nm=r.str();if(nm!='MOBJ')throw new Error('expected MOBJ');const end=o+sz;
     try{r.u32();for(const f of this.flat(ci)){this.field(r,f,depth);if(r.p>end)throw new Error('overran in field '+f.name);}
       if(r.p!=end)throw new Error('consumed '+(r.p-o)+' of '+sz);}
     catch(e){this.bad++;if(!this.why)this.why=this.S.classes[ci].name+': '+e.message;}
-    r.p=end;}
+    r.p=end;if(this.trace)this.trace.push(['}','mobj',o]);}
   traceOf(x){this.trace=[];this.bad=0;this.mobj(new R(this.d,x.o),dv(this.d).getUint32(x.o-4,true));const t=this.trace;this.trace=null;return t;}}
 
 // ---------- header dependency list (deps.py)
@@ -677,26 +677,35 @@ function mergeClasses(d,ud,names){const S=Schema(d),U=Schema(ud);
 function linkTable(d,tail){const v=dv(d);const vals=[];for(let q=tail;q+4<=d.length;q+=4)vals.push(v.getInt32(q,true));return vals;}
 // link fields per object: each traced link belongs to the innermost object holding its place
 function linkCounts(C,objs){const counts=new Map();let bad=false;
-  for(const x of objs){const T=C.D.traceOf(x);if(C.D.bad)bad=true;const kids=objs.filter(y=>y!==x&&y.o>x.o&&y.end<=x.end);
-    let n=0;for(const [nm,k,p] of T)if(k=='link'&&!kids.some(y=>y.o<p&&p<=y.end))n++;counts.set(x,n);}
+  // the decoder marks where each object's fields begin and end: a link belongs to the object being read
+  for(const x of objs){const T=C.D.traceOf(x);if(C.D.bad)bad=true;let depth=0,n=0;
+    for(const [nm,k] of T){if(k=='mobj'){depth+=nm=='{'?1:-1;continue;}if(k=='link'&&depth==1)n++;}counts.set(x,n);}
   return {counts,bad};}
 // where an entity's links start in the table: its transform links to itself first (Rex's HAT transform, #12, has 12)
 function selfAnchor(C,vals,e){const t=C.O.find(x=>x.class=='apiTransformComponent'&&x.o>e.o&&x.end<=e.end&&x.path==(e.path?e.path+'/':'')+e.entity);
   if(!t)return null;const hits=[];vals.forEach((v,q)=>{if(v===t.i)hits.push(q);});return hits.length?{t,hits}:null;}
 // the table place of object k's first link, from the nearest transform before or after it that links to itself, counting
 // the links of the objects in between (which must all be readable); null when there is none
-function streamPos(C,vals,k){const isT=(x)=>x.class=='apiTransformComponent';
-  for(let j=k;j>=Math.max(1,k-400);j--){const T=C.O[j];if(!isT(T))continue;const hits=[];vals.forEach((v,q)=>{if(v===T.i)hits.push(q);});if(!hits.length)continue;
-    const mid=C.O.slice(j,k);const {counts,bad}=linkCounts(C,mid);if(bad)break;const n=mid.reduce((a,x)=>a+counts.get(x),0);return hits[0]+n;}
-  for(let j=k;j<Math.min(C.O.length,k+400);j++){const T=C.O[j];if(!isT(T))continue;const hits=[];vals.forEach((v,q)=>{if(v===T.i)hits.push(q);});if(!hits.length)continue;
-    const mid=C.O.slice(k,j);const {counts,bad}=linkCounts(C,mid);if(bad)return null;const n=mid.reduce((a,x)=>a+counts.get(x),0);const q=hits.find(h=>h-n>=0);return q==null?null:q-n;}
+function streamPos(C,vals,k){const isT=(x)=>x.class=='apiTransformComponent';const hitsOf=(i)=>{const h=[];vals.forEach((v,q)=>{if(v===i)h.push(q);});return h;};
+  // after it first (an entity's own transform comes right after it), then before it
+  for(let j=k;j<Math.min(C.O.length,k+400);j++){const T=C.O[j];if(!isT(T))continue;const hits=hitsOf(T.i);if(!hits.length)continue;
+    const mid=C.O.slice(k,j);const {counts,bad}=linkCounts(C,mid);if(bad)break;const n=mid.reduce((a,x)=>a+counts.get(x),0);const q=hits.find(h=>h-n>=0);if(q!=null)return q-n;break;}
+  for(let j=k-1;j>=Math.max(1,k-400);j--){const T=C.O[j];if(!isT(T))continue;const hits=hitsOf(T.i);if(!hits.length)continue;
+    const mid=C.O.slice(j,k);const {counts,bad}=linkCounts(C,mid);if(bad)return null;const n=mid.reduce((a,x)=>a+counts.get(x),0);return hits[0]+n;}
   return null;}
 // the donor part's run of table entries: {start, vals (donor numbers)}
 function donorLinks(U,e,sub){const {tail}=objtable(U.d,U.S);const vals=linkTable(U.d,tail);
   const {counts,bad}=linkCounts(U,sub);if(bad)throw new Error("its components can't all be read, so their links can't be copied");
   const len=sub.reduce((a,x)=>a+counts.get(x),0);const own=counts.get(e)||0;
-  const st=streamPos(U,vals,e.i);if(st==null||st+len>vals.length)throw new Error('its links could not be found');
-  return {start:st,vals:vals.slice(st,st+len),len};}
+  // its run starts with its transform's own number (Rex's HAT: 12, CaribDiss' kama: 17) when it has one
+  const ownT=U.O.find(x=>x.class=='apiTransformComponent'&&x.o>e.o&&x.end<=e.end&&x.path==(e.path?e.path+'/':'')+e.entity);
+  let st=ownT?vals.indexOf(ownT.i):-1;if(st<0)st=streamPos(U,vals,e.i);
+  if(st==null||st<0||st+len>vals.length)throw new Error('its links could not be found');
+  // where the next part's links start, when it has a transform of its own, is surer than the counted length
+  let n=len;const next=U.O[e.i+sub.length];
+  if(next&&next.class=='apiEntity'){const t=U.O.find(x=>x.class=='apiTransformComponent'&&x.o>next.o&&x.end<=next.end&&x.path==(next.path?next.path+'/':'')+next.entity);
+    if(t){const q=vals.indexOf(t.i,st+1);if(q>st&&q<st+len*2+8)n=q-st;}}
+  return {start:st,vals:vals.slice(st,st+n),len:n};}
 // a donor object number in the base: inside the copied part by its place, outside by path, entity and class
 function linkMapper(C,U,e,sub,newFirst){const key=(x)=>x.path+'|'+x.entity+'|'+x.class;const occ=(O,x)=>{let n=0;for(const y of O){if(y===x)return n;if(key(y)===key(x))n++;}return n;};
   const base=new Map();for(const x of C.O){const k=key(x);if(!base.has(k))base.set(k,[]);base.get(k).push(x);}
