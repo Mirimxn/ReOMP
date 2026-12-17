@@ -25,7 +25,7 @@ public static partial class V1
         {
             try
             {
-                var row = rows[index];
+                var row = rows[(uint)index];
                 var prefab = ((Collectables.GraphVal.NativeHandle)row.Values[1].ValueNativeData.SelfNativeDataRawPtr).Val2.ResourcePath1;
 
                 if (string.IsNullOrEmpty(prefab))
