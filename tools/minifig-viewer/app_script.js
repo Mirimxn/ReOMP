@@ -69,10 +69,21 @@ function initGL(){
   gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.frontFace(gl.CW);   // the mirrored view turns the winding round
   gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);}
 try{if(gl)initGL();else say('This browser cannot show 3D: WebGL is turned off or unavailable.',true);}catch(e){say('3D setup failed: '+e.message,true);}
-function normals(pos,idx){const n=new Float32Array(pos.length);for(let i=0;i<idx.length;i+=3){const a=idx[i]*3,b=idx[i+1]*3,c=idx[i+2]*3;
-  const ux=pos[b]-pos[a],uy=pos[b+1]-pos[a+1],uz=pos[b+2]-pos[a+2],vx=pos[c]-pos[a],vy=pos[c+1]-pos[a+1],vz=pos[c+2]-pos[a+2];
-  const x=uy*vz-uz*vy,y=uz*vx-ux*vz,z=ux*vy-uy*vx;for(const k of [a,b,c]){n[k]+=x;n[k+1]+=y;n[k+2]+=z;}}
-  for(let i=0;i<n.length;i+=3){const l=Math.hypot(n[i],n[i+1],n[i+2])||1;n[i]/=l;n[i+1]/=l;n[i+2]/=l;}return n;}
+// vertex normals from the faces; corners split for their UVs (a mesh unwrapped face by face, as Blender's smart UV
+// project leaves it) are smoothed across by position, within 60 degrees, as the normals stored in the model are
+function normals(pos,idx){const nv=pos.length/3,n=new Float32Array(pos.length),nf=idx.length/3,fn=new Float32Array(nf*3);
+  for(let f=0;f<nf;f++){const a=idx[f*3]*3,b=idx[f*3+1]*3,c=idx[f*3+2]*3;
+    const ux=pos[b]-pos[a],uy=pos[b+1]-pos[a+1],uz=pos[b+2]-pos[a+2],vx=pos[c]-pos[a],vy=pos[c+1]-pos[a+1],vz=pos[c+2]-pos[a+2];
+    fn[f*3]=uy*vz-uz*vy;fn[f*3+1]=uz*vx-ux*vz;fn[f*3+2]=ux*vy-uy*vx;}
+  const key=(v)=>Math.round(pos[v*3]*1e4)+','+Math.round(pos[v*3+1]*1e4)+','+Math.round(pos[v*3+2]*1e4);
+  const at=new Map(),own=Array.from({length:nv},()=>[]);
+  for(let f=0;f<nf;f++)for(let j=0;j<3;j++){const v=idx[f*3+j];own[v].push(f);const k=key(v);let l=at.get(k);if(!l)at.set(k,l=[]);l.push(f);}
+  const unit=(f)=>{const x=fn[f*3],y=fn[f*3+1],z=fn[f*3+2],l=Math.hypot(x,y,z)||1;return [x/l,y/l,z/l];};
+  for(let v=0;v<nv;v++){if(!own[v].length)continue;let ox=0,oy=0,oz=0;for(const f of own[v]){ox+=fn[f*3];oy+=fn[f*3+1];oz+=fn[f*3+2];}
+    const ol=Math.hypot(ox,oy,oz)||1;ox/=ol;oy/=ol;oz/=ol;let x=0,y=0,z=0;
+    for(const f of new Set(at.get(key(v)))){const u=unit(f);if(u[0]*ox+u[1]*oy+u[2]*oz<0.5&&!own[v].includes(f))continue;x+=fn[f*3];y+=fn[f*3+1];z+=fn[f*3+2];}
+    const l=Math.hypot(x,y,z)||1;n[v*3]=x/l;n[v*3+1]=y/l;n[v*3+2]=z/l;}
+  return n;}
 function tangents(pos,nrm,uv,idx){const nv=pos.length/3,t=new Float32Array(nv*3),b=new Float32Array(nv*3),out=new Float32Array(nv*4);
   for(let i=0;i<idx.length;i+=3){const ia=idx[i],ib=idx[i+1],ic=idx[i+2];
     const e1=[pos[ib*3]-pos[ia*3],pos[ib*3+1]-pos[ia*3+1],pos[ib*3+2]-pos[ia*3+2]],e2=[pos[ic*3]-pos[ia*3],pos[ic*3+1]-pos[ia*3+1],pos[ic*3+2]-pos[ia*3+2]];

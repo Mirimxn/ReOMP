@@ -120,6 +120,7 @@
       <div class="row">
         <label class="chk"><input type="checkbox" id="optT" checked> Apply object transforms</label>
         <label class="chk"><input type="checkbox" id="optFlip"> Flip V</label>
+        <label class="chk" title="Ignore the hard edges in the FBX and shade the whole mesh smooth (Blender exports every edge over its smooth-by-angle limit as hard)"><input type="checkbox" id="optSmooth"> Smooth shading</label>
       </div>
       <div class="row" style="margin-top:6px">
         <label class="chk">Scale <input type="number" id="optScale" step="any" placeholder="auto" style="width:90px"></label>
@@ -550,6 +551,18 @@ const Core = (() => {
       }
       const nrm2 = nrm.map(x => x ? xn(m, x) : null);
       const tris = det3(m) < 0 ? idx.map(([a, b, c]) => [a, c, b]) : idx;
+      // smooth: one normal per point from its faces, so the edges the FBX keeps hard (Blender's smooth-by-angle
+      // splits every edge over 30 degrees on export) shade round in game
+      if (opt.smooth) {
+        const key = (p) => p.map(x => Math.round(x * 1e5)).join(","), acc = new Map();
+        for (const [a, b, c] of tris) {
+          const pa = pos[a], pb = pos[b], pc = pos[c];
+          const e1 = [0, 1, 2].map(i => pb[i] - pa[i]), e2 = [0, 1, 2].map(i => pc[i] - pa[i]);
+          const fn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+          for (const v of [a, b, c]) { const k = key(pos[v]); const s0 = acc.get(k) || [0, 0, 0]; for (let i = 0; i < 3; i++) s0[i] += fn[i]; acc.set(k, s0); }
+        }
+        for (let v = 0; v < pos.length; v++) { const s0 = acc.get(key(pos[v])); if (!s0) continue; const l = Math.hypot(...s0); if (l) nrm2[v] = s0.map(x => x / l); }
+      }
       meshes.push({ name, pos, n: nrm2, uv: uvs, col: cols, tris, uvLayers: uvl.length, uvNames: uvl.map(l => l.name), colLayers: cl.length });
     }
     if (!meshes.length) throw new Error("No meshes found in this FBX.");
@@ -1270,7 +1283,7 @@ async function addFbx(file) {
     refresh(); if (!S.gsc) fit();
   } catch (e) { log("Could not read " + file.name + ": " + e.message, "e"); }
 }
-function fbxOpts() { const s = parseFloat($("optScale").value); return { transform: $("optT").checked, flipV: $("optFlip").checked, scale: isFinite(s) ? s : null }; }
+function fbxOpts() { const s = parseFloat($("optScale").value); return { transform: $("optT").checked, flipV: $("optFlip").checked, smooth: $("optSmooth").checked, scale: isFinite(s) ? s : null }; }
 function rebuildMeshes(keepIds) {
   // re-run FBX conversion (options changed or new file); keep ids by (file,name,order)
   const old = new Map(S.meshes.map(m => [m.file + "\u0001" + m.name + "\u0001" + m.order, m.id]));
@@ -1428,7 +1441,7 @@ function resetApp() {
   for (const d of S.draw.values()) freeDrawable(d);
   S.draw.clear(); S.gsc = null; S.gscName = ""; S.gscBytes = null; S.vc.clear(); $("vcSec").hidden = true; S.fbx = []; S.meshes = [];
   S.assign.clear(); S.finished.clear(); S.hidden.clear(); S.sel.clear(); S.focus = null; S.uvMap = [0, 1, 2];
-  $("optT").checked = true; $("optFlip").checked = false; $("optScale").value = "";
+  $("optT").checked = true; $("optFlip").checked = false; $("optSmooth").checked = false; $("optScale").value = "";
   cam.yaw = 0.7; cam.pitch = 0.35; cam.dist = 5; cam.target = [0, 0, 0];
   S.mode = 0; S.src = "new"; S.wire = false; $("wire").classList.remove("on");
   document.querySelectorAll("#modes button").forEach(x => x.classList.toggle("on", x.dataset.m === "0"));
@@ -1444,7 +1457,7 @@ $("openGsc").onclick = () => $("gscIn").click();
 $("openFbx").onclick = () => $("fbxIn").click();
 $("gscIn").onchange = async e => { await openFiles([...e.target.files]); e.target.value = ""; };
 $("fbxIn").onchange = async e => { for (const f of e.target.files) await addFbx(f); e.target.value = ""; };
-for (const id of ["optT", "optFlip", "optScale"]) $(id).onchange = () => { rebuildMeshes(); refresh(); draw(); };
+for (const id of ["optT", "optFlip", "optSmooth", "optScale"]) $(id).onchange = () => { rebuildMeshes(); refresh(); draw(); };
 document.querySelectorAll("#modes button").forEach(b => b.onclick = () => { S.mode = +b.dataset.m; document.querySelectorAll("#modes button").forEach(x => x.classList.toggle("on", x === b)); draw(); });
 document.querySelectorAll("#srcs button").forEach(b => b.onclick = () => { S.src = b.dataset.s; document.querySelectorAll("#srcs button").forEach(x => x.classList.toggle("on", x === b)); draw(); });
 $("wire").onclick = () => { S.wire = !S.wire; $("wire").classList.toggle("on", S.wire); draw(); };
