@@ -254,12 +254,16 @@ function readCharacter(d,root){
     if(root!=null&&x.path!==root&&!x.path.startsWith(root+'/'))continue;const T=D.traceOf(x);if(D.bad)continue;const f=T.find(t=>t[0]=='Locator');if(!f)continue;
     const L=v.getUint32(f[2],true);locs.push({entity:x.path,pos:f[2],len:4+L,value:latin(d,f[2]+4,f[2]+4+Math.max(0,L-1)).replace(/\0+$/,'')});}
   const locatorNames=O.filter(x=>x.class=='apiEntity'&&x.path==(root!=null?root+'/Locators':'Locators')).map(x=>x.entity);
+  // the character's faction (Gameplay/OpponentInfo: Jedi, RebelAlliance, Empire, Seperatist…): who it fights and who
+  // fights it, as the factions file of the game says
+  let faction=null;{const x=O.find(o=>o.class=='OpponentInfo'&&(root!=null?o.path==root+'/Gameplay':o.path=='Gameplay'));
+    if(x){const T=D.traceOf(x);const f=!D.bad&&T.find(t=>t[0]=='Faction');if(f){const L=v.getUint32(f[2],true);faction={pos:f[2],len:4+L,value:latin(d,f[2]+4,f[2]+4+Math.max(0,L-1)).replace(/\0+$/,'')};}}}
   const n0=offsets.find(o=>o.joint=='Neck');const neck=n0?{entity:n0.entity,pos:n0.pos,y:n0.off[1]}:null;
   // roster link: "Characters" + 16-byte id + the row name
   let roster=null;for(const o of findAll(d,'Characters\0',hdrEnd)){if(v.getUint32(o-4,true)!==11)continue;const L=v.getUint32(o+27,true);
     if(L>1&&L<80){roster={pos:o,lenPos:o+27,name:latin(d,o+31,o+31+L-1)};break;}}
   const body=renders.find(r=>r.entity==''&&/super_(minifig|minifig_customiser|small)_dx11/i.test(r.model.path))||null;   // minifig-shaped bodies (standard, customiser, small); others (droids…) are shown as parts
-  return {d,S,O,D,olo,selfPath:sp,file,isScene,baseName,root:root??null,renders,roster,hdrEnd,neck,offsets,locs,locatorNames,
+  return {d,S,O,D,olo,selfPath:sp,file,isScene,baseName,root:root??null,renders,roster,hdrEnd,neck,offsets,locs,locatorNames,faction,
     body,attachments:renders.filter(r=>r!==body)};}
 // the apiEntity object of a full entity path ("Parent/Child")
 function entityOf(O,full){return O.find(y=>y.class=='apiEntity'&&(y.path?y.path+'/':'')+y.entity==full);}

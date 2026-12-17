@@ -540,6 +540,13 @@ async function gameModelFor(p,row){openPicker(row.parentElement||row,/^(addition
   setPartModel(p,baseFile(path),model,b);if(p.newModel){p.newModel.orig=true;p.newModel.id=resIdOf(bytes);}renderParts();say(p.entityName+' now uses '+baseFile(path)+'.');});}
 // a game file's resource id: in its header, after the big-endian name length at 20 and the name
 const resIdOf=(b)=>{const n=(b[20]<<8)|b[21];return b.slice(22+n,22+n+16);};
+// the faction the character fights for (the game's factions file decides who is an enemy of whom)
+const AI_FACTIONS=['Jedi','Sith','RebelAlliance','Resistance','Empire','FirstOrder','Seperatist','Civilian','SpaceBaddyGroundCivilian'];
+function factionWrites(){const f=CH&&CH.C.faction;if(!f||!CH.faction||CH.faction===f.value)return [];return [{pos:f.pos,len:f.len,value:CH.faction}];}
+function renderFaction(){const box=$('factionRow');if(!box)return;box.textContent='';const f=CH&&CH.C.faction;box.hidden=!f;if(!f)return;
+  const lab=document.createElement('label');lab.textContent='Fights for';lab.htmlFor='factionSel';lab.title='Who this character fights for: characters of an enemy faction attack it and are attacked by it';
+  const sel=document.createElement('select');sel.id='factionSel';for(const n of new Set([f.value,...AI_FACTIONS])){const o=document.createElement('option');o.value=n;o.textContent=n+(n===f.value?' (own)':'');sel.append(o);}
+  sel.value=CH.faction||f.value;sel.onchange=()=>{CH.faction=sel.value;say(CH.C.baseName+' will fight for '+sel.value+'.');};box.append(lab,sel);}
 // ---------- parts
 const parts=[];let partSeq=0;
 function defaultPlacement(name,model){const n=name.toUpperCase();if(!model)return {y:0};
@@ -764,7 +771,7 @@ function loadCharacter(name,bytes){
     s.color=tintOf(C,C.body,ids)||slots[id].defColor;s.origColor=s.color;paintColor(s);}
   for(const r of C.attachments)partFromRender(C,r,index);
   const hb=PF.hiddenBody(C);CH.origBody=hb;
-  setHead(hb.head?'hidden':C.neck&&Math.abs(C.neck.y-HEAD_UP)<0.002?'up':'normal');CH.origHead=headMode;setArms(hb.arms);
+  setHead(hb.head?'hidden':C.neck&&Math.abs(C.neck.y-HEAD_UP)<0.002?'up':'normal');CH.origHead=headMode;setArms(hb.arms);renderFaction();
   // the prefab's positions already include the lifts (Luke Starkiller's hair at 0.3842 = 0.3742 + his 1 cm neck lift,
   // Rex's hat 3.3 mm up for the pauldron): keep what is in them, so only later changes move a part
   for(const p of parts)p.bakedLift=p.rigid&&Math.abs(p.place.y)>1e-6?partLift(p,headMode=='up'?HEAD_UP:0):0;   // skinned parts sit at 0 and carry no lift
@@ -1259,7 +1266,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   // the look chosen beside Back (regular, Force ghost, hologram) is exported too, when it isn't the character's own
   const lw=(!inScene&&CH.look&&charLook!=CH.look)?PF.lookWrites(C,charLook):{handleSwaps:[],floats:[],flags:[],textures:[],strings:[]};
   for(const t of lw.textures)texList.push(t);if(lw.flags.length||lw.handleSwaps.length)say('Exporting as '+(charLook=='ghost'?'a Force ghost':charLook=='hologram'?'a hologram':'the regular character')+'.');
-  const plan={internalName:pname,rosterRow:ownRow,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps,itemTex,lw.handleSwaps),floats:saberFloats().concat(itemTintWrites().floats,lw.floats),flags:itemTintWrites().flags.concat(lw.flags),hideNodes:itemHideNodes(),strings:lw.strings||[],hideBody:(headMode=='hidden'?['head']:[]).concat(armsHidden?['arms']:[]),showBody:(CH.origBody&&CH.origBody.head&&headMode!='hidden'?['head']:[]).concat(CH.origBody&&CH.origBody.arms&&!armsHidden?['arms']:[])};
+  const plan={internalName:pname,rosterRow:ownRow,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps,itemTex,lw.handleSwaps),floats:saberFloats().concat(itemTintWrites().floats,lw.floats),flags:itemTintWrites().flags.concat(lw.flags),hideNodes:itemHideNodes(),strings:(lw.strings||[]).concat(factionWrites()),hideBody:(headMode=='hidden'?['head']:[]).concat(armsHidden?['arms']:[]),showBody:(CH.origBody&&CH.origBody.head&&headMode!='hidden'?['head']:[]).concat(CH.origBody&&CH.origBody.arms&&!armsHidden?['arms']:[])};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
