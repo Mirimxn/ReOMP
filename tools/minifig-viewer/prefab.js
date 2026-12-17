@@ -242,12 +242,17 @@ function readCharacter(d,root){
     const T=D.traceOf(x);if(D.bad)continue;const j=T.find(t=>t[0]=='Joint'),of=T.find(t=>t[0]=='Offset');if(!j||!of)continue;
     const L=v.getUint32(j[2],true);const joint=latin(d,j[2]+4,j[2]+4+Math.max(0,L-1)).replace(/\0+$/,'');
     offsets.push({entity:x.path,joint,pos:of[2],off:[0,1,2].map(i=>v.getFloat32(of[2]+4*i,true))});}
+  // rigid attachments name the locator they sit on (Hat_Locator, Back_Locator…); the character's locators
+  const locs=[];for(const x of O){if(x.class!='AttachToLocatorComponent'||!x.path||/^(Items|Abilities|Locators|IngameAnimation)/.test(x.path))continue;
+    if(root!=null&&x.path!==root&&!x.path.startsWith(root+'/'))continue;const T=D.traceOf(x);if(D.bad)continue;const f=T.find(t=>t[0]=='Locator');if(!f)continue;
+    const L=v.getUint32(f[2],true);locs.push({entity:x.path,pos:f[2],len:4+L,value:latin(d,f[2]+4,f[2]+4+Math.max(0,L-1)).replace(/\0+$/,'')});}
+  const locatorNames=O.filter(x=>x.class=='apiEntity'&&x.path==(root!=null?root+'/Locators':'Locators')).map(x=>x.entity);
   const n0=offsets.find(o=>o.joint=='Neck');const neck=n0?{entity:n0.entity,pos:n0.pos,y:n0.off[1]}:null;
   // roster link: "Characters" + 16-byte id + the row name
   let roster=null;for(const o of findAll(d,'Characters\0',hdrEnd)){if(v.getUint32(o-4,true)!==11)continue;const L=v.getUint32(o+27,true);
     if(L>1&&L<80){roster={pos:o,lenPos:o+27,name:latin(d,o+31,o+31+L-1)};break;}}
   const body=renders.find(r=>r.entity==''&&/super_(minifig|minifig_customiser|small)_dx11/i.test(r.model.path))||null;   // minifig-shaped bodies (standard, customiser, small); others (droids…) are shown as parts
-  return {d,S,O,D,olo,selfPath:sp,file,isScene,baseName,root:root??null,renders,roster,hdrEnd,neck,offsets,
+  return {d,S,O,D,olo,selfPath:sp,file,isScene,baseName,root:root??null,renders,roster,hdrEnd,neck,offsets,locs,locatorNames,
     body,attachments:renders.filter(r=>r!==body)};}
 // the apiEntity object of a full entity path ("Parent/Child")
 function entityOf(O,full){return O.find(y=>y.class=='apiEntity'&&(y.path?y.path+'/':'')+y.entity==full);}
@@ -477,6 +482,12 @@ function apply(d0,plan,ctx){
       if(ch.tint)setTint(ov,ch.tint);
       if(BT[slot]&&!BT[slot].includes(ov.id))continue;
       for(const [field,tex] of Object.entries(ch.tex||{})){const s=ov.slots[field];if(!s)continue;putHandle(s.pos,tex&&tex.path,tex&&tex.id);}}}}
+  // body parts hidden in game (a character without a head or arms): their materials see-through, the body drawn
+  // in the alpha stage so the see-through parts don't hide what is behind them
+  if(C.body&&plan.hideBody&&plan.hideBody.length){const BI=bodyIds(C);let n=0;
+    for(const slot of plan.hideBody)for(const ov of C.body.overrides.filter(o=>(BI[slot]||[]).includes(o.id)))if(ov.alphaEn!=null){d[ov.alphaEn]=1;v.setFloat32(ov.alpha,0,true);n++;}
+    const bf=lookFields(C).find(f=>f.obj===C.body.obj);if(bf&&bf.force!=null)d[bf.force]=1;
+    log.push('hidden in game: '+plan.hideBody.join(', ')+' ('+n+' materials)');}
   // attachments
   const modelSwaps=[];
   for(const pc of plan.parts||[]){const r=C.renders.find(a=>a.key==pc.entity);if(!r){log.push('no '+pc.entity+' in '+C.file);continue;}
@@ -501,6 +512,13 @@ function apply(d0,plan,ctx){
       for(const [field,tex] of Object.entries(pc.tex||{})){const s=ov.slots[field];if(!s)continue;
         if(!tex&&!s.path)continue;putHandle(s.pos,tex&&tex.path,tex&&tex.id);}}
     if(pc.place&&r.transform){const p=r.transform.pos;pc.place.forEach((c,i)=>{const dl=c-r.transform.local[i];v.setFloat32(p+4*(8+i),c,true);v.setFloat32(p+4*(20+i),r.transform.world[i]+dl,true);});}}
+  // joint lifts (AttachmentOffsetComponent: the joint and its offset) and the locator of rigid attachments
+  for(const pc of plan.parts||[]){if(pc.enabled===false)continue;
+    for(const l of pc.lifts||[]){const o=C.offsets.find(x=>x.entity==pc.entity&&x.pos==l.pos)||C.offsets.filter(x=>x.entity==pc.entity)[l.index||0];if(!o)continue;
+      v.setFloat32(o.pos+4,l.y,true);
+      if(l.joint&&l.joint!==o.joint){const jT=C.D.traceOf(C.O.find(x=>x.class=='AttachmentOffsetComponent'&&x.path==pc.entity&&x.o<o.pos&&o.pos<x.end));const j=jT&&jT.find(t=>t[0]=='Joint');
+        if(j){const L=v.getUint32(j[2],true);const b=enc(l.joint+'\0');edits.push([j[2],4+L,cat([u32le(b.length),b])]);}}}
+    if(pc.locator){const lc=C.locs.find(x=>x.entity==pc.entity);if(lc&&lc.value!==pc.locator){const b=enc(pc.locator+'\0');edits.push([lc.pos,lc.len,cat([u32le(b.length),b])]);}}}
   if(plan.neckLift!=null&&C.neck)v.setFloat32(C.neck.pos+4,plan.neckLift,true);
   // plain float writes (a saber's colours), at their place in the original file
   for(const f of plan.floats||[])f.values.forEach((x,i)=>v.setFloat32(f.pos+4*i,x,true));
@@ -731,12 +749,17 @@ function graft(d0,ud,key,opt){opt=opt||{};let C=readCharacter(d0);const U=readCh
   let merged=[];if(g.why&&g.sub&&opt.merge){const m=mergeClasses(d0,ud,[...new Set(g.sub.map(x=>x.ci))]);d0=m.data;merged=m.added;C=readCharacter(d0);g=graftable(C,U,key,from);}
   if(g.why)throw new Error(g.why);
   const done=(r)=>{if(merged.length)r.log.unshift('added '+merged.length+' component classes from '+U.baseName+': '+merged.join(', '));return r;};
-  if(C.O.some(x=>x.class=='apiEntity'&&x.entity==key&&(opt.parent?x.path==opt.parent:!x.path))&&!opt.allowSameName)throw new Error(C.baseName+' already has '+key);
+  if(opt.rename&&opt.rename.length!==key.length)throw new Error('a new name must be as long as '+key);
+  if(C.O.some(x=>x.class=='apiEntity'&&x.entity==(opt.rename||key)&&(opt.parent?x.path==opt.parent:!x.path))&&!opt.allowSameName)throw new Error(C.baseName+' already has '+(opt.rename||key));
   if(opt.parent)return done(graftUnder(C,U,d0,ud,key,g,opt.parent));
   const {e,sub,map}=g;const v=dv(d0);
   // the block: class prefix + object, with class numbers remapped and fresh GUIDs on the entity and its components
   const s0=e.o-5;const blk=ud.slice(s0,e.end);const bv=dv(blk);
-  for(const x of sub){bv.setUint32(x.o-4-s0,map.get(x.ci),true);if(U.D.isComp(x.ci))blk.set(rand16(),x.o+18-s0);}
+  for(const x of sub){bv.setUint32(x.o-4-s0,map.get(x.ci),true);if(U.D.isComp(x.ci)||(opt.rename&&x.class=='apiEntity'))blk.set(rand16(),x.o+18-s0);}
+  // a copy of a part the character already has (an attachment added from a model) takes a new name of the same length
+  if(opt.rename){const want=cat([u32le(key.length+1),enc(key+'\0')]);let at=-1;
+    for(let i=0;i+want.length<=Math.min(blk.length,(sub[1]?sub[1].o:e.end)-s0);i++){let ok=true;for(let j=0;j<want.length;j++)if(blk[i+j]!==want[j]){ok=false;break;}if(ok){at=i;break;}}
+    if(at<0)throw new Error('the name of '+key+' could not be found');blk.set(enc(opt.rename),at+4);}
   // where: the root's last child, so every object keeps its number and every link entry its place; the part's link
   // entries go at the end of the table, renumbered
   const root=C.O[0];const kids=C.O.filter(x=>x.i>0&&!C.O.some(y=>y.i>0&&y!==x&&y.o<x.o&&x.end<=y.end));
@@ -756,7 +779,7 @@ function graft(d0,ud,key,opt){opt=opt||{};let C=readCharacter(d0);const U=readCh
   const entries=[];const unlisted=[];
   for(const p of paths)for(const q of [p,p.replace(/_dx11\./,'_nxg.')]){if(known.has(q))continue;known.add(q);const r=recs.get(q);if(r)r.forEach(x=>entries.push([q,x]));else if(q==p)unlisted.push(p);}
   const out=entries.length?addDependencies(d,entries):d;
-  return done({data:out,log:['grafted '+key+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes, '+run.length+' links) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')+(M.missing.size?' (links to '+[...M.missing].join(', ')+' left empty: '+C.baseName+' has none)':'')],paths:[...paths],unlisted});}
+  return done({data:out,log:['grafted '+key+(opt.rename?' as '+opt.rename:'')+' from '+U.baseName+' ('+sub.length+' objects, '+n+' bytes, '+run.length+' links) into '+C.baseName+(entries.length?', '+entries.length+' load-list records':'')+(M.missing.size?' (links to '+[...M.missing].join(', ')+' left empty: '+C.baseName+' has none)':'')],paths:[...paths],unlisted});}
 
 function graftUnder(C,U,d0,ud,key,g,parent){const {e,sub,map}=g;const v=dv(d0);
   const pp=parent.split('/'),pe=pp.pop(),ppath=pp.join('/');   // a nested parent is found by its own path

@@ -171,12 +171,14 @@ kbd{font-family:var(--mono);font-size:11px;background:var(--chip);border:1px sol
     <section id="bodySec">
       <h2>Body · colours and textures</h2>
       <div class="rows" id="bodyRows"></div>
-      <div class="headrow"><span id="headLbl">Head</span><div class="seg" role="group" aria-labelledby="headLbl" id="headSeg"><button data-h="up" aria-pressed="false">Up</button><button data-h="normal" aria-pressed="true">Normal</button><button data-h="hidden" aria-pressed="false">Hidden</button></div></div>
+      <div class="headrow"><span id="headLbl">Head</span><div class="seg" role="group" aria-labelledby="headLbl" id="headSeg"><button data-h="up" aria-pressed="false">Up</button><button data-h="normal" aria-pressed="true">Normal</button><button data-h="hidden" aria-pressed="false" title="Hidden here and in game: the body's head and the face are left out">Hidden</button></div></div>
       <p class="hint" id="headNote" style="margin-top:4px"></p>
+      <div class="headrow" style="margin-top:8px"><span id="armsLbl">Arms</span><div class="seg" role="group" aria-labelledby="armsLbl" id="armsSeg"><button data-a="shown" aria-pressed="true">Shown</button><button data-a="hidden" aria-pressed="false">Hidden</button></div></div>
       <div class="checks" style="margin-top:8px"><label><input type="checkbox" id="swapLR"> Swap left and right textures</label></div>
     </section>
     <section id="partsSec">
       <h2>Parts · meshes</h2>
+      <div id="addAttRow" style="margin-bottom:8px"><button class="icon" id="addAttBtn" title="Search the game's attachment models (hats, capes, skirts, pauldrons…) and add one as a new part, keeping the ones the character has">Add attachment from the game…</button></div>
       <div class="rows" id="partList" style="gap:8px"></div>
       <p class="hint" id="noParts" hidden>No parts loaded. Add a helmet (<kbd>.gsc</kbd>) or a skinned attachment (<kbd>.ghg</kbd>).</p>
     </section>

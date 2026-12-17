@@ -155,7 +155,7 @@ function drawFrame(){if(!gl||!prog)return;
     const mm=M.model(figRot,0,(onHead?dy:0)+liftAt(SLOT_LEVEL[m.slot]||0),0),mvp=M.mul(vp,mm);
     if(m.follows){const c=hexRGB(slots[m.follows].surface.color);drawMesh(m.g,mvp,mm,eye,null,[c[0],c[1],c[2],1]);}
     else drawMesh(m.g,mvp,mm,eye,slots[slotFor(m.slot)].surface);}
-  for(const p of parts){if(!p.visible)continue;const mp=partMatrix(p,dy),mvp=M.mul(vp,mp);p.meshes.forEach((g,i)=>{const m=p.pieceMat&&p.pieceMat[i];if(m==='hide'||!pieceShown(p,i))return;drawMesh(g,mvp,mp,eye,m?m.surface:p.surface);});}
+  for(const p of parts){if(!p.visible||(headMode=='hidden'&&isFacePart(p)))continue;const mp=partMatrix(p,dy),mvp=M.mul(vp,mp);p.meshes.forEach((g,i)=>{const m=p.pieceMat&&p.pieceMat[i];if(m==='hide'||!pieceShown(p,i))return;drawMesh(g,mvp,mp,eye,m?m.surface:p.surface);});}
   if(showItems())for(const pr of props){const mp=propMatrix(pr),mvp=M.mul(vp,mp);
     if(pr.saber){const c=CH&&saberRGB(pr.saber);if(c)drawMesh(pr.meshes[0],mvp,mp,eye,null,[c[0],c[1],c[2],1]);continue;}
     pr.meshes.forEach((g,i)=>{const m=pr.pieceMat&&pr.pieceMat[i];if(m==='hide'||!pieceShown(pr,i))return;drawMesh(g,mvp,mp,eye,m?m.surface:pr.surface);});}}
@@ -227,7 +227,7 @@ function pickAt(cx,cy){if(!gl||!lastView)return null;const {vp,dy,w,h}=lastView;
     gl.bindBuffer(gl.ARRAY_BUFFER,g.p);gl.vertexAttribPointer(pickLoc,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.i);gl.drawElements(gl.TRIANGLES,g.count,gl.UNSIGNED_SHORT,0);};
   if(showBody())for(const m of bodyMeshes){const onHead=m.slot=='head'||m.slot=='neck';if(onHead&&headMode=='hidden')continue;if(CH&&CH.hidden.has(m.follows||m.slot))continue;
     draw(m.g,M.model(figRot,0,(onHead?dy:0)+liftAt(SLOT_LEVEL[m.slot]||0),0),slots[m.follows||slotFor(m.slot)]);}
-  for(const p of parts){if(!p.visible)continue;const mp=partMatrix(p,dy);p.meshes.forEach((g,i)=>{if(pieceShown(p,i))draw(g,mp,p);});}
+  for(const p of parts){if(!p.visible||(headMode=='hidden'&&isFacePart(p)))continue;const mp=partMatrix(p,dy);p.meshes.forEach((g,i)=>{if(pieceShown(p,i))draw(g,mp,p);});}
   const r=canvas.getBoundingClientRect();const x=Math.round((cx-r.left)*w/r.width),y=Math.round(h-(cy-r.top)*h/r.height);const px=new Uint8Array(4);gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(prog);gl.enable(gl.BLEND);gl.disableVertexAttribArray(pickLoc);
   return px[3]?hits[px[0]+(px[1]<<8)]||null:null;}
@@ -277,11 +277,16 @@ function imgFromURL(url){return new Promise((res,rej)=>{const i=new Image();i.on
 const HEAD_UP=0.01;let headMode='normal';
 const followsHead=(p)=>(p.fit?HEAD_BONES.test(p.fit.bone):false)||/^(hat|hair|facetex|head|helmet)/i.test(p.entityName||p.name)||/\/(hat|hair|facetex)\//i.test(p.newModel?p.newModel.path:(p.origModel||''));
 function setHead(m){headMode=m;for(const b of document.querySelectorAll('#headSeg button'))b.setAttribute('aria-pressed',b.dataset.h==m);
-  let note='';if(CH){if(m=='hidden')note='Hidden only here: the exported character keeps its head.';else if(!CH.C.neck&&m=='up')note=CH.C.baseName+' has no neck lift to change, so it exports at normal height.';
+  let note='';if(CH){if(m=='hidden')note='Exported without a head: the body\'s head is see-through and the face is left out (hats and hair stay unless you untick them).';else if(!CH.C.neck&&m=='up')note=CH.C.baseName+' has no neck lift to change, so it exports at normal height.';
     else if(CH.C.neck)note='Exported with the head '+(m=='up'?'raised by 1 cm':'at normal height')+' ('+CH.C.neck.entity+' sets the neck lift).';}
   else if(m=='up')note='Up is the height of characters whose neck joint is lifted by 1 cm.';
   $('headNote').textContent=note;}
 for(const b of document.querySelectorAll('#headSeg button'))b.onclick=()=>setHead(b.dataset.h);
+// arms (and hands) left out, here and in game
+let armsHidden=false;
+function setArms(h){armsHidden=h;for(const b of document.querySelectorAll('#armsSeg button'))b.setAttribute('aria-pressed',(b.dataset.a=='hidden')==h);if(CH)CH.hidden=hiddenSlots();}
+for(const b of document.querySelectorAll('#armsSeg button'))b.onclick=()=>setArms(b.dataset.a=='hidden');
+const isFacePart=(p)=>/super_face|facetex/i.test((p.newModel&&p.newModel.path)||p.origModel||p.name||'');
 // ---------- body
 const b64=(s)=>{const bin=atob(s);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u.buffer;};
 // the torso's print layer (colour picture, decal normal and BRDF) is on UV 1; the base normal and BRDF (normal_0, specular_0) on UV 2
@@ -387,11 +392,16 @@ function levelOfPart(p){if(p.fit){const l=levelOfBone(p.fit.bone);if(l>0||!p.mod
     return cy-(hb?hb.world[13]:0)>0.03?4:l;}if(followsHead(p))return 6;const y=p.place.y;return y>0.27?5:y>0.12?4:0;}
 // the joint lifts of visible attachments that reach this level
 // a 1 cm neck lift is the head height switch (dy) and is not counted again; a smaller one (Anakin's cape, 5 mm) is
-function liftAt(level){if(!CH)return 0;let y=0;for(const o of CH.C.offsets){if(CH.C.neck&&o.pos===CH.C.neck.pos&&Math.abs(CH.C.neck.y-HEAD_UP)<0.002)continue;const owner=parts.find(q=>q.entityName==o.entity);if(owner&&!owner.visible)continue;
-  if(level>=levelOfBone(o.joint))y+=o.off[1];}return y;}
+function liftAt(level){if(!CH)return 0;let y=0;
+  for(const o of CH.C.offsets){if(CH.C.neck&&o.pos===CH.C.neck.pos&&Math.abs(CH.C.neck.y-HEAD_UP)<0.002)continue;const owner=parts.find(q=>q.entityName==o.entity&&!q.added);if(owner)continue;
+    if(level>=levelOfBone(o.joint))y+=o.off[1];}
+  // the lifts of the parts, as edited (added parts included)
+  for(const q of parts){if(!q.visible||!q.lifts)continue;for(const l of q.lifts){if(!q.added&&CH.C.neck&&q.entityName==CH.C.neck.entity&&l.origJoint=='Neck'&&Math.abs(l.origY-HEAD_UP)<0.002&&l.y===l.origY)continue;
+    if(level>=levelOfBone(l.joint))y+=l.y;}}
+  return y;}
 const HEAD_BONES=/^(head|neck|neckdriven|hat|hair|glasses)$/i;
 // parts that replace pieces of the body: a custom head (face models with their own head) or whole arms
-function hiddenSlots(){const h=new Set();for(const p of parts){if(!p.visible||!p.model||!p.model.bones)continue;const names=p.model.bones.map(b=>b.name);
+function hiddenSlots(){const h=new Set();if(armsHidden)['arm_l','arm_r','hand_l','hand_r'].forEach(x=>h.add(x));for(const p of parts){if(!p.visible||!p.model||!p.model.bones)continue;const names=p.model.bones.map(b=>b.name);
     if(names.some(n=>/^(head|neck)_match$/i.test(n))&&!/super_face|facetex/i.test(p.origModel||p.name))h.add('head');
     for(const [bone,slots] of [['LeftArm',['arm_l']],['RightArm',['arm_r']]])if(p.fit&&p.fit.own==bone)slots.forEach(x=>h.add(x));}
   return h;}
@@ -466,6 +476,10 @@ function partFromRender(C,r,index,extra){const skinned=/\.ghg$/i.test(r.model.pa
     p.surface.refs=refsOf(C,r);index(p.surface.refs);p.surface.tinted=!!tintOf(C,r);
     p.ovs=r.overrides.filter(o=>o.id>=1).map(o=>({id:o.id,refs:refsOf(C,r,[o.id]),tint:(o.tintEn!=null&&C.d[o.tintEn]===1)?hexOf(o.colour):null}));
     for(const o of p.ovs)index(o.refs);
+    // the joint lifts it carries (AttachmentOffsetComponent: Anakin's cape lifts the neck 5 mm) and the locator it sits on
+    const full=r.full??r.entity;
+    p.lifts=(C.offsets||[]).filter(o=>o.entity==full).map(o=>({joint:o.joint,y:o.off[1],origJoint:o.joint,origY:o.off[1]}));
+    const lc=(C.locs||[]).find(l=>l.entity==full);p.locator=lc?lc.value:null;p.origLocator=p.locator;
   if(extra)Object.assign(p,extra);return p;}
 const indexRefs=(refs)=>{for(const r of Object.values(refs||{}))CH.refIndex.set(keyOf(r.path),r);};
 // attachments added from another character (Copy from other characters → Add attachment): the donor's whole top-level
@@ -478,6 +492,41 @@ function addAttachment(i,key){const d=CH.donors[i];const r=d&&d.C.attachments.fi
   catch(e){say('Cannot add '+key+': '+e.message,true);return;}
   const p=partFromRender(d.C,r,indexRefs,{added:{donor:i,key},entityName:key+' (from '+d.name+')'});p.visible=true;p.origEnabled=true;
   renderParts();say(key+' from '+d.name+' will be added to '+CH.C.baseName+'.');if(GAME.entries.size)setTimeout(autoLoadCharacter,0);}
+// attachments added from a model of the game: the game needs a whole entity for it, so one of the same kind is copied
+// from a character that has one (the character itself, the characters added for copying, or a few game characters
+// with each kind: Rex's helmet and pauldron, Anakin's hair and cape, Carib Diss' kama) and its model is swapped
+const TEMPLATE_PREFABS=['additionalcontent/cp_clonewars/chars/minifig/captainrex/captainrex.prefab_baked','chars/minifig/anakin/anakin_jediknight.prefab_baked','chars/minifig/caribdiss/caribdiss.prefab_baked'];
+const TPL_CACHE=new Map();
+async function templateSources(){const out=[];if(CH)out.push({C:CH.C,bytes:CH.bytes,name:CH.C.baseName});for(const d of (CH&&CH.donors)||[])out.push({C:d.C,bytes:d.bytes,name:d.name});
+  for(const path of TEMPLATE_PREFABS){if(!TPL_CACHE.has(path)){let v=null;try{const e=findGame(path);if(e){const b=await readGame(e);v={C:PF.readCharacter(b),bytes:b,name:PF.readCharacter(b).baseName};}}catch(err){}TPL_CACHE.set(path,v);}
+    const v=TPL_CACHE.get(path);if(v)out.push(v);}
+  return out;}
+const folderOf=(path)=>(path||'').toLowerCase().split('/').slice(-2,-1)[0]||'';
+async function findTemplate(modelPath){const skinned=/\.ghg$/i.test(modelPath),folder=folderOf(modelPath);let best=null;
+  for(const src of await templateSources())for(const r of src.C.attachments){if(!r.entity||r.entity.includes('/')||!r.model||/super_face|facetex/i.test(r.model.path))continue;
+    if(/\.ghg$/i.test(r.model.path)!==skinned)continue;const sc=(folderOf(r.model.path)==folder?2:0)+(src.C===(CH&&CH.C)?0.5:0);
+    if(!best||sc>best.sc)best={src,r,sc};}
+  return best;}
+// a new name as long as the template's, so its file layout doesn't change (HAT_CaptainRex -> HAT_CaptainR_2)
+function freshName(key){const used=new Set([...((CH&&CH.C.O)||[]).filter(x=>x.class=='apiEntity'&&!x.path).map(x=>x.entity),...parts.map(q=>q.entity)]);
+  if(!used.has(key))return key;for(let n=2;n<100;n++){const t=String(n);const k=key.slice(0,key.length-t.length-1)+'_'+t;if(!used.has(k))return k;}return null;}
+async function addModelAttachment(path,replace){if(!CH)return say('Open a character first.',true);if(CH.C.root!=null)return say('Attachments can\'t be added to characters placed in a scene.',true);
+  const e=findGame(path);if(!e)return say(path+' is not in the game files.',true);
+  const bytes=await readGame(e);const model=parseModel(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length));if(!model.pieces.length)return say(baseFile(path)+' has no visible mesh.',true);
+  const t=await findTemplate(path);if(!t)return say('No character to copy a '+(/\.ghg$/i.test(path)?'skinned':'rigid')+' attachment from: add one that has one under Copy from other characters.',true);
+  try{const g=PF.graftable(CH.C,t.src.C,t.r.entity,null);if(g.differ&&g.differ.includes('TypeList'))throw new Error('its file has other basic types');}catch(err){return say('Cannot use '+t.r.entity+' of '+t.src.name+': '+err.message,true);}
+  const name=freshName(t.r.entity);if(!name)return say('No free name for another '+t.r.entity+'.',true);
+  const p=partFromRender(t.src.C,t.r,indexRefs,{added:{bytes:t.src.bytes,name:t.src.name,key:t.r.entity,rename:name!==t.r.entity?name:null},entity:name,entityName:name+' (new)'});
+  p.visible=true;p.origEnabled=true;setPartModel(p,baseFile(path),model,bytes);if(p.newModel){p.newModel.orig=true;p.newModel.id=resIdOf(bytes);}
+  if(replace){p.surface.color=replace.surface.color;if(replace.rigid&&p.rigid)p.place={...replace.place};replace.visible=false;}
+  renderParts();select(p);say(baseFile(path)+' added as '+name+' (an entity copied from '+t.src.name+"'s "+t.r.entity+')'+(replace?', in place of '+replace.entityName:'')+'.');}
+$('addAttBtn').onclick=()=>openPicker($('addAttRow'),/^(additionalcontent\/[^/]+\/)?chars\/super_character\/(?!items\/|super_minifig|super_small|super_face|material_remap).*\.(gsc|ghg)$/i,'Search attachments, for example kama',async(p)=>{await addModelAttachment(p,null);});
+async function gameModelFor(p,row){openPicker(row.parentElement||row,/^(additionalcontent\/[^/]+\/)?chars\/super_character\/(?!items\/|super_minifig|super_small|material_remap).*\.(gsc|ghg)$/i,'Search models, for example pauldron',async(path)=>{
+  if(p.slotKind&&/\.ghg$/i.test(path)!==p.slotKind.skinned)return addModelAttachment(path,p);
+  const e=findGame(path);if(!e)return;const b=await readGame(e);const model=parseModel(b.buffer.slice(b.byteOffset,b.byteOffset+b.length));if(!model.pieces.length)return say(baseFile(path)+' has no visible mesh.',true);
+  setPartModel(p,baseFile(path),model,b);if(p.newModel){p.newModel.orig=true;p.newModel.id=resIdOf(bytes);}renderParts();say(p.entityName+' now uses '+baseFile(path)+'.');});}
+// a game file's resource id: in its header, after the big-endian name length at 20 and the name
+const resIdOf=(b)=>{const n=(b[20]<<8)|b[21];return b.slice(22+n,22+n+16);};
 // ---------- parts
 const parts=[];let partSeq=0;
 function defaultPlacement(name,model){const n=name.toUpperCase();if(!model)return {y:0};
@@ -536,13 +585,13 @@ function renderParts(){if(CH)CH.hidden=hiddenSlots();const box=$('partList');box
     col.oninput=()=>{p.surface.color=col.value;paintColor(p.surface);};
     if(p.ownBody){vis.disabled=true;head.append(vis,nm,col,pipette(col));}
     else if(p.added){vis.setAttribute('aria-label','Include '+p.entityName+' in the character');vis.title='Added from another character: untick to leave it out';
-      head.append(vis,nm,col,pipette(col),btn('Model…','icon',()=>{pending={replace:p};$('fileInput').click();},'Replace the model of '+p.entityName),btn('Remove','icon',()=>{parts.splice(parts.indexOf(p),1);if(target&&target.ref===p)target=null;renderParts();renderCopy();},'Leave '+p.entityName+' out'));}
+      head.append(vis,nm,col,pipette(col),btn('Model…','icon',()=>{pending={replace:p};$('fileInput').click();},'Replace the model of '+p.entityName),btn('Game model…','icon',()=>gameModelFor(p,head),'Replace the model of '+p.entityName+' with one from the game: a skinned one for a rigid slot (or the other way) comes in as a new attachment in its place'),btn('Remove','icon',()=>{parts.splice(parts.indexOf(p),1);if(target&&target.ref===p)target=null;renderParts();renderCopy();},'Leave '+p.entityName+' out'));}
     else if(p.entity){vis.setAttribute('aria-label','Include '+p.entityName+' in the character');vis.title='Part of the character: untick to leave it out of the exported character';
-      head.append(vis,nm,col,pipette(col),btn('Model…','icon',()=>{pending={replace:p};$('fileInput').click();},'Replace the model of '+p.entityName));}
+      head.append(vis,nm,col,pipette(col),btn('Model…','icon',()=>{pending={replace:p};$('fileInput').click();},'Replace the model of '+p.entityName),btn('Game model…','icon',()=>gameModelFor(p,head),'Replace the model of '+p.entityName+' with one from the game: a skinned one for a rigid slot (or the other way) comes in as a new attachment in its place'));}
     else head.append(vis,nm,col,pipette(col),btn('Remove','icon',()=>{parts.splice(parts.indexOf(p),1);if(target&&target.ref===p)target=null;renderParts();}));
     el.append(head);
     if(CH)el.append(partSlotLine(p));
-    if(expanded.has(key)){if(p.entity&&p.newModel)el.append(specialEditor(p));
+    if(expanded.has(key)){if(p.entity&&p.newModel)el.append(specialEditor(p));if(p.entity&&!p.ownBody)el.append(attachEditor(p));
       if(p.mats){const h=document.createElement('p');h.className='hint sub2';h.textContent=p.mats.length+' materials: each has its own colour and textures.';el.append(h);
         for(const m of p.mats){const mk=key+'_m'+(m.id??m.label);const row=document.createElement('div');row.className='part-head';row.style.paddingLeft='14px';
           const c=document.createElement('input');c.type='color';c.value=m.surface.color;c.setAttribute('aria-label','Colour of '+m.label);c.oninput=()=>{m.surface.color=c.value;paintColor(m.surface);};
@@ -583,7 +632,10 @@ async function handleFiles(files,forced){let placed=0;const skipped=[];const bef
     if(/\.(pc_shaders|nxg_textures)$/i.test(n)){extraFiles.set(n.toLowerCase(),{name:n,data:new Uint8Array(await f.arrayBuffer())});placed++;continue;}
     if(/\.(gsc|ghg)$/i.test(n)){const buf=await f.arrayBuffer();const model=parseModel(buf);if(!model.pieces.length)throw new Error('no visible mesh in this model');
       const bytes=new Uint8Array(buf);
-      if(forced&&forced.replace){const no=fits(forced.replace,model,n);if(no){skipped.push(no);continue;}setPartModel(forced.replace,n,model,bytes);renderParts();placed++;continue;}
+      if(forced&&forced.replace){const no=fits(forced.replace,model,n);
+        // a skinned model for a rigid slot or the other way: a new attachment of that kind takes the old one's place
+        if(no&&forced.replace.slotKind&&!forced.replace.ownBody&&/\.ghg$/i.test(n)!==forced.replace.slotKind.skinned&&f.game){await addModelAttachment(f.game.path,forced.replace);placed++;continue;}
+        if(no){skipped.push(no+(f.game?'':' (pick it from the game files to add it as a new attachment instead)'));continue;}setPartModel(forced.replace,n,model,bytes);renderParts();placed++;continue;}
       if(CH&&CH.bodyModelPath&&keyOf(CH.bodyModelPath)==keyOf(n)){CH.bodyModel=model;bodyMeshes=customBody(model);
         for(const q of parts)if(q.model){q.fit=boneFit(q.model);if(q.fit)q.place={x:0,y:0,z:0};}placed++;continue;}
       const own=CH&&parts.find(p=>p.entity&&keyOf(p.origModel)==keyOf(n));
@@ -740,6 +792,21 @@ function partSlotLine(p){const l=document.createElement('div');l.className='hint
     q.surface.color=p.surface.color;paintColor(q.surface);q.visible=true;
     parts.splice(parts.indexOf(p),1);renderParts();say(p.name+' now fills '+q.entity+'.');};
   l.append(sel);return l;}
+// a part's joint lifts and locator: raise the head or the torso for a neck, torso or hip piece; move a rigid part to another locator
+const LIFT_JOINTS=['Hips','SpineBase','Spine','Spine1','Spine2','Neck','Head'];
+function attachEditor(p){const w=document.createElement('div');w.className='part-grid';
+  (p.lifts||[]).forEach((l,k)=>{const lab=document.createElement('label');lab.textContent='Lifts';lab.title='Moves a joint of the body, and everything above it, up by this much (the game uses this for necks and torso pieces)';
+    const box=document.createElement('div');box.style.cssText='display:flex;gap:6px;align-items:center';
+    const sel=document.createElement('select');for(const j of new Set([...LIFT_JOINTS,l.joint])){const o=document.createElement('option');o.value=j;o.textContent=j;sel.append(o);}sel.value=l.joint;
+    const num=document.createElement('input');num.type='number';num.step='0.5';num.className='txt';num.style.width='6em';num.value=(l.y*1000).toFixed(1);
+    const unit=document.createElement('span');unit.className='hint';unit.textContent='mm';
+    sel.onchange=()=>{l.joint=sel.value;};num.oninput=()=>{const x=parseFloat(num.value);if(isFinite(x))l.y=x/1000;};
+    box.append(sel,num,unit);w.append(lab,box);});
+  if(p.rigid&&p.locator){const lab=document.createElement('label');lab.textContent='Locator';lab.title='Where the game hangs this part (shown at its own place here)';
+    const sel=document.createElement('select');const names=new Set([p.locator,...((CH&&CH.C.locatorNames)||[])]);for(const n of names){const o=document.createElement('option');o.value=n;o.textContent=n.replace(/_Locator.*$/,'').replace(/_/g,' ');sel.append(o);}
+    sel.value=p.locator;sel.onchange=()=>{p.locator=sel.value;};w.append(lab,sel);}
+  if(!(p.lifts&&p.lifts.length)&&!(p.rigid&&p.locator)){const h=document.createElement('p');h.className='hint';h.textContent='This part lifts no joint. To raise the head or torso for it, add a part that does (a cape or pauldron) or keep this one with another that does.';w.append(h);}
+  return w;}
 function specialEditor(p){const w=document.createElement('div');w.className='part-grid';
   const l=document.createElement('label');l.textContent='Part name';l.htmlFor='sp_'+p.id;
   const i=document.createElement('input');i.id='sp_'+p.id;i.value=p.special||'';i.setAttribute('list','spl_'+p.id);i.className='txt';
@@ -1032,7 +1099,7 @@ function gameIssues(){if(!CH)return [];const out=[];const C=CH.C;const all=[...(
     for(const [k,lab] of MAPS){const m=s.maps[k];if(m.img&&m.uv!==m.uvDef)out.push(lab+' on '+n+' uses '+(m.uv?'UV 2':'UV 1')+' here: the game uses the model\'s own UV.');
       if(m.img&&m.flip&&!m.src)out.push('Flip on '+n+' '+lab.toLowerCase()+' changes this view only (it is a game texture).');}}
   if(C.body){const ids=new Set(C.body.overrides.map(o=>o.id));for(const [id,label] of SLOT_INFO){const s=slots[id].surface;if((s.maps.color.src||s.color!=s.origColor)&&!(PF.bodyIds(C)[id]||[]).some(i=>ids.has(i)))out.push(C.baseName+' has no material for '+label.toLowerCase()+', so its changes there won\'t show.');}}
-  if(headMode=='hidden')out.push('The hidden head is only hidden here.');
+
   if(!C.neck&&headMode=='up')out.push(C.baseName+' has no neck lift, so the head stays at normal height.');
   if($('swapLR').checked)out.push('Swapping left and right textures changes this view only.');
   out.push(...copyIssues());
@@ -1178,7 +1245,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   // the look chosen beside Back (regular, Force ghost, hologram) is exported too, when it isn't the character's own
   const lw=(!inScene&&CH.look&&charLook!=CH.look)?PF.lookWrites(C,charLook):{handleSwaps:[],floats:[],flags:[],textures:[],strings:[]};
   for(const t of lw.textures)texList.push(t);if(lw.flags.length||lw.handleSwaps.length)say('Exporting as '+(charLook=='ghost'?'a Force ghost':charLook=='hologram'?'a hologram':'the regular character')+'.');
-  const plan={internalName:pname,rosterRow:ownRow,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps,itemTex,lw.handleSwaps),floats:saberFloats().concat(itemTintWrites().floats,lw.floats),flags:itemTintWrites().flags.concat(lw.flags),hideNodes:itemHideNodes(),strings:lw.strings||[]};
+  const plan={internalName:pname,rosterRow:ownRow,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps,itemTex,lw.handleSwaps),floats:saberFloats().concat(itemTintWrites().floats,lw.floats),flags:itemTintWrites().flags.concat(lw.flags),hideNodes:itemHideNodes(),strings:lw.strings||[],hideBody:(headMode=='hidden'?['head']:[]).concat(armsHidden?['arm_l','arm_r','hand_l','hand_r']:[])};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
@@ -1188,11 +1255,13 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     if(ch.tint||ch.tex)plan.body[sid]=ch;}
   // a part's edits as an apply plan entry (own parts now; parts added from other characters after their graft)
   const partPlan=async(p)=>{const pc={entity:p.entity};const s=p.surface;
-    if(!p.visible){pc.enabled=false;return pc;}
+    if(!p.visible||(headMode=='hidden'&&isFacePart(p))){pc.enabled=false;return pc;}
+    if(p.lifts&&p.lifts.some(l=>l.y!==l.origY||l.joint!==l.origJoint))pc.lifts=p.lifts.map((l,index)=>({index,y:l.y,joint:l.joint}));
+    if(p.locator&&p.locator!==p.origLocator)pc.locator=p.locator;
     const folder=(p.newModel?p.newModel.path:p.origModel).split('/').slice(-2,-1)[0]||'additionalmodel';
     const same=parts.filter(q=>q.entity&&((q.newModel?q.newModel.path:q.origModel).split('/').slice(-2,-1)[0]||'additionalmodel')==folder);
     const tag=same.length>1?String(same.indexOf(p)+1):'';
-    if(p.newModel){pc.model={path:p.newModel.path};
+    if(p.newModel){pc.model={path:p.newModel.path,id:p.newModel.id};
       if(!p.newModel.orig||inScene){const pk=await packModel(p,P,tag,inScene?p.origModel:null);pc.model={path:pk.path,id:pk.id};files.push(...pk.files);resources.push(...pk.files.map(f=>f[0]));if(pk.missing.length)alone.push(p.newModel.name+' ('+pk.missing.join(', ')+')');}pc.special=p.special||'[All Specials]';pc.tex={};
       const cf=(s.refs&&s.refs.color)?s.refs.color.field:'diffuse_1';
       for(const k of EXPORT_MAPS){const m=s.maps[k];let t=await texFor(m,folder,[folder,P,tag,KIND_TAG[k]].filter(Boolean).join('_'),null);if(t===undefined)t=null;
@@ -1224,10 +1293,10 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     if(ex.hide.length){const C2=PF.readCharacter(pre.data);
       for(const path of ex.hide){const o=C2.O.find(x=>x.class=='nttRenderTTExportObject'&&x.path==path);if(o&&pre.data[o.o+17]<=1)pre.data[o.o+17]=0;}}}
   // attachments added from other characters: grafted whole, then their part edits written in a second pass
-  const addedParts=parts.filter(q=>q.added&&q.visible&&CH.donors[q.added.donor]);
+  const addedParts=parts.filter(q=>q.added&&q.visible&&(q.added.bytes||CH.donors[q.added.donor]));
   if(addedParts.length&&!inScene){const plan2={internalName:PF.readCharacter(pre.data).baseName,keepId:true,body:{},parts:[],donors:[]};
-    for(const p of addedParts){const d=CH.donors[p.added.donor];
-      try{const g=PF.graft(pre.data,d.bytes,p.added.key,{merge:true});pre.data=g.data;for(const l of g.log)say(l);if(g.unlisted&&g.unlisted.length)console.warn('not in the load list of '+d.name,g.unlisted);
+    for(const p of addedParts){const d=p.added.bytes?{bytes:p.added.bytes,name:p.added.name}:CH.donors[p.added.donor];
+      try{const g=PF.graft(pre.data,d.bytes,p.added.key,{merge:true,rename:p.added.rename||undefined});pre.data=g.data;for(const l of g.log)say(l);if(g.unlisted&&g.unlisted.length)console.warn('not in the load list of '+d.name,g.unlisted);
         plan2.parts.push(await partPlan(p));}
       catch(e){say('Could not add '+p.added.key+' of '+d.name+': '+e.message,true);}}
     // the look chosen (ghost, hologram) reaches the added attachments too
