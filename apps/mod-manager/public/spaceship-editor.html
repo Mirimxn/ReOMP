@@ -108,6 +108,9 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
 .prow .sw{display:flex;gap:2px}
 .prow .sw i{width:11px;height:11px;border-radius:3px;border:1px solid var(--chip-edge);display:block}
 #gameSearch{width:100%;border:1px solid var(--line);background:var(--field);border-radius:7px;padding:7px 9px}
+.modbox{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:8px}
+.modbox label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+.modbox input,.modbox select{border:1px solid var(--line);background:var(--field);border-radius:6px;padding:6px 8px;color:inherit;font:inherit;font-size:13px}
 .glist-row{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:6px 8px;font-family:var(--f-mono);font-size:12px;overflow-wrap:anywhere}
 .glist-row:hover{background:var(--bg)}
 .glist-row small{display:block;color:var(--muted);font-family:var(--f-body)}
@@ -152,7 +155,7 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
     <div class="panel-scroll">
       <div class="brand">
         <h1>Hangar</h1>
-        <p>Recolor the vertex paint baked into LEGO Star Wars: The Skywalker Saga models and save the file back.</p>
+        <p>Recolor the vertex paint baked into LEGO Star Wars: The Skywalker Saga models, then save the file or make it a mod: a replacement for the game's model or a new vehicle.</p>
       </div>
 
       <section id="gameSec" hidden>
@@ -210,6 +213,12 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
     <div class="savebar" id="saveBar" hidden>
       <button class="btn primary" id="saveBtn" type="button">Save GHG</button>
       <button class="btn" id="fbxBtn" type="button">Export shown parts as FBX (with colors)</button>
+      <div class="modbox" id="modBox" hidden>
+        <label>Save as a mod: <select id="modKind"><option value="replace">A replacement for this game model</option><option value="new">A new vehicle (a copy with these colors)</option></select></label>
+        <label id="vehRow" hidden>Vehicle name <input id="vehName" type="text" spellcheck="false" placeholder="for example Red Gunship"></label>
+        <label>Mod name <input id="modName" type="text" spellcheck="false" placeholder="hangar-vehicle"></label>
+        <button class="btn" id="modBtn" type="button">Make mod</button>
+      </div>
       <div class="msg" id="saveMsg" role="status"></div>
     </div>
   </aside>
@@ -1280,6 +1289,81 @@ applyTheme(); resize();
   };
   search.addEventListener('input', show); show();
 })();
+/* ---------- saving as a mod (inside the Mod Manager) ----------
+   A replacement registers the recolored file at the game model's path. A new vehicle copies the game's vehicle prefab
+   that uses this model, points it at a renamed copy of the model (with its shaders and textures renamed to match) and
+   adds it to the vehicle roster, like the Bacta Tank's new characters. New names keep the length of the old ones. */
+let PFL = null;   // the Bacta Tank's file tools (forge-lib.js), loaded in their own scope: some names clash with this page's
+async function pfLib(){ if (!PFL){ const src = await (await fetch('forge-lib.js')).text(); PFL = new Function(src + '\nreturn PF;')(); } return PFL; }
+const LOOSE_SRC = 4294967295;
+const slugMod = t => (t || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+const fitName = (name, len) => { let n = (name || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'vehicle'; if (n.length > len) n = n.slice(0, len); while (n.length < len) n += n.length + 1 < len ? '_x' : 'x'; return n.slice(0, len); };
+const reEsc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function modMsg(t, cls){ const m = $('#saveMsg'); m.className = 'msg' + (cls ? ' ' + cls : ''); m.textContent = t; }
+async function makeVehicleMod(){
+  const PF = await pfLib();
+  const {out, vertsChanged} = buildPatched();
+  const own = PF.selfPath(out), lowOwn = own.toLowerCase();
+  if (!/\.ghg$/i.test(own)) throw new Error('the file does not name its game path');
+  const kind = $('#modKind').value, files = [], actions = [], deps = new Set();
+  const archived = (await REOMP.gameFiles(new RegExp('^' + reEsc(lowOwn) + '$', 'i'))).some(e => e.source !== LOOSE_SRC);
+  // files the game's archives list are rerouted; any other file is added as a new resource
+  const reg = (path, data, asNew) => { files.push([path, data]);
+    if (!asNew && archived){ deps.add('asset-replacement'); actions.push({typeId: 'asset-replacement/register', payload: {path: path.toLowerCase(), srcPath: path}}); }
+    else { deps.add('v1'); actions.push({typeId: 'v1/register-custom-resource-action', payload: {path: path.toUpperCase(), srcPath: path}}); } };
+  let name = $('#modName').value, desc;
+  if (kind === 'replace'){
+    reg(own.toUpperCase(), out, false);
+    desc = 'Recolors ' + lowOwn + ' (made in Hangar).';
+    name = name || own.split('/').pop().replace(/_dx11\.ghg$/i, '') + '-colors';
+  } else {
+    const veh = $('#vehName').value.trim();
+    if (!veh) throw new Error('give the new vehicle a name');
+    const dir = lowOwn.replace(/[^/]*$/, ''), stem = PF.modelStem(out), odir = (PF.companionDir(out) || dir).toLowerCase().replace(/\/?$/, '/');
+    // the game's vehicle prefab that draws this model (the one named like it first)
+    const cands = (await REOMP.gameFiles(new RegExp('^' + reEsc(dir) + '[^/]*\\.prefab_baked$', 'i')))
+      .sort((a, b) => (b.path.includes('/' + stem + '.') ? 1 : 0) - (a.path.includes('/' + stem + '.') ? 1 : 0));
+    let tpl = null, C = null;
+    for (const e of cands){ const b = await REOMP.readGame(e); let c; try { c = PF.readCharacter(b); } catch (err){ continue; }
+      if (c.renders.some(r => r.model && (r.model.path || '').toLowerCase() === lowOwn)){ tpl = b; C = c; break; } }
+    if (!tpl) throw new Error('no vehicle prefab in ' + dir + ' uses this model, so there is nothing to copy');
+    const N = fitName(veh, stem.length), P = fitName(veh, C.baseName.length);
+    if (N === stem.toLowerCase() || P === C.baseName.toLowerCase()) throw new Error('choose a name different from the original');
+    const id = PF.rand16();
+    let g = PF.renameInHeader(out, stem, N);
+    const cdir = (PF.companionDir(g) || dir).replace(/\/?$/, '/');
+    const gp = (cdir + N + '_dx11.ghg').toUpperCase();
+    g = PF.retargetHeader(g, gp, id);
+    reg(gp, g, true);
+    for (const ext of ['pc_shaders', 'nxg_textures']){
+      const [ce] = await REOMP.gameFiles(new RegExp('^' + reEsc(odir + stem + '_dx11.' + ext) + '$', 'i'));
+      if (!ce) throw new Error('the game has no ' + odir + stem + '_dx11.' + ext);
+      const cp = (cdir + N + '_dx11.' + ext).toUpperCase();
+      reg(cp, PF.retargetHeader(PF.renameInHeader(await REOMP.readGame(ce), stem, N), cp), true);
+    }
+    const pre = PF.apply(tpl, {parts: [], internalName: P, pathSwaps: [{from: lowOwn, path: gp.toLowerCase(), id}]}, {textures: []});
+    reg(pre.selfPath.toUpperCase(), pre.data, true);
+    const row = 'Hangar_' + P;
+    actions.push({typeId: 'v1/register-custom-vehicle-action', payload: {id: row, name: veh, templateMatch: '/' + C.selfPath.split('/').pop().replace(/\.prefab_baked$/i, '.prefab').toLowerCase(),
+      prefabResourcePath: pre.selfPath.toLowerCase(), unlocked: true}});
+    desc = 'Adds ' + veh + ', a recolored ' + C.baseName + ' (made in Hangar).';
+    name = name || veh;
+  }
+  const mod = slugMod(name) || 'hangar-vehicle';
+  const manifest = {name: mod, version: '1.0.0', description: desc,
+    dependencies: [...deps].map(id => id === 'asset-replacement' ? {id, minVersion: '1.2.0'} : {id}), actions};
+  const zip = PF.zip([['mod.json', PF.enc(JSON.stringify(manifest, null, 1))], ...files].map(([n, d]) => [mod + '/' + n, d]));
+  const msg = await REOMP.addToLibrary(mod + '.zip', zip);
+  return msg + (vertsChanged ? '' : ' Nothing was painted, so the model keeps its colors.');
+}
+$('#modKind').addEventListener('change', () => { $('#vehRow').hidden = $('#modKind').value !== 'new'; });
+$('#modBtn').addEventListener('click', async () => {
+  const b = $('#modBtn'); b.disabled = true; modMsg('Making the mod…');
+  try { modMsg(await makeVehicleMod(), 'ok'); }
+  catch (e){ console.error(e); modMsg('Could not make the mod: ' + ((e && e.message) || e) + '.', 'err'); }
+  finally { b.disabled = false; }
+});
+if (window.REOMP) $('#modBox').hidden = false;
 window.REOMP_OPEN = files => { const f = files.find(x => /\.ghg$/i.test(x.name)) || files[0]; if (f) loadFile(f); };   // dropped on the Mod Manager's window
 window.__ghgpaint = {buildFBX, exportFbx, S, buildPatched, makeZip, setChip, selectPart, loadFile, crc32, topo, targetVertices, paintVertices, undoPaint, setMode, setTarget, setBrush, castRay, paintHit};
 </script>
