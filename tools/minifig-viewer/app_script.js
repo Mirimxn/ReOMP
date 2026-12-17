@@ -155,7 +155,7 @@ function drawFrame(){if(!gl||!prog)return;
     const mm=M.model(figRot,0,(onHead?dy:0)+liftAt(SLOT_LEVEL[m.slot]||0),0),mvp=M.mul(vp,mm);
     if(m.follows){const c=hexRGB(slots[m.follows].surface.color);drawMesh(m.g,mvp,mm,eye,null,[c[0],c[1],c[2],1]);}
     else drawMesh(m.g,mvp,mm,eye,slots[slotFor(m.slot)].surface);}
-  for(const p of parts){if(!p.visible||(headMode=='hidden'&&isFacePart(p)))continue;const mp=partMatrix(p,dy),mvp=M.mul(vp,mp);p.meshes.forEach((g,i)=>{const m=p.pieceMat&&p.pieceMat[i];if(m==='hide'||!pieceShown(p,i))return;drawMesh(g,mvp,mp,eye,m?m.surface:p.surface);});}
+  for(const p of parts){if(!p.visible||(faceOff()&&isFacePart(p)))continue;const mp=partMatrix(p,dy),mvp=M.mul(vp,mp);p.meshes.forEach((g,i)=>{const m=p.pieceMat&&p.pieceMat[i];if(m==='hide'||!pieceShown(p,i))return;drawMesh(g,mvp,mp,eye,m?m.surface:p.surface);});}
   if(showItems())for(const pr of props){const mp=propMatrix(pr),mvp=M.mul(vp,mp);
     if(pr.saber){const c=CH&&saberRGB(pr.saber);if(c)drawMesh(pr.meshes[0],mvp,mp,eye,null,[c[0],c[1],c[2],1]);continue;}
     pr.meshes.forEach((g,i)=>{const m=pr.pieceMat&&pr.pieceMat[i];if(m==='hide'||!pieceShown(pr,i))return;drawMesh(g,mvp,mp,eye,m?m.surface:pr.surface);});}}
@@ -227,7 +227,7 @@ function pickAt(cx,cy){if(!gl||!lastView)return null;const {vp,dy,w,h}=lastView;
     gl.bindBuffer(gl.ARRAY_BUFFER,g.p);gl.vertexAttribPointer(pickLoc,3,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.i);gl.drawElements(gl.TRIANGLES,g.count,gl.UNSIGNED_SHORT,0);};
   if(showBody())for(const m of bodyMeshes){const onHead=m.slot=='head'||m.slot=='neck';if(onHead&&headMode=='hidden')continue;if(CH&&CH.hidden.has(m.follows||m.slot))continue;
     draw(m.g,M.model(figRot,0,(onHead?dy:0)+liftAt(SLOT_LEVEL[m.slot]||0),0),slots[m.follows||slotFor(m.slot)]);}
-  for(const p of parts){if(!p.visible||(headMode=='hidden'&&isFacePart(p)))continue;const mp=partMatrix(p,dy);p.meshes.forEach((g,i)=>{if(pieceShown(p,i))draw(g,mp,p);});}
+  for(const p of parts){if(!p.visible||(faceOff()&&isFacePart(p)))continue;const mp=partMatrix(p,dy);p.meshes.forEach((g,i)=>{if(pieceShown(p,i))draw(g,mp,p);});}
   const r=canvas.getBoundingClientRect();const x=Math.round((cx-r.left)*w/r.width),y=Math.round(h-(cy-r.top)*h/r.height);const px=new Uint8Array(4);gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.useProgram(prog);gl.enable(gl.BLEND);gl.disableVertexAttribArray(pickLoc);
   return px[3]?hits[px[0]+(px[1]<<8)]||null:null;}
@@ -277,7 +277,7 @@ function imgFromURL(url){return new Promise((res,rej)=>{const i=new Image();i.on
 const HEAD_UP=0.01;let headMode='normal';
 const followsHead=(p)=>(p.fit?HEAD_BONES.test(p.fit.bone):false)||/^(hat|hair|facetex|head|helmet)/i.test(p.entityName||p.name)||/\/(hat|hair|facetex)\//i.test(p.newModel?p.newModel.path:(p.origModel||''));
 function setHead(m){headMode=m;for(const b of document.querySelectorAll('#headSeg button'))b.setAttribute('aria-pressed',b.dataset.h==m);
-  let note='';if(CH){if(m=='hidden')note='Exported without a head: the body\'s head is see-through and the face is left out (hats and hair stay unless you untick them).';else if(!CH.C.neck&&m=='up')note=CH.C.baseName+' has no neck lift to change, so it exports at normal height.';
+  let note='';if(CH){if(m=='hidden')note='Exported without the minifig head, as Plo Koon and Yoda (the body\'s head layers off) and without the face (hats and hair stay unless you untick them).';else if(!CH.C.neck&&m=='up')note=CH.C.baseName+' has no neck lift to change, so it exports at normal height.';
     else if(CH.C.neck)note='Exported with the head '+(m=='up'?'raised by 1 cm':'at normal height')+' ('+CH.C.neck.entity+' sets the neck lift).';}
   else if(m=='up')note='Up is the height of characters whose neck joint is lifted by 1 cm.';
   $('headNote').textContent=note;}
@@ -286,6 +286,8 @@ for(const b of document.querySelectorAll('#headSeg button'))b.onclick=()=>setHea
 let armsHidden=false;
 function setArms(h){armsHidden=h;for(const b of document.querySelectorAll('#armsSeg button'))b.setAttribute('aria-pressed',(b.dataset.a=='hidden')==h);if(CH)CH.hidden=hiddenSlots();}
 for(const b of document.querySelectorAll('#armsSeg button'))b.onclick=()=>setArms(b.dataset.a=='hidden');
+// the face goes with a head hidden here; a character that hides the minifig head already (Plo Koon, Yoda) keeps its own face model
+const faceOff=()=>headMode=='hidden'&&!(CH&&CH.origBody&&CH.origBody.head);
 const isFacePart=(p)=>/super_face|facetex/i.test((p.newModel&&p.newModel.path)||p.origModel||p.name||'');
 // ---------- body
 const b64=(s)=>{const bin=atob(s);const u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return u.buffer;};
@@ -750,7 +752,8 @@ function loadCharacter(name,bytes){
     s.refs=refsOf(C,C.body,BT[id]||ids);index(s.refs);
     s.color=tintOf(C,C.body,ids)||slots[id].defColor;s.origColor=s.color;paintColor(s);}
   for(const r of C.attachments)partFromRender(C,r,index);
-  setHead(C.neck&&Math.abs(C.neck.y-HEAD_UP)<0.002?'up':'normal');CH.origHead=headMode;
+  const hb=PF.hiddenBody(C);CH.origBody=hb;
+  setHead(hb.head?'hidden':C.neck&&Math.abs(C.neck.y-HEAD_UP)<0.002?'up':'normal');CH.origHead=headMode;setArms(hb.arms);
   // the prefab's positions already include the lifts (Luke Starkiller's hair at 0.3842 = 0.3742 + his 1 cm neck lift,
   // Rex's hat 3.3 mm up for the pauldron): keep what is in them, so only later changes move a part
   for(const p of parts)p.bakedLift=p.rigid&&Math.abs(p.place.y)>1e-6?partLift(p,headMode=='up'?HEAD_UP:0):0;   // skinned parts sit at 0 and carry no lift
@@ -1245,7 +1248,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   // the look chosen beside Back (regular, Force ghost, hologram) is exported too, when it isn't the character's own
   const lw=(!inScene&&CH.look&&charLook!=CH.look)?PF.lookWrites(C,charLook):{handleSwaps:[],floats:[],flags:[],textures:[],strings:[]};
   for(const t of lw.textures)texList.push(t);if(lw.flags.length||lw.handleSwaps.length)say('Exporting as '+(charLook=='ghost'?'a Force ghost':charLook=='hologram'?'a hologram':'the regular character')+'.');
-  const plan={internalName:pname,rosterRow:ownRow,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps,itemTex,lw.handleSwaps),floats:saberFloats().concat(itemTintWrites().floats,lw.floats),flags:itemTintWrites().flags.concat(lw.flags),hideNodes:itemHideNodes(),strings:lw.strings||[],hideBody:(headMode=='hidden'?['head']:[]).concat(armsHidden?['arm_l','arm_r','hand_l','hand_r']:[])};
+  const plan={internalName:pname,rosterRow:ownRow,rosterGuid,keepId:(replace&&!npc)||inScene,body:{},parts:[],donors:donorPlan(),handleSwaps:itemSwaps().concat(customSwaps,itemTex,lw.handleSwaps),floats:saberFloats().concat(itemTintWrites().floats,lw.floats),flags:itemTintWrites().flags.concat(lw.flags),hideNodes:itemHideNodes(),strings:lw.strings||[],hideBody:(headMode=='hidden'?['head']:[]).concat(armsHidden?['arms']:[]),showBody:(CH.origBody&&CH.origBody.head&&headMode!='hidden'?['head']:[]).concat(CH.origBody&&CH.origBody.arms&&!armsHidden?['arms']:[])};
   if(C.neck&&headMode!='hidden'&&headMode!=CH.origHead)plan.neckLift=headMode=='up'?HEAD_UP:0;
   for(const [sid] of SLOT_INFO){const s=slots[sid].surface,ch={};
     if(s.color.toLowerCase()!=(s.origColor||'').toLowerCase())ch.tint=linOf(s.color);
@@ -1255,7 +1258,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     if(ch.tint||ch.tex)plan.body[sid]=ch;}
   // a part's edits as an apply plan entry (own parts now; parts added from other characters after their graft)
   const partPlan=async(p)=>{const pc={entity:p.entity};const s=p.surface;
-    if(!p.visible||(headMode=='hidden'&&isFacePart(p))){pc.enabled=false;return pc;}
+    if(!p.visible||(faceOff()&&isFacePart(p))){pc.enabled=false;return pc;}
     if(p.lifts&&p.lifts.some(l=>l.y!==l.origY||l.joint!==l.origJoint))pc.lifts=p.lifts.map((l,index)=>({index,y:l.y,joint:l.joint}));
     if(p.locator&&p.locator!==p.origLocator)pc.locator=p.locator;
     const folder=(p.newModel?p.newModel.path:p.origModel).split('/').slice(-2,-1)[0]||'additionalmodel';

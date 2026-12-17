@@ -187,6 +187,9 @@ const SLOT_FIELDS=['diffuse_0','diffuse_1','normal_0','specular_0','normal_1','s
 // body material ids of the standard minifig (super_minifig_dx11.ghg)
 const BODY_TEX_IDS={head:[1]};   // the head print sits on material 1 only
 // material 7 colours both hands (8, like 2 for the head, is a spare slot every character leaves at the default skin tone)
+const BODY_LAYERS={head:[1,2],arms:[4,5,6]};
+// which of those a character hides now
+function hiddenBody(C){const L=(C.body&&C.body.layers)||[];const off=(id)=>{const l=L.find(x=>x.id===id);return l&&l.visible!=null&&C.d[l.visible]===0;};return {head:off(1),arms:off(4)&&off(5)&&off(6)};}
 const BODY_IDS={head:[1,2],body_front:[3],body_back:[4],arm_l:[5],arm_r:[6],hand_l:[7,8],hand_r:[7,8],leg_l:[9],leg_r:[10],hips:[11]};
 // two-coloured hands: material 7 carries a mask (dualhandcolour_alpha) that gives one hand material 8's colour; Anakin's
 // right hand is his dark glove (7 skin, 8 at 0.12). Without the mask both hands are 7 and 8 is an unused slot.
@@ -202,8 +205,12 @@ function lin(v){v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);}
 // entity names relative to it like in the character's own prefab; r.full keeps the scene's own path
 // a drawn model's settings: its model, special name, and per-material overrides (tint, textures), by field name
 function renderOf(d,D,x,extra){const v=dv(d);const T=D.traceOf(x);if(D.bad)return null;
-  const r=Object.assign({obj:x,model:null,special:null,overrides:[]},extra||{});let cur=null,inOv=false;
+  const r=Object.assign({obj:x,model:null,special:null,overrides:[],layers:[]},extra||{});let cur=null,inOv=false,inLay=false,lay=null;
   for(const [n,k,p] of T){
+      // the model's layers, each shown or not (Plo Koon and Yoda hide the minifig head, layers 1 and 2; Fode and Beed
+      // also the arms, 4 to 6)
+      if(n=='Layer State Overrides'){inLay=true;inOv=false;cur=null;continue;}
+      if(inLay){if(n=='ID'){lay={id:v.getUint16(p,true)};r.layers.push(lay);}else if(n=='Visible'&&lay)lay.visible=p;continue;}
       if(n=='Model Resource'&&r.model==null)r.model={pos:p,path:handlePath(d,p)};
       else if(n=='Special Name'&&r.special==null){const L=v.getUint32(p,true);r.special={pos:p,len:4+L,value:latin(d,p+4,p+4+Math.max(0,L-1))};}
       else if(n=='Material State Overrides')inOv=true;
@@ -482,12 +489,13 @@ function apply(d0,plan,ctx){
       if(ch.tint)setTint(ov,ch.tint);
       if(BT[slot]&&!BT[slot].includes(ov.id))continue;
       for(const [field,tex] of Object.entries(ch.tex||{})){const s=ov.slots[field];if(!s)continue;putHandle(s.pos,tex&&tex.path,tex&&tex.id);}}}}
-  // body parts hidden in game (a character without a head or arms): their materials see-through, the body drawn
-  // in the alpha stage so the see-through parts don't hide what is behind them
-  if(C.body&&plan.hideBody&&plan.hideBody.length){const BI=bodyIds(C);let n=0;
-    for(const slot of plan.hideBody)for(const ov of C.body.overrides.filter(o=>(BI[slot]||[]).includes(o.id)))if(ov.alphaEn!=null){d[ov.alphaEn]=1;v.setFloat32(ov.alpha,0,true);n++;}
-    const bf=lookFields(C).find(f=>f.obj===C.body.obj);if(bf&&bf.force!=null)d[bf.force]=1;
-    log.push('hidden in game: '+plan.hideBody.join(', ')+' ('+n+' materials)');}
+  // body parts hidden in game, as the game's own characters do: the body model's layers switched off (Plo Koon and
+  // Yoda: layers 1 and 2, the minifig head; Fode and Beed: also 4 to 6, the arms and hands)
+  if(C.body&&plan.hideBody&&plan.hideBody.length){const want=new Set();for(const h of plan.hideBody)for(const id of (BODY_LAYERS[h]||[]))want.add(id);let n=0;
+    for(const l of C.body.layers||[])if(want.has(l.id)&&l.visible!=null){d[l.visible]=0;n++;}
+    log.push('hidden in game: '+plan.hideBody.join(', ')+' ('+n+' layers)');}
+  // and shown again (a Plo Koon given a minifig head): layer 2 stays as the game's minifigs have it, off
+  if(C.body&&plan.showBody&&plan.showBody.length){for(const h of plan.showBody)for(const l of C.body.layers||[])if((BODY_LAYERS[h]||[]).includes(l.id)&&l.id!==2&&l.visible!=null)d[l.visible]=1;}
   // attachments
   const modelSwaps=[];
   for(const pc of plan.parts||[]){const r=C.renders.find(a=>a.key==pc.entity);if(!r){log.push('no '+pc.entity+' in '+C.file);continue;}
@@ -843,6 +851,6 @@ function objectNames(m){const seen=new Map();const isId=(c)=>(c>=48&&c<=57)||(c>
   return [...seen].filter(([,k])=>k.prefixed).sort((a,b)=>b[1].n-a[1].n||a[1].at-b[1].at).map(([s])=>s);}
 
 const unhex=(h)=>{const c=h.replace(/\s+/g,'');const o=new Uint8Array(c.length>>1);for(let i=0;i<o.length;i++)o[i]=parseInt(c.substr(2*i,2),16);return o;};
-return {lookOf,lookWrites,lookFields,itemRenderPairs,itemExtras,gscNodeNames,nodeNameAt,companionDir,bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
+return {hiddenBody,lookOf,lookWrites,lookFields,itemRenderPairs,itemExtras,gscNodeNames,nodeNameAt,companionDir,bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
 })();
 if(typeof module!='undefined')module.exports=PF;
