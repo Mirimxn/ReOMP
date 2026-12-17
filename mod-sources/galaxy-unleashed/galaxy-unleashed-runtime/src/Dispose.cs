@@ -47,6 +47,16 @@ public partial class GalaxyUnleashed : IDisposable
 
             _npcs.Clear();
 
+            foreach (var spawnVehicleTask in _spawnVehicleTasks.ToList())
+            {
+                spawnVehicleTask.Dispose();
+            }
+
+            foreach (var spawnedVehicle in _spawnedVehicles.ToList())
+            {
+                spawnedVehicle.Dispose();
+            }
+
             _battle.Dispose();
         }
 

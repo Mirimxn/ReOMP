@@ -14,11 +14,16 @@ import {
   NpcSpawnerConfig,
   NpcSpawnerState,
   QuickSpawnNpcsModeConfig,
+  VehicleInfo,
 } from "./runtime-shared-api";
 
 interface RuntimeApi {
   fetchCharactersInfo: (argsAsString: string) => Promise<string>;
   fetchNpcSpawnersState: (argsAsString: string) => Promise<string>;
+  fetchVehiclesInfo: (argsAsString: string) => Promise<string>;
+  spawnVehicle: (argsAsString: string) => Promise<void>;
+  fetchSpawnedVehiclesCount: (argsAsString: string) => Promise<string>;
+  removeSpawnedVehicles: (argsAsString: string) => Promise<void>;
   fetchClosestNpcSpawnerInPlayerEntityRangeId: (argsAsString: string) => Promise<string>;
   setIsNpcSpawnerEnabled: (argsAsString: string) => Promise<void>;
   setNpcSpawnerConfig: (argsAsString: string) => Promise<void>;
@@ -65,6 +70,62 @@ export function useCharactersInfo() {
     staleTime: Infinity,
     refetchInterval: false,
   }).data;
+}
+
+export const fetchVehiclesInfo = async (
+  args: {},
+) => {
+  return JSON.parse(
+    await getRuntimeApi().fetchVehiclesInfo(JSON.stringify(args)),
+  ) as VehicleInfo[];
+};
+
+export function useVehiclesInfo() {
+  return useSuspenseQuery({
+    queryKey: [`GalaxyUnleashed.VehiclesInfo`],
+    queryFn: fetchVehiclesInfo,
+    networkMode: `always`,
+    retry: true,
+    retryDelay: 100,
+    staleTime: 1000,
+    refetchInterval: 1000,
+    refetchIntervalInBackground: true,
+  }).data;
+}
+
+export async function spawnVehicle(
+  args: {
+    vehicleId: string;
+  },
+) {
+  await getRuntimeApi().spawnVehicle(JSON.stringify(args));
+}
+
+export const fetchSpawnedVehiclesCount = async (
+  args: {},
+) => {
+  return JSON.parse(
+    await getRuntimeApi().fetchSpawnedVehiclesCount(JSON.stringify(args)),
+  ) as number;
+};
+
+export function useSpawnedVehiclesCount() {
+  return useSuspenseQuery({
+    queryKey: [`GalaxyUnleashed.SpawnedVehiclesCount`],
+    queryFn: fetchSpawnedVehiclesCount,
+    networkMode: `always`,
+    retry: true,
+    retryDelay: 100,
+    staleTime: 250,
+    refetchInterval: 250,
+    refetchIntervalInBackground: true,
+  }).data;
+}
+
+export async function removeSpawnedVehicles(
+  args: {},
+) {
+  await getRuntimeApi().removeSpawnedVehicles(JSON.stringify(args));
 }
 
 export const fetchNpcSpawnersState = async (

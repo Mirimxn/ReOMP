@@ -24,6 +24,57 @@ public partial class GalaxyUnleashed
             return JsonConvert.SerializeObject(_instance!._charactersInfo, _jsonSerializerSettings);
         }
 
+        public string FetchVehiclesInfo(string argsAsJson)
+        {
+            if (_instance!._vehiclesInfo == null)
+            {
+                throw new System.InvalidOperationException();
+            }
+
+            return JsonConvert.SerializeObject(_instance!._vehiclesInfo, _jsonSerializerSettings);
+        }
+
+        struct SpawnVehicleArgs
+        {
+            public string VehicleId;
+        }
+
+        public void SpawnVehicle(string argsAsJson)
+        {
+            var args = JsonConvert.DeserializeObject<SpawnVehicleArgs>(argsAsJson, _jsonSerializerSettings);
+
+            _instance!._gameThreadActions.Enqueue(() =>
+            {
+                var vehicleInfo = _instance!._vehiclesInfo?.FirstOrDefault(vehicleInfo => vehicleInfo.Id == args.VehicleId);
+
+                if (vehicleInfo != null)
+                {
+                    var _ = new SpawnVehicleTask(vehicleInfo);
+                }
+            });
+        }
+
+        public string FetchSpawnedVehiclesCount(string argsAsJson)
+        {
+            return JsonConvert.SerializeObject(_instance!._spawnedVehicles.Count + _instance!._spawnVehicleTasks.Count, _jsonSerializerSettings);
+        }
+
+        public void RemoveSpawnedVehicles(string argsAsJson)
+        {
+            _instance!._gameThreadActions.Enqueue(() =>
+            {
+                foreach (var spawnVehicleTask in _instance!._spawnVehicleTasks.ToArray())
+                {
+                    spawnVehicleTask.Dispose();
+                }
+
+                foreach (var spawnedVehicle in _instance!._spawnedVehicles.ToArray())
+                {
+                    spawnedVehicle.Dispose();
+                }
+            });
+        }
+
         public string FetchNpcSpawnersState(string argsAsJson)
         {
             return JsonConvert.SerializeObject(_instance!._npcSpawners.Select(npcSpawner => npcSpawner.State).ToArray(), _jsonSerializerSettings);

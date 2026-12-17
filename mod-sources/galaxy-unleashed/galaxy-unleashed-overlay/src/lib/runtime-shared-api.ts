@@ -29,6 +29,33 @@ export interface CharacterInfo {
   class: CharacterClass;
 }
 
+export enum VehicleClass {
+  Regular,
+  Capital,
+  Micro,
+}
+
+export interface VehicleInfo {
+  id: string;
+  name: string;
+  prefabResourcePath: string;
+  class: VehicleClass;
+  kind: "ground" | "space" | null;
+}
+
+export function getVehicleClassName(vehicleClass: VehicleClass) {
+  switch (vehicleClass) {
+    case VehicleClass.Regular:
+      return "Regular";
+    case VehicleClass.Capital:
+      return "Capital ship";
+    case VehicleClass.Micro:
+      return "Microfighter";
+    default:
+      return "Vehicle";
+  }
+}
+
 export interface NpcPresetConfig {
   characterId: string;
   characterOverrideFactionId: CharacterFactionId | null;

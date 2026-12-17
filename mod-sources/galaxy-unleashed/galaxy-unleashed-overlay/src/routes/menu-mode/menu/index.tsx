@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
+  CarIcon,
   ClockIcon,
   HelpingHandIcon,
   LucideProps,
@@ -90,6 +91,13 @@ function RouteComponent() {
           description="Spawn NPCs in the world."
           IconComponent={UsersIcon}
           onClick={() => navigate({ to: "/menu-mode/menu/npcs/quick-spawn", search: {} })}
+        />
+        <MenuButton
+          title="Vehicles"
+          stage="Alpha"
+          description="Spawn vehicles and starships next to you."
+          IconComponent={CarIcon}
+          onClick={() => navigate({ to: "/menu-mode/menu/vehicles" })}
         />
         <MenuButton
           title="Battle"

@@ -1,6 +1,6 @@
 {
   "name": "Galaxy Unleashed",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "actions": [
     {
       "typeId": "register-scripting-module-action",
@@ -29,7 +29,7 @@
     },
     {
       "id": "v1",
-      "minVersion": "0.1.0"
+      "minVersion": "0.3.21"
     }
   ],
   "description": "Galaxy Unleashed gameplay tools and in-game overlay."

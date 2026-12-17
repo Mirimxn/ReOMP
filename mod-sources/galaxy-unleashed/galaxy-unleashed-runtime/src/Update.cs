@@ -23,6 +23,10 @@ public partial class GalaxyUnleashed
 
             UpdateCharactersInfo();
 
+            UpdateVehiclesInfo();
+
+            RunGameThreadActions();
+
             _playerEntityLastPosition = FetchPlayerEntityPosition();
 
             _closestNpcSpawnerInPlayerEntityRange = _npcSpawners
@@ -43,6 +47,16 @@ public partial class GalaxyUnleashed
             foreach (var npc in _npcs.ToArray())
             {
                 npc.Update();
+            }
+
+            foreach (var spawnVehicleTask in _spawnVehicleTasks.ToArray())
+            {
+                spawnVehicleTask.Update();
+            }
+
+            foreach (var spawnedVehicle in _spawnedVehicles.ToArray())
+            {
+                spawnedVehicle.Update();
             }
 
             _battle.Update();
