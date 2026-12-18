@@ -42,9 +42,9 @@ public partial class GalaxyUnleashed
 
             var distance = _vehicleInfo.Class switch
             {
+                // game units: a minifig is about 0.4 tall, so 2 is five minifigs away
                 1 => 80f,
-                2 => 2f,
-                _ => 3f,
+                _ => 2f,
             };
 
             try
