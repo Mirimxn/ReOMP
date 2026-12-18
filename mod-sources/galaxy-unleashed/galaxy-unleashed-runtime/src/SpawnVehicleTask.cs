@@ -8,7 +8,7 @@ public partial class GalaxyUnleashed
 {
     readonly List<SpawnVehicleTask> _spawnVehicleTasks = [];
 
-    // Loads a roster vehicle's prefab, then places a copy next to the player (further away for a capital ship).
+    // Loads a roster vehicle's prefab, then places a copy in front of the player (further away for a capital ship).
     class SpawnVehicleTask : IDisposable
     {
         public bool IsDisposed { get; private set; }
@@ -42,14 +42,15 @@ public partial class GalaxyUnleashed
 
             var distance = _vehicleInfo.Class switch
             {
-                1 => 60f,
-                2 => 4f,
-                _ => 6f,
+                1 => 80f,
+                2 => 6f,
+                _ => 10f,
             };
 
             try
             {
-                var vehicle = new SpawnedVehicle(world, _prefabResource.FetchCApi1Prefab(), _instance._playerEntityLastPosition.Value + new Vector3(distance, 1f, 0f));
+                var vehicle = new SpawnedVehicle(world, _prefabResource.FetchCApi1Prefab(), _instance._playerEntityLastPosition.Value + _instance._playerHeading * distance + new Vector3(0f, 1f, 0f),
+                    MathF.Atan2(_instance._playerHeading.X, _instance._playerHeading.Z) * 180f / MathF.PI);
 
                 _instance.RememberVehicleKind(_vehicleInfo.PrefabResourcePath, vehicle.Kind);
             }

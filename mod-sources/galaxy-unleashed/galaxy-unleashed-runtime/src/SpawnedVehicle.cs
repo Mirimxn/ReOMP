@@ -18,7 +18,7 @@ public partial class GalaxyUnleashed
 
         public string Kind { get; }
 
-        public SpawnedVehicle(ApiWorld.NativeHandle world, ApiEntity.NativeHandle vehiclePrefab, Vector3 position)
+        public SpawnedVehicle(ApiWorld.NativeHandle world, ApiEntity.NativeHandle vehiclePrefab, Vector3 position, float yawDegrees)
         {
             _entity = vehiclePrefab.Clone();
 
@@ -30,6 +30,9 @@ public partial class GalaxyUnleashed
             if (transform != nint.Zero)
             {
                 transform.PositionNativeData = position.ToVec3();
+
+                // face the way the player is going ("Local Eulers Degs" of the transform: pitch, yaw, roll)
+                transform.LocalEulersDegsNativeData = new Vector3(0f, yawDegrees, 0f).ToVec3();
             }
 
             // a starship drives in space (SpaceDrive); every other roster vehicle moves on a planet
