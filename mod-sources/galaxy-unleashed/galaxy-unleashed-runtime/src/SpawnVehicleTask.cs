@@ -51,9 +51,12 @@ public partial class GalaxyUnleashed
             {
                 // where the camera looks, at the player's height; the way the player last walked when the camera can't be read
                 var playerPosition = _instance._playerEntityLastPosition.Value;
-                var heading = _instance.FetchCameraHeading(_instance.FetchPlayerEntity(), playerPosition) ?? _instance._playerHeading;
+                var cameraHeading = _instance.FetchCameraHeading(_instance.FetchPlayerEntity(), playerPosition);
+                var heading = cameraHeading ?? _instance._playerHeading;
 
-                var vehicle = new SpawnedVehicle(world, _prefabResource.FetchCApi1Prefab(), playerPosition + heading * distance + new Vector3(0f, 0.2f, 0f),
+                _instance.LogVehicleSpawn($"{_vehicleInfo.Id}: player at {playerPosition}, {(cameraHeading == null ? "no camera, walking heading" : "camera heading")} {heading}");
+
+                var vehicle = new SpawnedVehicle(world, _prefabResource.FetchCApi1Prefab(), playerPosition + heading * distance + new Vector3(0f, 1f, 0f),
                     MathF.Atan2(heading.X, heading.Z) * 180f / MathF.PI);
 
                 _instance.RememberVehicleKind(_vehicleInfo.PrefabResourcePath, vehicle.Kind);
@@ -61,6 +64,8 @@ public partial class GalaxyUnleashed
             catch (Exception e)
             {
                 Console.WriteLine($"Galaxy Unleashed: could not spawn {_vehicleInfo.Id}: {e}");
+
+                _instance.LogVehicleSpawn($"{_vehicleInfo.Id}: could not spawn: {e.Message}");
             }
 
             Dispose();

@@ -43,6 +43,8 @@ public partial class GalaxyUnleashed
 
             var direction = playerPosition - cameraPosition.Value;
 
+            LogVehicleSpawn($"  camera at {cameraPosition.Value}");
+
             direction.Y = 0;
 
             var length = direction.Length();

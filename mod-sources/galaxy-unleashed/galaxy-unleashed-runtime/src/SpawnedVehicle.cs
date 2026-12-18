@@ -35,17 +35,48 @@ public partial class GalaxyUnleashed
                 transform.LocalEulersDegsNativeData = new Vector3(0f, yawDegrees, 0f).ToVec3();
             }
 
-            // a starship drives in space (SpaceDrive); every other roster vehicle moves on a planet
-            Kind = _entity.FindComponentByTypeNameRecursive("SpaceDrive", false) != nint.Zero ? "space" : "ground";
+            // a starship drives in space; the gunship's prefab has all of these, a ground vehicle none
+            Kind = "ground";
+
+            foreach (var spaceClassName in new[] { "SpaceDrive", "SpaceFlightMode", "VehicleSpaceDriveMoveContext", "FlyingVehicleSafePositionType" })
+            {
+                if (_entity.FindComponentByTypeNameRecursive(spaceClassName, false) != nint.Zero || _entity.FindComponentByTypeNameRecursive(spaceClassName, true) != nint.Zero)
+                {
+                    Kind = "space";
+
+                    break;
+                }
+            }
+
+            _transform = transform;
+
+            _instance!.LogVehicleSpawn($"spawned at {position} yaw {yawDegrees:0} kind {Kind}; reads back {FetchPosition()}");
 
             _instance!._spawnedVehicles.Add(this);
         }
+
+        readonly ApiTransformComponent.NativeHandle _transform;
+
+        int _age;
+
+        string FetchPosition() => _transform == nint.Zero ? "?" : _transform.PositionNativeData.ToVector3().ToString();
 
         public void Update()
         {
             if (!_entity.IsActive())
             {
+                _instance!.LogVehicleSpawn($"  went inactive after {_age} frames");
+
                 Dispose();
+
+                return;
+            }
+
+            _age++;
+
+            if (_age == 1 || _age == 30 || _age == 300)
+            {
+                _instance!.LogVehicleSpawn($"  after {_age} frames at {FetchPosition()}");
             }
         }
 
