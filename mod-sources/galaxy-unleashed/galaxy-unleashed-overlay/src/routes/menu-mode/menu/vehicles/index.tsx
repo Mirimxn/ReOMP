@@ -82,7 +82,7 @@ function RouteComponent() {
       <CardHeader>
         <CardTitle>Spawn Vehicles</CardTitle>
         <CardDescription>
-          A vehicle appears a few metres in front of you, facing the way you last walked. Ground or Space shows once a vehicle has been spawned. Starships only steer in space: on a planet they can just speed up and brake.
+          A vehicle appears a few metres in front of you, where the camera looks, at your height. Ground or Space shows once a vehicle has been spawned. Starships only steer in space: on a planet they can just speed up and brake.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex grow flex-col gap-4 overflow-hidden">

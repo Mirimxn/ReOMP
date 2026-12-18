@@ -108,7 +108,11 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
 .prow .sw{display:flex;gap:2px}
 .prow .sw i{width:11px;height:11px;border-radius:3px;border:1px solid var(--chip-edge);display:block}
 #gameSearch{width:100%;border:1px solid var(--line);background:var(--field);border-radius:7px;padding:7px 9px}
-.modbox{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:8px}
+.modbox{border-top:1px solid var(--line);padding-top:6px}
+.modbox[open]{display:flex;flex-direction:column;gap:6px}
+.modbox summary{cursor:pointer;font-size:13px;color:var(--muted);padding:2px 0}
+.savebar{max-height:45vh;overflow-y:auto}
+.savebar .msg:empty{min-height:0}
 .modbox label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
 .modbox input,.modbox select{border:1px solid var(--line);background:var(--field);border-radius:6px;padding:6px 8px;color:inherit;font:inherit;font-size:13px}
 .glist-row{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:6px 8px;font-family:var(--f-mono);font-size:12px;overflow-wrap:anywhere}
@@ -213,12 +217,13 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
     <div class="savebar" id="saveBar" hidden>
       <button class="btn primary" id="saveBtn" type="button">Save GHG</button>
       <button class="btn" id="fbxBtn" type="button">Export shown parts as FBX (with colors)</button>
-      <div class="modbox" id="modBox" hidden>
-        <label>Save as a mod: <select id="modKind"><option value="replace">A replacement for this game model</option><option value="new">A new vehicle (a copy with these colors)</option></select></label>
+      <details class="modbox" id="modBox" hidden>
+        <summary>Save as a mod…</summary>
+        <label>Kind <select id="modKind"><option value="replace">A replacement for this game model</option><option value="new">A new vehicle (a copy with these colors)</option></select></label>
         <label id="vehRow" hidden>Vehicle name <input id="vehName" type="text" spellcheck="false" placeholder="for example Red Gunship"></label>
         <label>Mod name <input id="modName" type="text" spellcheck="false" placeholder="hangar-vehicle"></label>
         <button class="btn" id="modBtn" type="button">Make mod</button>
-      </div>
+      </details>
       <div class="msg" id="saveMsg" role="status"></div>
     </div>
   </aside>
@@ -1351,7 +1356,7 @@ async function makeVehicleMod(){
   }
   const mod = slugMod(name) || 'hangar-vehicle';
   const manifest = {name: mod, version: '1.0.0', description: desc,
-    dependencies: [...deps].map(id => id === 'asset-replacement' ? {id, minVersion: '1.2.0'} : {id}), actions};
+    dependencies: [...deps].map(id => id === 'asset-replacement' ? {id, minVersion: '1.2.0'} : {id, minVersion: '0.2.0'}), actions};
   const zip = PF.zip([['mod.json', PF.enc(JSON.stringify(manifest, null, 1))], ...files].map(([n, d]) => [mod + '/' + n, d]));
   const msg = await REOMP.addToLibrary(mod + '.zip', zip);
   return msg + (vertsChanged ? '' : ' Nothing was painted, so the model keeps its colors.');

@@ -8,7 +8,7 @@ public partial class GalaxyUnleashed
 {
     readonly List<SpawnVehicleTask> _spawnVehicleTasks = [];
 
-    // Loads a roster vehicle's prefab, then places a copy in front of the player (further away for a capital ship).
+    // Loads a roster vehicle's prefab, then places a copy where the camera looks, in front of the player (further away for a capital ship).
     class SpawnVehicleTask : IDisposable
     {
         public bool IsDisposed { get; private set; }
@@ -43,14 +43,18 @@ public partial class GalaxyUnleashed
             var distance = _vehicleInfo.Class switch
             {
                 1 => 80f,
-                2 => 6f,
-                _ => 10f,
+                2 => 2f,
+                _ => 3f,
             };
 
             try
             {
-                var vehicle = new SpawnedVehicle(world, _prefabResource.FetchCApi1Prefab(), _instance._playerEntityLastPosition.Value + _instance._playerHeading * distance + new Vector3(0f, 1f, 0f),
-                    MathF.Atan2(_instance._playerHeading.X, _instance._playerHeading.Z) * 180f / MathF.PI);
+                // where the camera looks, at the player's height; the way the player last walked when the camera can't be read
+                var playerPosition = _instance._playerEntityLastPosition.Value;
+                var heading = _instance.FetchCameraHeading(_instance.FetchPlayerEntity(), playerPosition) ?? _instance._playerHeading;
+
+                var vehicle = new SpawnedVehicle(world, _prefabResource.FetchCApi1Prefab(), playerPosition + heading * distance + new Vector3(0f, 0.2f, 0f),
+                    MathF.Atan2(heading.X, heading.Z) * 180f / MathF.PI);
 
                 _instance.RememberVehicleKind(_vehicleInfo.PrefabResourcePath, vehicle.Kind);
             }
