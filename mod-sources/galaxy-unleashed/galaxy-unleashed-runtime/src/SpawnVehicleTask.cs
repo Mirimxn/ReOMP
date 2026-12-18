@@ -51,10 +51,11 @@ public partial class GalaxyUnleashed
             {
                 // where the camera looks, at the player's height; the way the player last walked when the camera can't be read
                 var playerPosition = _instance._playerEntityLastPosition.Value;
-                var cameraHeading = _instance.FetchCameraHeading(_instance.FetchPlayerEntity(), playerPosition);
-                var heading = cameraHeading ?? _instance._playerHeading;
+                // the view while playing (before the menu opened); the camera now and the walking heading are logged beside it
+                var cameraNow = _instance.FetchCameraHeading(_instance.FetchPlayerEntity(), playerPosition);
+                var heading = _instance._playCameraHeading ?? cameraNow ?? _instance._playerHeading;
 
-                _instance.LogVehicleSpawn($"{_vehicleInfo.Id}: player at {playerPosition}, {(cameraHeading == null ? "no camera, walking heading" : "camera heading")} {heading}");
+                _instance.LogVehicleSpawn($"{_vehicleInfo.Id}: player at {playerPosition}, play camera {_instance._playCameraHeading?.ToString() ?? "none"}, camera now {cameraNow?.ToString() ?? "none"}, walking {_instance._playerHeading}; using {heading}");
 
                 var vehicle = new SpawnedVehicle(world, _prefabResource.FetchCApi1Prefab(), playerPosition + heading * distance + new Vector3(0f, 1f, 0f),
                     MathF.Atan2(heading.X, heading.Z) * 180f / MathF.PI);

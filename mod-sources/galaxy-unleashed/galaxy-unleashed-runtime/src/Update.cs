@@ -31,6 +31,8 @@ public partial class GalaxyUnleashed
 
             UpdatePlayerHeading();
 
+            UpdateCameraHeading();
+
             _closestNpcSpawnerInPlayerEntityRange = _npcSpawners
                 .Where(npcSpawner => npcSpawner.IsInPlayerEntityRange)
                 .OrderBy(npcSpawner => npcSpawner.DistanceToPlayerEntity)
