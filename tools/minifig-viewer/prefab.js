@@ -603,8 +603,11 @@ function apply(d0,plan,ctx){
         const want=names.find(n=>!/^loc_/i.test(n));if(!want)continue;done.add(at.pos);
         const b=enc(want+'\0');edits.push([at.pos,at.len,cat([u32le(b.length),b])]);log.push(np.split('/').pop()+': draws '+want+' (was '+at.name+')');}}}
   // size-changing edits, highest position first, growing every enclosing object and the object list
+  // the same field edited twice (two parts of one entity both carrying its lift or locator): the last edit wins
+  {const byPos=new Map();for(const e of edits)byPos.set(e[0],e);edits.length=0;edits.push(...byPos.values());}
   edits.sort((a,b)=>b[0]-a[0]);
-  for(let i=1;i<edits.length;i++)if(edits[i][0]+edits[i][1]>edits[i-1][0])throw new Error('overlapping edits');
+  for(let i=1;i<edits.length;i++)if(edits[i][0]+edits[i][1]>edits[i-1][0]){const o=C.O.find(x=>x.o<=edits[i][0]&&edits[i][0]<x.end&&x.class!='apiEntity');
+    throw new Error('overlapping edits at '+edits[i][0]+' and '+edits[i-1][0]+(o?' ('+(o.path||'')+' '+o.class+')':''));}
   let out=d;
   const sizes=new Map();let olsz=v.getUint32(C.olo,true);
   for(const [pos,oldLen,nb] of edits){const delta=nb.length-oldLen;
