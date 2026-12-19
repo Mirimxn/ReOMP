@@ -54,6 +54,26 @@ public partial class GalaxyUnleashed
             });
         }
 
+        public string FetchVehicleSpawnDistance(string argsAsJson)
+        {
+            return JsonConvert.SerializeObject(_instance!._vehicleSpawnDistance, _jsonSerializerSettings);
+        }
+
+        struct SetVehicleSpawnDistanceArgs
+        {
+            public float Distance;
+        }
+
+        public void SetVehicleSpawnDistance(string argsAsJson)
+        {
+            var args = JsonConvert.DeserializeObject<SetVehicleSpawnDistanceArgs>(argsAsJson, _jsonSerializerSettings);
+
+            if (float.IsFinite(args.Distance) && args.Distance >= 0f && args.Distance <= 500f)
+            {
+                _instance!._vehicleSpawnDistance = args.Distance;
+            }
+        }
+
         public string FetchSpawnedVehiclesCount(string argsAsJson)
         {
             return JsonConvert.SerializeObject(_instance!._spawnedVehicles.Count + _instance!._spawnVehicleTasks.Count, _jsonSerializerSettings);

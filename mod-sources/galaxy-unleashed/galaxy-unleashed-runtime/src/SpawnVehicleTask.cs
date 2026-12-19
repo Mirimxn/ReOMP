@@ -40,12 +40,8 @@ public partial class GalaxyUnleashed
                 return;
             }
 
-            var distance = _vehicleInfo.Class switch
-            {
-                // game units: a minifig is about 0.4 tall, so 2 is five minifigs away
-                1 => 80f,
-                _ => 2f,
-            };
+            // game units (a minifig is about 0.4 tall), set on the menu's Vehicles page; capital ships at least 80 away
+            var distance = _vehicleInfo.Class == 1 ? MathF.Max(80f, _instance._vehicleSpawnDistance) : _instance._vehicleSpawnDistance;
 
             _instance.LogVehicleSpawn($"{_vehicleInfo.Id}: prefab loaded, placing");
 

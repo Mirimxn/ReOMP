@@ -24,6 +24,8 @@ interface RuntimeApi {
   spawnVehicle: (argsAsString: string) => Promise<void>;
   fetchSpawnedVehiclesCount: (argsAsString: string) => Promise<string>;
   removeSpawnedVehicles: (argsAsString: string) => Promise<void>;
+  fetchVehicleSpawnDistance: (argsAsString: string) => Promise<string>;
+  setVehicleSpawnDistance: (argsAsString: string) => Promise<void>;
   fetchClosestNpcSpawnerInPlayerEntityRangeId: (argsAsString: string) => Promise<string>;
   setIsNpcSpawnerEnabled: (argsAsString: string) => Promise<void>;
   setNpcSpawnerConfig: (argsAsString: string) => Promise<void>;
@@ -120,6 +122,32 @@ export function useSpawnedVehiclesCount() {
     refetchInterval: 250,
     refetchIntervalInBackground: true,
   }).data;
+}
+
+export const fetchVehicleSpawnDistance = async (
+  args: {},
+) => {
+  return JSON.parse(
+    await getRuntimeApi().fetchVehicleSpawnDistance(JSON.stringify(args)),
+  ) as number;
+};
+
+export function useVehicleSpawnDistance() {
+  return useSuspenseQuery({
+    queryKey: [`GalaxyUnleashed.VehicleSpawnDistance`],
+    queryFn: fetchVehicleSpawnDistance,
+    networkMode: `always`,
+    retry: true,
+    retryDelay: 100,
+  }).data;
+}
+
+export async function setVehicleSpawnDistance(
+  args: {
+    distance: number;
+  },
+) {
+  await getRuntimeApi().setVehicleSpawnDistance(JSON.stringify(args));
 }
 
 export async function removeSpawnedVehicles(

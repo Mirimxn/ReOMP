@@ -19,6 +19,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Table,
   TableBody,
@@ -26,10 +27,18 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@/components/ui/tabs";
+import {
   getVehicleClassName,
   removeSpawnedVehicles,
+  setVehicleSpawnDistance,
   spawnVehicle,
   useSpawnedVehiclesCount,
+  useVehicleSpawnDistance,
   useVehiclesInfo,
 } from "@/lib/runtime-api";
 
@@ -52,7 +61,7 @@ const KIND_FILTERS: { value: KindFilter; label: string }[] = [
   { value: "unknown", label: "Not spawned yet" },
 ];
 
-function RouteComponent() {
+function SpawnTab() {
   const vehiclesInfo = useVehiclesInfo();
 
   const spawnedVehiclesCount = useSpawnedVehiclesCount();
@@ -82,7 +91,7 @@ function RouteComponent() {
       <CardHeader>
         <CardTitle>Spawn Vehicles</CardTitle>
         <CardDescription>
-          A vehicle appears about five minifigs in front of you, where the camera looks, at your height. Ground or Space shows once a vehicle has been spawned. Starships only steer in space: on a planet they can just speed up and brake.
+          A vehicle appears in front of you, the way you last walked, at the distance set in Settings. Ground or Space shows once a vehicle has been spawned. Starships only steer in space: on a planet they can just speed up and brake.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex grow flex-col gap-4 overflow-hidden">
@@ -155,5 +164,64 @@ function RouteComponent() {
         </Button>
       </CardFooter>
     </Card>
+  );
+}
+
+function SettingsTab() {
+  const savedDistance = useVehicleSpawnDistance();
+
+  const [distance, setDistance] = useState(String(savedDistance));
+
+  return (
+    <Card className="flex size-full flex-col">
+      <CardHeader>
+        <CardTitle>Spawn Settings</CardTitle>
+        <CardDescription>
+          Changes apply to the next vehicle you spawn. Game units: a minifig is about 0.4 tall, so 2 is five minifigs away. Capital ships always spawn at least 80 away.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        <Label htmlFor="vehicle-spawn-distance">Distance ahead of you</Label>
+        <Input
+          id="vehicle-spawn-distance"
+          type="number"
+          min={0}
+          max={500}
+          step={0.1}
+          value={distance}
+          onChange={async (event) => {
+            setDistance(event.target.value);
+
+            const value = Number(event.target.value);
+
+            if (event.target.value !== "" && Number.isFinite(value) && value >= 0 && value <= 500) {
+              await setVehicleSpawnDistance({
+                distance: value,
+              });
+            }
+          }}
+        />
+      </CardContent>
+    </Card>
+  );
+}
+
+function RouteComponent() {
+  return (
+    <Tabs
+      className="flex size-full flex-col"
+      defaultValue="spawn"
+    >
+      <TabsList className="grid w-full grid-cols-2">
+        <TabsTrigger value="spawn">Spawn</TabsTrigger>
+        <TabsTrigger value="settings">Settings</TabsTrigger>
+      </TabsList>
+      <TabsContent className="grow overflow-hidden" value="spawn">
+        <SpawnTab />
+      </TabsContent>
+      <TabsContent className="grow overflow-hidden" value="settings">
+        <SettingsTab />
+      </TabsContent>
+    </Tabs>
   );
 }
