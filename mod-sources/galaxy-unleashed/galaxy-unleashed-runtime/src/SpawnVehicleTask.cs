@@ -47,12 +47,14 @@ public partial class GalaxyUnleashed
                 _ => 2f,
             };
 
+            _instance.LogVehicleSpawn($"{_vehicleInfo.Id}: prefab loaded, placing");
+
             try
             {
                 // where the camera looks, at the player's height; the way the player last walked when the camera can't be read
                 var playerPosition = _instance._playerEntityLastPosition.Value;
                 // the camera's view, else the way the player last walked (reading the camera every few frames crashed the game while a level loaded)
-                var cameraNow = _instance.FetchCameraHeading(_instance.FetchPlayerEntity(), playerPosition);
+                Vector3? cameraNow = null;   // reading the camera's world matrix crashed the game (0.20.65), and its Position read the same direction wherever the view turned
                 var heading = cameraNow ?? _instance._playerHeading;
 
                 _instance.LogVehicleSpawn($"{_vehicleInfo.Id}: player at {playerPosition}, camera now {cameraNow?.ToString() ?? "none"}, walking {_instance._playerHeading}; using {heading}");
