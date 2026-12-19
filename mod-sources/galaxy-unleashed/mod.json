@@ -1,6 +1,6 @@
 {
   "name": "Galaxy Unleashed",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "actions": [
     {
       "typeId": "register-scripting-module-action",
