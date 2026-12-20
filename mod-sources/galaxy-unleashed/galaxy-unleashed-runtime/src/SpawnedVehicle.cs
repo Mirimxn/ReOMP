@@ -18,12 +18,14 @@ public partial class GalaxyUnleashed
 
         public string Kind { get; }
 
-        public SpawnedVehicle(ApiWorld.NativeHandle world, ApiEntity.NativeHandle vehiclePrefab, Vector3 position, float yawDegrees)
+        public SpawnedVehicle(ApiWorld.NativeHandle world, ApiEntity.NativeHandle parent, ApiEntity.NativeHandle vehiclePrefab, Vector3 position, float yawDegrees)
         {
             _entity = vehiclePrefab.Clone();
 
             _entity.SetNoSerialise();
-            _entity.SetParent(world.GetSceneGraphRoot());
+            // under the player's own parent: transform positions are local to the parent, and the player's parent sat
+            // away from the world root, so vehicles placed at the player's (local) position showed up off to one side
+            _entity.SetParent(parent != nint.Zero ? parent : world.GetSceneGraphRoot());
 
             var transform = (ApiTransformComponent.NativeHandle)_entity.FindComponentByTypeName(ApiTransformComponent.Info.ApiClassName);
 

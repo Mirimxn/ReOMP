@@ -55,7 +55,11 @@ public partial class GalaxyUnleashed
 
                 _instance.LogVehicleSpawn($"{_vehicleInfo.Id}: player at {playerPosition}, camera now {cameraNow?.ToString() ?? "none"}, walking {_instance._playerHeading}; using {heading}");
 
-                var vehicle = new SpawnedVehicle(world, _prefabResource.FetchCApi1Prefab(), playerPosition + heading * distance + new Vector3(0f, 1f, 0f),
+                var parent = _instance.FetchPlayerParentEntity();
+
+                _instance.LogVehicleSpawn($"  parent {(parent == nint.Zero ? "world root" : parent.GetName())}");
+
+                var vehicle = new SpawnedVehicle(world, parent, _prefabResource.FetchCApi1Prefab(), playerPosition + heading * distance + new Vector3(0f, 1f, 0f),
                     MathF.Atan2(heading.X, heading.Z) * 180f / MathF.PI);
 
                 _instance.RememberVehicleKind(_vehicleInfo.PrefabResourcePath, vehicle.Kind);
