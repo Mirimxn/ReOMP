@@ -10,10 +10,10 @@
 bl_info = {
     "name": "LEGO Skywalker Saga animations (.an4)",
     "author": "ReOMP (decoder based on TTGames-Workshop research)",
-    "version": (0, 1, 0),
+    "version": (0, 2, 0),
     "blender": (3, 6, 0),
     "location": "File > Import",
-    "description": "Import game skeletons (.ghg) and animations (.an4)",
+    "description": "Import game characters (.ghg: skeleton + skinned meshes) and animations (.an4)",
     "category": "Import-Export",
 }
 
@@ -60,6 +60,161 @@ def read_skeleton(data):
         b["local"] = local
         b["world"] = _mul4(local, bones[b["parent"]]["world"]) if 0 <= b["parent"] < i else local
     return bones
+
+
+def _half(h):
+    s, e, f = (h >> 15) & 1, (h >> 10) & 31, h & 1023
+    if e == 0:
+        v = (f / 1024) * 2 ** -14
+    elif e == 31:
+        v = float("inf") if not f else float("nan")
+    else:
+        v = (1 + f / 1024) * 2 ** (e - 15)
+    return -v if s else v
+
+
+# vertex field usages and value types in GHG/GSC vertex streams
+USE_POS, USE_NORMAL, USE_UV, USE_BONES, USE_WEIGHTS = 0, 1, 5, 9, 10
+_TYPE_SIZE = [0, 0, 8, 12, 16, 4, 8, 4, 4, 4]
+
+
+def read_meshes(data, include_rigid=False):
+    """Mesh parts of a GHG/GSC model (HSEM 0xC9 block). Each part: dict pos, uv0, uv1, tris, bones, weights.
+
+    Detail levels repeat a piece with the same bounds; only the most detailed copy of each is kept
+    (same rule as tools/minifig-viewer/model.js)."""
+    be = lambda p: struct.unpack_from(">I", data, p)[0]
+    h = data.find(b"HSEM")
+    if h < 0 or be(h + 4) != 0xC9:
+        raise FormatError("No mesh data (HSEM) in this model")
+    q = h + 8
+    n = be(q)
+    q += 4
+    ref = 4
+    lists, idxs, parts = {}, {}, []
+    for _ in range(n):
+        q += 4
+        if data[q:q + 4] != b"SMNR":
+            raise FormatError("Unexpected mesh layout")
+        q += 8
+        lc = be(q)
+        q += 4
+        pl = []
+        for _ in range(lc):
+            m = be(q)
+            q += 4
+            if m & 0xC0000000:
+                pl.append(m & 0xFFFF)
+                q += 8
+                continue
+            cnt = be(q + 4)
+            q += 16
+            dc = be(q)
+            q += 4
+            defs = [tuple(data[q + 3 * k:q + 3 * k + 3]) for k in range(dc)]
+            q += 3 * dc + 6
+            stride = defs[-1][2] + _TYPE_SIZE[defs[-1][1]]
+            lists[ref] = dict(defs=defs, stride=stride, count=cnt, data=q)
+            pl.append(ref)
+            ref += 1
+            q += stride * cnt + 4
+        q += 4
+        m = be(q)
+        q += 4
+        if m & 0xC0000000:
+            ix = m & 0xFFFF
+            q += 4
+        else:
+            ic = be(q + 4)
+            q += 12
+            idxs[ref] = dict(count=ic, data=q)
+            ix = ref
+            ref += 1
+            q += 2 * ic
+        info = q
+        ioff, icnt, voff = be(q), be(q + 4), be(q + 8)
+        vcnt = be(q + 14)
+        q = info + 22
+        num = struct.unpack_from(">i", data, q)[0]
+        q += 4
+        if num > 0:
+            q += num
+        num2 = struct.unpack_from(">i", data, q)[0]
+        q += 4
+        if num2 > 0:
+            raise FormatError("Unsupported mesh (relative positions)")
+        q += 44
+        ref += 2
+        parts.append(dict(lists=pl, idx=ix, ioff=ioff, icnt=icnt, voff=voff, vcnt=vcnt))
+
+    def field(P, use):
+        for k in P["lists"]:
+            L = lists.get(k)
+            if L:
+                for d in L["defs"]:
+                    if d[0] == use:
+                        return L, d
+        return None, None
+
+    def read_part(P):
+        Lp, dp = field(P, USE_POS)
+        Lu, du = field(P, USE_UV)
+        Lb, db = field(P, USE_BONES)
+        Lw, dw = field(P, USE_WEIGHTS)
+        pos, uv0, uv1, bones, weights = [], [], [], [], []
+        for j in range(P["voff"], P["voff"] + P["vcnt"]):
+            o = Lp["data"] + j * Lp["stride"] + dp[2]
+            if dp[1] in (5, 6):
+                hs = struct.unpack_from("<3H", data, o)
+                pos.append((_half(hs[0]), _half(hs[1]), _half(hs[2]) if dp[1] == 6 else 0.0))
+            else:
+                pos.append(struct.unpack_from("<3f", data, o))
+            if Lu:
+                o = Lu["data"] + j * Lu["stride"] + du[2]
+                hs = struct.unpack_from("<4H" if du[1] == 6 else "<2H", data, o)
+                uv0.append((_half(hs[0]), _half(hs[1])))
+                uv1.append((_half(hs[2]), _half(hs[3])) if du[1] == 6 else uv0[-1])
+            if Lb and Lw:
+                ob = Lb["data"] + j * Lb["stride"] + db[2]
+                ow = Lw["data"] + j * Lw["stride"] + dw[2]
+                bones.append(tuple(data[ob:ob + 4]))
+                weights.append(tuple(x / 255 for x in data[ow:ow + 4]))
+        I = idxs[P["idx"]]
+        ids = struct.unpack_from("<%dH" % P["icnt"], data, I["data"] + 2 * P["ioff"])
+        tris = [ids[k:k + 3] for k in range(0, len(ids) - 2, 3)]
+        return dict(pos=pos, uv0=uv0, uv1=uv1, bones=bones, weights=weights, tris=tris)
+
+    use = [P for P in parts if field(P, USE_POS)[0] and P["idx"] in idxs and P["icnt"] >= 3]
+    textured = [P for P in use if field(P, USE_UV)[0]]
+    use = textured or use
+    skinned = [P for P in use if field(P, USE_BONES)[0]]
+    if skinned and not include_rigid:
+        use = skinned      # skinned model: the unskinned parts are posed copies and break-up pieces
+    groups = []
+    for i, P in enumerate(use):
+        part = read_part(P)
+        xs = list(zip(*part["pos"]))
+        mn, mx = [min(c) for c in xs], [max(c) for c in xs]
+        key = tuple(P["lists"])
+
+        def same(g):
+            for c in range(3):
+                ca, cb = (g["mn"][c] + g["mx"][c]) / 2, (mn[c] + mx[c]) / 2
+                ea, eb = g["mx"][c] - g["mn"][c], mx[c] - mn[c]
+                if abs(ca - cb) >= 0.012 or abs(ea - eb) > 0.2 * max(ea, eb) + 0.004:
+                    return False
+            return True
+        part["rigid"] = not part["weights"]
+        g = next((g for g in groups if same(g) and g["part"]["rigid"] == part["rigid"]), None)
+        if not g:
+            groups.append(dict(mn=mn, mx=mx, part=part, icnt=P["icnt"], index=parts.index(P)))
+        elif P["icnt"] > g["icnt"]:
+            g.update(part=part, icnt=P["icnt"], index=parts.index(P))
+    out = []
+    for g in groups:
+        g["part"]["index"] = g["index"]
+        out.append(g["part"])
+    return out
 
 
 def _resource_body(data):
@@ -252,6 +407,73 @@ if bpy:
         obj["lswtss_bones"] = [b["name"] for b in bones]
         return obj
 
+    def build_meshes(context, arm_obj, bones, parts, name):
+        """One mesh object per model piece, bound to the armature by the game's skin weights."""
+        names = [b["name"] for b in bones]
+        objs = []
+        shown_rigid = set()
+        for part in parts:
+            if part["rigid"] and sum(p[1] for p in part["pos"]) / len(part["pos"]) < -0.005:
+                continue                                         # break-apart copies are laid out below the ground
+            if not part["rigid"]:
+                # a few low-detail pieces number their bones through a palette that isn't decoded yet: their weights
+                # point at bones far from the piece. Leave those out rather than bind them to the wrong bones.
+                cx = [sum(c) / len(c) for c in zip(*part["pos"])]
+                tw, jx = 0.0, [0.0, 0.0, 0.0]
+                for bs, ws in zip(part["bones"], part["weights"]):
+                    for b, w in zip(bs, ws):
+                        if w > 0 and b < len(bones):
+                            tw += w
+                            for c in range(3):
+                                jx[c] += w * bones[b]["world"][12 + c]
+                if tw and sum((jx[c] / tw - cx[c]) ** 2 for c in range(3)) ** 0.5 > 0.12:
+                    continue
+            verts = [(x, z, y) for (x, y, z) in part["pos"]]          # game y-up -> Blender z-up (mirror z)
+            faces = [(a, c, b) for (a, b, c) in part["tris"]]        # the mirror flips the winding
+            me = bpy.data.meshes.new("%s_part%d" % (name, part["index"]))
+            me.from_pydata(verts, [], faces)
+            for layer, uvs in (("UV0", part["uv0"]), ("UV1", part["uv1"])):
+                if not uvs:
+                    continue
+                ul = me.uv_layers.new(name=layer)
+                co = []
+                for poly in me.polygons:
+                    for li in poly.loop_indices:
+                        u, v = uvs[me.loops[li].vertex_index]
+                        co += [u, 1.0 - v]
+                ul.data.foreach_set("uv", co)
+            me.validate()
+            me.update()
+            ob = bpy.data.objects.new(me.name, me)
+            context.collection.objects.link(ob)
+            groups = {}
+            if part["rigid"]:
+                # rigid piece (droid bodies): hang it on the bone whose joint is nearest to the piece's centre
+                cx = [sum(c) / len(c) for c in zip(*part["pos"])]
+                cand = [i for i, b in enumerate(bones) if b["parent"] >= 0 and b["name"] not in ("AttachedCharacter",)]
+                best = min(cand, key=lambda i: sum((bones[i]["world"][12 + c] - cx[c]) ** 2 for c in range(3)))
+                vg = groups[best] = ob.vertex_groups.new(name=names[best])
+                vg.add(list(range(len(part["pos"]))), 1.0, "REPLACE")
+                ob.name = "%s_%s_part%d" % (name, names[best], part["index"])
+                if best in shown_rigid:                          # alternatives on the same bone (astromech tops): show one
+                    ob.hide_set(True)
+                    ob.hide_render = True
+                shown_rigid.add(best)
+            for vi, (bs, ws) in enumerate(zip(part["bones"], part["weights"])):
+                for b, w in zip(bs, ws):
+                    if w <= 0 or b >= len(names):
+                        continue
+                    vg = groups.get(b)
+                    if vg is None:
+                        vg = groups[b] = ob.vertex_groups.new(name=names[b])
+                    vg.add([vi], w, "ADD")
+            ob.parent = arm_obj
+            if groups:
+                mod = ob.modifiers.new("Armature", "ARMATURE")
+                mod.object = arm_obj
+            objs.append(ob)
+        return objs
+
     def apply_animation(obj, bones, anim, action_name):
         if anim.nodes != len(bones):
             raise FormatError("The animation drives %d bones but the skeleton has %d. Pick the skeleton of the "
@@ -304,7 +526,8 @@ if bpy:
 
     def _find_skeleton(an4_path, rig):
         """Look upward from the animation for the minifig or astromech skeleton in the same extracted tree."""
-        cand = ["chars/super_character/super_minifig/super_minifig_skeleton_dx11.ghg"]
+        cand = ["chars/super_character/super_minifig/super_minifig_dx11.ghg",
+                "chars/super_character/super_minifig/super_minifig_skeleton_dx11.ghg"]
         if "R2" in rig.upper() or "ASTROMECH" in rig.upper():
             cand.insert(0, "chars/super_character/super_astromech/super_astromech_dx11.ghg")
         d = os.path.dirname(os.path.abspath(an4_path))
@@ -325,6 +548,8 @@ if bpy:
         bl_options = {"REGISTER", "UNDO"}
         filename_ext = ".an4"
         filter_glob: StringProperty(default="*.an4", options={"HIDDEN"})
+        meshes: BoolProperty(name="Meshes", default=True,
+                             description="When a new armature is built, also import the model's meshes bound to it")
         skeleton: StringProperty(name="Skeleton (.ghg)", subtype="FILE_PATH",
                                  description="Model with the skeleton. Empty: use the selected game armature, "
                                              "or find the minifig/astromech skeleton next to the animation")
@@ -337,9 +562,7 @@ if bpy:
                     sk = bpy.path.abspath(self.skeleton) if self.skeleton else _find_skeleton(self.filepath, anim.rig)
                     if not sk:
                         raise FormatError("Choose the skeleton model (.ghg) for rig '%s'" % anim.rig)
-                    bones = read_skeleton(open(sk, "rb").read())
-                    obj = build_armature(context, bones, os.path.splitext(os.path.basename(sk))[0])
-                    obj["lswtss_skeleton"] = sk
+                    obj, bones, _ = import_character(context, sk, self.meshes)
                 else:
                     bones = read_skeleton(open(obj["lswtss_skeleton"], "rb").read())
                 name = os.path.basename(self.filepath).replace("_dx11.an4", "")
@@ -350,27 +573,41 @@ if bpy:
             self.report({"INFO"}, "Imported %s (%d keys on %d bones)" % (name, anim.keys, anim.nodes))
             return {"FINISHED"}
 
+    def import_character(context, path, meshes=True):
+        data = open(path, "rb").read()
+        bones = read_skeleton(data)
+        name = os.path.splitext(os.path.basename(path))[0]
+        obj = build_armature(context, bones, name)
+        obj["lswtss_skeleton"] = path
+        n = 0
+        if meshes:
+            try:
+                droid = not any(b["name"].lower() == "hips" for b in bones)
+                n = len(build_meshes(context, obj, bones, read_meshes(data, include_rigid=droid), name))
+            except FormatError:
+                n = 0
+        return obj, bones, n
+
     class IMPORT_OT_lswtss_ghg_skeleton(bpy.types.Operator, ImportHelper):
-        """Import the skeleton of a LEGO Skywalker Saga model (.ghg) as an armature"""
+        """Import a LEGO Skywalker Saga model (.ghg): its skeleton as an armature and its meshes bound to it"""
         bl_idname = "import_scene.lswtss_ghg_skeleton"
-        bl_label = "Import LSWTSS skeleton (.ghg)"
+        bl_label = "Import LSWTSS character (.ghg)"
         bl_options = {"REGISTER", "UNDO"}
         filename_ext = ".ghg"
         filter_glob: StringProperty(default="*.ghg", options={"HIDDEN"})
+        meshes: BoolProperty(name="Meshes", default=True, description="Also import the model's meshes, bound to the bones")
 
         def execute(self, context):
             try:
-                bones = read_skeleton(open(self.filepath, "rb").read())
+                obj, bones, n = import_character(context, self.filepath, self.meshes)
             except (FormatError, OSError, struct.error) as ex:
                 self.report({"ERROR"}, str(ex))
                 return {"CANCELLED"}
-            obj = build_armature(context, bones, os.path.splitext(os.path.basename(self.filepath))[0])
-            obj["lswtss_skeleton"] = self.filepath
-            self.report({"INFO"}, "%d bones" % len(bones))
+            self.report({"INFO"}, "%d bones, %d mesh pieces" % (len(bones), n))
             return {"FINISHED"}
 
     def _menu(self, context):
-        self.layout.operator(IMPORT_OT_lswtss_ghg_skeleton.bl_idname, text="LSWTSS skeleton (.ghg)")
+        self.layout.operator(IMPORT_OT_lswtss_ghg_skeleton.bl_idname, text="LSWTSS character (.ghg)")
         self.layout.operator(IMPORT_OT_lswtss_an4.bl_idname, text="LSWTSS animation (.an4)")
 
     _classes = (IMPORT_OT_lswtss_an4, IMPORT_OT_lswtss_ghg_skeleton)
