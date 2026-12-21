@@ -16,6 +16,8 @@ public partial class GalaxyUnleashed
 
         readonly ApiEntity.NativeHandle _entity;
 
+        public ApiEntity.NativeHandle Entity => _entity;
+
         public string Kind { get; }
 
         public SpawnedVehicle(ApiWorld.NativeHandle world, ApiEntity.NativeHandle parent, ApiEntity.NativeHandle vehiclePrefab, Vector3 position, float yawDegrees)

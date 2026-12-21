@@ -26,6 +26,7 @@ interface RuntimeApi {
   removeSpawnedVehicles: (argsAsString: string) => Promise<void>;
   fetchVehicleSpawnDistance: (argsAsString: string) => Promise<string>;
   setVehicleSpawnDistance: (argsAsString: string) => Promise<void>;
+  snapshotVehicles: (argsAsString: string) => Promise<void>;
   fetchClosestNpcSpawnerInPlayerEntityRangeId: (argsAsString: string) => Promise<string>;
   setIsNpcSpawnerEnabled: (argsAsString: string) => Promise<void>;
   setNpcSpawnerConfig: (argsAsString: string) => Promise<void>;
@@ -148,6 +149,14 @@ export async function setVehicleSpawnDistance(
   },
 ) {
   await getRuntimeApi().setVehicleSpawnDistance(JSON.stringify(args));
+}
+
+export async function snapshotVehicles(
+  args: {
+    note: string;
+  },
+) {
+  await getRuntimeApi().snapshotVehicles(JSON.stringify(args));
 }
 
 export async function removeSpawnedVehicles(

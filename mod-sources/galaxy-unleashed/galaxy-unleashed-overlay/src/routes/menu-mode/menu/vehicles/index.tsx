@@ -36,6 +36,7 @@ import {
   getVehicleClassName,
   removeSpawnedVehicles,
   setVehicleSpawnDistance,
+  snapshotVehicles,
   spawnVehicle,
   useSpawnedVehiclesCount,
   useVehicleSpawnDistance,
@@ -201,6 +202,32 @@ function SettingsTab() {
             }
           }}
         />
+        <Label className="pt-4">Debug: vehicle snapshot</Label>
+        <p className="text-sm text-muted-foreground">
+          Writes the parts of your character and of each spawned vehicle, and whether each is on, to omp-data/galaxy-unleashed/vehicle-snapshots.log in the game folder.
+        </p>
+        <div className="flex flex-row gap-2">
+          <Button
+            variant="outline"
+            onClick={async () => {
+              await snapshotVehicles({
+                note: "before respawn (can't steer)",
+              });
+            }}
+          >
+            Snapshot: can't steer
+          </Button>
+          <Button
+            variant="outline"
+            onClick={async () => {
+              await snapshotVehicles({
+                note: "after respawn (steers)",
+              });
+            }}
+          >
+            Snapshot: steers
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );

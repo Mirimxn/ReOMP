@@ -54,6 +54,18 @@ public partial class GalaxyUnleashed
             });
         }
 
+        struct SnapshotVehiclesArgs
+        {
+            public string Note;
+        }
+
+        public void SnapshotVehicles(string argsAsJson)
+        {
+            var args = JsonConvert.DeserializeObject<SnapshotVehiclesArgs>(argsAsJson, _jsonSerializerSettings);
+
+            _instance!._gameThreadActions.Enqueue(() => _instance!.SnapshotVehicles(args.Note ?? ""));
+        }
+
         public string FetchVehicleSpawnDistance(string argsAsJson)
         {
             return JsonConvert.SerializeObject(_instance!._vehicleSpawnDistance, _jsonSerializerSettings);
