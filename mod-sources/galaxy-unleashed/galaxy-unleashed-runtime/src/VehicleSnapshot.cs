@@ -16,6 +16,45 @@ public partial class GalaxyUnleashed
 
         text.AppendLine($"===== {DateTime.Now:HH:mm:ss} {note}");
 
+        // a component that is a child entity is found again by its name, and its own components listed under it
+        void DumpComponents(ApiEntity.NativeHandle entity, int depth)
+        {
+            try
+            {
+                var index = 0;
+
+                foreach (var component in entity.Components)
+                {
+                    var c = component;
+                    var label = Safe(() => c.GetLabel());
+
+                    text.AppendLine($"{new string(' ', 2 + depth * 4)}{index++,3} {label} | {Safe(() => c.Name)} | enabled {Safe(() => c.Enabled.ToString())} active {Safe(() => c.IsActive().ToString())}");
+
+                    if (depth < 3 && label != "null" && !label.StartsWith("?"))
+                    {
+                        ApiEntity.NativeHandle child = default;
+
+                        try
+                        {
+                            child = entity.FindChildEntity(label);
+                        }
+                        catch
+                        {
+                        }
+
+                        if (child != nint.Zero)
+                        {
+                            DumpComponents(child, depth + 1);
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                text.AppendLine($"{new string(' ', 2 + depth * 4)}components unreadable: {e.Message}");
+            }
+        }
+
         void Dump(string title, ApiEntity.NativeHandle entity)
         {
             if (entity == nint.Zero)
@@ -27,21 +66,7 @@ public partial class GalaxyUnleashed
 
             text.AppendLine($"--- {title}: {Safe(() => entity.GetName())} active {Safe(() => entity.IsActive().ToString())}");
 
-            try
-            {
-                var index = 0;
-
-                foreach (var component in entity.Components)
-                {
-                    var c = component;
-
-                    text.AppendLine($"  {index++,3} {Safe(() => c.GetLabel())} | {Safe(() => c.Name)} | enabled {Safe(() => c.Enabled.ToString())} active {Safe(() => c.IsActive().ToString())}");
-                }
-            }
-            catch (Exception e)
-            {
-                text.AppendLine($"  components unreadable: {e.Message}");
-            }
+            DumpComponents(entity, 0);
         }
 
         Dump("player", FetchPlayerEntity());
