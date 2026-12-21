@@ -970,13 +970,40 @@ async function bulkHeads(): Promise<string[]> {
   return [...new Set(all)].filter((p) => p.startsWith("chars/population/bulk/attachments/")).sort();
 }
 
+/// Where an agent type's AgentTypeGraph sits in a population scene: its UID, close-up handle and head handle
+/// (handles: 02 00 00 00 01, a 16-byte ID, a u32 length and the path).
+function agentSpan(scene: Uint8Array, uid: number, head: string): { start: number; head: number; end: number } | null {
+  const lead = new Uint8Array([uid & 255, (uid >> 8) & 255, (uid >> 16) & 255, uid >>> 24, 2, 0, 0, 0, 1]);
+  const v = new DataView(scene.buffer, scene.byteOffset, scene.byteLength);
+  const isHandle = (h: number) => h + 25 <= scene.length && scene[h] === 2 && scene[h + 1] === 0 && scene[h + 4] === 1;
+  const after = (h: number) => h + 25 + v.getUint32(h + 21, true);
+  for (let at = findBytes(scene, lead); at >= 0; at = findBytes(scene, lead, at + 1)) {
+    const hh = after(at + 4);
+    if (!isHandle(hh)) continue;
+    const len = v.getUint32(hh + 21, true);
+    const path = latin1(scene.slice(hh + 25, hh + 25 + len).buffer as ArrayBuffer).replace(/\0.*$/, "").toLowerCase();
+    if (path === head) return { start: at, head: hh, end: hh + 25 + len };
+  }
+  return null;
+}
+
 /// A mod that gives a background character another far-away head, as `corusclone-test` 1.0.14 did by hand.
 /// The game loads an area's far-away heads from the area's load list (`*_population.scene_baked.res`), which
 /// can only be changed in place, so the new head is a copy of the chosen one under a name of the old head's
 /// length: the area scene's head handle, the load list's records for the head and its model, and the agent
 /// type's head all point at the copy with the same new IDs. Every character of those areas wearing the old
 /// head changes with it.
-async function makeHeadMod(npc: NpcView, wearers: NpcView[], newHead: string, modId: string): Promise<{ zip: Uint8Array; note: string }> {
+/// `only` (experimental): just this character type's head handles (area scene and agent types) point at the copy,
+/// the load lists are left alone, and asset-replacement keeps the copy loaded itself (keep-loaded), so the
+/// characters sharing the old head keep it.
+async function makeHeadMod(
+  npc: NpcView,
+  allWearers: NpcView[],
+  newHead: string,
+  modId: string,
+  only: boolean,
+): Promise<{ zip: Uint8Array; note: string }> {
+  const wearers = only ? [npc] : allWearers;
   const PF = await pfLib();
   const H = (npc.head ?? "").toLowerCase();
   const hm = /^(.*\/)([a-z0-9_]+)\.prefab_baked$/.exec(H);
@@ -1038,6 +1065,24 @@ async function makeHeadMod(npc: NpcView, wearers: NpcView[], newHead: string, mo
       skipped.push(scenePath);
       continue;
     }
+    if (only) {
+      // only this character type's head handle in the scene
+      const uids = users.filter(([p]) => p === scenePath).map(([, u]) => u);
+      if (scenePath === npc.scene) uids.push(npc.uid);
+      let n = 0;
+      for (const uid of new Set(uids)) {
+        const sp = agentSpan(scene, uid, H);
+        if (!sp) continue;
+        const find = scene.slice(sp.start, sp.end);
+        const replace = find.slice();
+        replace.set(P, sp.head + 5 - sp.start);
+        replace.set(enc(dir + copy + ".prefab_baked"), sp.head + 25 - sp.start);
+        patches.push({ path: scenePath, find, replace });
+        n++;
+      }
+      if (!n) skipped.push(scenePath);
+      continue;
+    }
     patches.push({ path: scenePath, find: enc(hs + ".prefab_baked\0"), replace: enc(copy + ".prefab_baked\0") });
     patches.push({ path: scenePath, find: scene.slice(at - 20, at - 4), replace: P });
     const R = PF.Deps(res);
@@ -1078,6 +1123,7 @@ async function makeHeadMod(npc: NpcView, wearers: NpcView[], newHead: string, mo
   const up = (p: string) => p.toUpperCase();
   const actions = [
     { typeId: "v1/register-custom-resource-action", payload: { path: up(prefabPath), srcPath: up(prefabPath) } },
+    ...(only ? [{ typeId: "asset-replacement/keep-loaded", payload: { path: prefabPath } }] : []),
     { typeId: "v1/register-custom-resource-action", payload: { path: up(modelPath), srcPath: up(modelPath) } },
     ...patches.map((x) => ({ typeId: "asset-replacement/patch", payload: { path: x.path, find: hexOf(x.find), replace: hexOf(x.replace) } })),
   ];
@@ -1087,7 +1133,7 @@ async function makeHeadMod(npc: NpcView, wearers: NpcView[], newHead: string, mo
     version: "1.0.0",
     description: `Gives ${changed.join(", ")} the far-away head ${gs} (as ${copy}).`,
     dependencies: [
-      { id: "asset-replacement", minVersion: "1.2.0" },
+      { id: "asset-replacement", minVersion: only ? "1.3.0" : "1.2.0" },
       { id: "v1", minVersion: "0.2.0" },
     ],
     actions,
@@ -1099,7 +1145,7 @@ async function makeHeadMod(npc: NpcView, wearers: NpcView[], newHead: string, mo
   ]);
   const others = scenes.length - 1 - skipped.length;
   const note =
-    `Characters wearing ${hs} far away get ${gs}: ${changed.join(", ")}` +
+    (only ? `${changed.join(", ")} gets ${gs} far away (experimental: the others keep ${hs})` : `Characters wearing ${hs} far away get ${gs}: ${changed.join(", ")}`) +
     (others > 0 ? `, here and in ${others} other area${others > 1 ? "s" : ""} where they walk` : "") +
     "." +
     (skipped.length ? ` Not changed in ${skipped.map(areaOf).join(", ")} (its load list couldn't be read).` : "");
@@ -1115,6 +1161,7 @@ function FarHeadEditor({ npc, all, onClose }: { npc: NpcView; all: NpcView[]; on
   const [modId, setModId] = useState(`${(npc.alias ?? "npc").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-head`.replace(/^-+/, ""));
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [only, setOnly] = useState(false);
   useEffect(() => {
     bulkHeads()
       .then(setHeads)
@@ -1128,7 +1175,7 @@ function FarHeadEditor({ npc, all, onClose }: { npc: NpcView; all: NpcView[]; on
     setBusy(true);
     setNote("Making the mod…");
     try {
-      const { zip, note } = await makeHeadMod(npc, wearers, head, modId.trim().toLowerCase());
+      const { zip, note } = await makeHeadMod(npc, wearers, head, modId.trim().toLowerCase(), only && wearers.length > 1);
       const o = await window.__TAURI__.core.invoke<{ ok: boolean; title?: string; details?: string[] }>("package_bytes", zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength) as ArrayBuffer, {
         headers: { "file-name": `${modId}.zip`, "to-library": "1" },
       });
@@ -1145,7 +1192,7 @@ function FarHeadEditor({ npc, all, onClose }: { npc: NpcView; all: NpcView[]; on
       <p className="hint">
         Pick the head it wears far away. Its colours still come from its cell ({npc.atlases[0] ? `cell ${npc.atlases[0][1]}` : "none"}),
         mapped with the new head's own UVs.
-        {wearers.length > 1 && ` In this area ${wearers.map((w) => w.alias ?? "#" + w.uid).join(", ")} wear the same head and change with it.`}
+
         {npc.modded && " A mod already changes this character in this area: switch it off first if the new head doesn't show."}
       </p>
       <div className="far-look-body">
@@ -1167,6 +1214,18 @@ function FarHeadEditor({ npc, all, onClose }: { npc: NpcView; all: NpcView[]; on
           {npc.atlases[0] && <FarPreview head={npc.head} body={npc.body} atlas={npc.atlases[0][0]} cell={npc.atlases[0][1]} />}
           <p>New: {head ? fileName(head) : "—"}</p>
           {head && npc.atlases[0] && <FarPreview head={head} body={npc.body} atlas={npc.atlases[0][0]} cell={npc.atlases[0][1]} />}
+          {wearers.length > 1 && (
+            <div className="hint">
+              {wearers.map((w) => w.alias ?? "#" + w.uid).join(", ")} wear the same head here.
+              <label style={{ display: "block" }}>
+                <input type="radio" checked={!only} onChange={() => setOnly(false)} /> Change it for all of them
+              </label>
+              <label style={{ display: "block" }}>
+                <input type="radio" checked={only} onChange={() => setOnly(true)} /> Only {npc.alias} (experimental: the new head is
+                loaded by asset-replacement instead of the area; if it shows headless far away, this doesn't work)
+              </label>
+            </div>
+          )}
           <input value={modId} onChange={(e) => setModId(e.target.value)} aria-label="Mod folder name" />
           <button className="primary" onClick={save} disabled={!head || busy || !/^[a-z0-9_-]+$/i.test(modId.trim())}>
             Make the mod

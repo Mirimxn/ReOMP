@@ -26,6 +26,14 @@ Some files never reach the file hooks: the game reads them directly at the posit
 
 Patches from different mods coexist. A patch whose bytes contain, or are contained in, another mod's patch is rejected and logged with both mod IDs. Each write is logged (the first 20 per patch), and so is each time the named file is unpacked, with whether the bytes were in it. Since 1.2.1 everything this mod logs also goes to `omp-asset-replacement.log` in the game folder. A pattern split across two compressed chunks isn't found; nothing is changed then.
 
+## Keeping a resource loaded (1.3.0, experimental)
+
+```json
+{ "typeId": "asset-replacement/keep-loaded", "payload": { "path": "chars/population/bulk/attachments/example.prefab_baked" } }
+```
+
+Loads a scene graph resource (a prefab) about five seconds after the game starts and holds a handle to it for the rest of the session. It is for files the game only loads from an area's load list (`*.scene_baked.res`), which a patch can rename but not lengthen: the NPC editor's "only this character" far-away head keeps its head copy loaded this way, while the head it replaces stays in the list for the characters that share it. Each owner gets its own handle; the log (`omp-asset-replacement.log`) shows when loading starts and each change of `loaded` / `fixedUp`. `KeepLoaded(owner, path)` does the same from C#.
+
 ## C# API
 
 Reference `omp-lswtss-asset-replacement.dll` with `<Private>false</Private>`. All members are on `OMP.LSWTSS.AssetReplacement`.
