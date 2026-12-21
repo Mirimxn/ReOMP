@@ -65,6 +65,8 @@ public partial class GalaxyUnleashed
 
         int _age;
 
+        public Vector3? Position => _transform == nint.Zero ? null : _transform.PositionNativeData.ToVector3();
+
         string FetchPosition() => _transform == nint.Zero ? "?" : _transform.PositionNativeData.ToVector3().ToString();
 
         public void Update()

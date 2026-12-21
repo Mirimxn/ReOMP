@@ -59,7 +59,33 @@ public partial class GalaxyUnleashed
 
                 _instance.LogVehicleSpawn($"  parent {(parent == nint.Zero ? "world root" : parent.GetName())}");
 
-                var vehicle = new SpawnedVehicle(world, parent, _prefabResource.FetchCApi1Prefab(), playerPosition + heading * distance + new Vector3(0f, 1f, 0f),
+                // never on top of a vehicle spawned before: two vehicles started inside each other crashed the game
+                // (a V35 landspeeder placed on a speeder bike spawned at the same spot seconds earlier)
+                var spot = playerPosition + heading * distance + new Vector3(0f, 1f, 0f);
+
+                for (var tries = 0; tries < 12; tries++)
+                {
+                    var clear = true;
+
+                    foreach (var other in _instance._spawnedVehicles)
+                    {
+                        if (other.Position is Vector3 at && Vector2.Distance(new Vector2(at.X, at.Z), new Vector2(spot.X, spot.Z)) < 3f)
+                        {
+                            clear = false;
+
+                            break;
+                        }
+                    }
+
+                    if (clear)
+                    {
+                        break;
+                    }
+
+                    spot += heading * 3f;
+                }
+
+                var vehicle = new SpawnedVehicle(world, parent, _prefabResource.FetchCApi1Prefab(), spot,
                     MathF.Atan2(heading.X, heading.Z) * 180f / MathF.PI);
 
                 _instance.RememberVehicleKind(_vehicleInfo.PrefabResourcePath, vehicle.Kind);
