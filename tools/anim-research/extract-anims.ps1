@@ -6,8 +6,8 @@ $game = 'C:\Program Files (x86)\Steam\steamapps\common\LEGO Star Wars - The Skyw
 $out = Join-Path $PSScriptRoot $Out
 $pattern = $Pattern
 if ($Search) {
-  # files whose path contains the search text, plus the minifig and astromech skeletons
-  $pattern = [regex]::Escape($Search.Trim().ToLower().Replace('\','/')) + '|^chars/super_character/super_minifig/super_minifig_skeleton_dx11\.ghg$|^chars/super_character/super_astromech/super_astromech_dx11\.ghg$'
+  # files whose path contains the search text, plus the minifig body, its X-ray skeleton model and the astromech
+  $pattern = [regex]::Escape($Search.Trim().ToLower().Replace('\','/')) + '|^chars/super_character/super_minifig/super_minifig_dx11\.ghg$|^chars/super_character/super_minifig/super_minifig_skeleton_dx11\.ghg$|^chars/super_character/super_astromech/super_astromech_dx11\.ghg$'
   $Unpack = $true
 }
 $cap = 350MB
