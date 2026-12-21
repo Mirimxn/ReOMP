@@ -1,14 +1,34 @@
 # Read-only: lists every file in the game's GAME*.DAT archives and copies out a few animation-related
 # files (still packed) into .\anim-research next to this script. Nothing in the game folder is changed.
-param([string]$Pattern = '^chars/minifig/clonetrooper/|^chars/super_character/super_minifig/|^chars/super_character/super_face/animation/|^chars/droids/r2d2/', [string]$Out = 'anim-research')
+param([string]$Pattern = '^chars/minifig/clonetrooper/|^chars/super_character/super_minifig/|^chars/super_character/super_face/animation/|^chars/droids/r2d2/', [string]$Out = 'anim-research', [string]$Search = '', [switch]$Unpack)
 $ErrorActionPreference = 'Stop'
 $game = 'C:\Program Files (x86)\Steam\steamapps\common\LEGO Star Wars - The Skywalker Saga'
 $out = Join-Path $PSScriptRoot $Out
 $pattern = $Pattern
+if ($Search) {
+  # files whose path contains the search text, plus the minifig and astromech skeletons
+  $pattern = [regex]::Escape($Search.Trim().ToLower().Replace('\','/')) + '|^chars/super_character/super_minifig/super_minifig_skeleton_dx11\.ghg$|^chars/super_character/super_astromech/super_astromech_dx11\.ghg$'
+  $Unpack = $true
+}
 $cap = 350MB
 Add-Type -Language CSharp -TypeDefinition @'
 using System; using System.IO; using System.Text; using System.Collections.Generic; using System.Text.RegularExpressions;
 public static class DatX {
+  [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern bool SetDllDirectory(string p);
+  [System.Runtime.InteropServices.DllImport("oo2core_8_win64.dll")] static extern long OodleLZ_Decompress(byte[] src, long srcLen, byte[] dst, long dstLen, int fuzz, int crc, int verbose, IntPtr dstBase, long e, IntPtr cb, IntPtr cbCtx, IntPtr scratch, long scratchSize, int threadPhase);
+  public static bool DoUnpack = false; public static int Failed = 0;
+  // archive entries are chunks: 4cc, packed size, unpacked size, data ('OODL' = Oodle, equal sizes = stored)
+  static byte[] Unpack(byte[] z, int size) {
+    var o = new byte[size]; int r = 0, w = 0;
+    while (r + 12 <= z.Length && w < size) {
+      string cc = Encoding.ASCII.GetString(z, r, 4); int cs = BitConverter.ToInt32(z, r + 4), ds = BitConverter.ToInt32(z, r + 8);
+      if (cs == ds) Buffer.BlockCopy(z, r + 12, o, w, ds);
+      else if (cc == "OODL") { var src = new byte[cs]; Buffer.BlockCopy(z, r + 12, src, 0, cs); var dst = new byte[ds];
+        if (OodleLZ_Decompress(src, cs, dst, ds, 1, 0, 0, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, 3) != ds) return null;
+        Buffer.BlockCopy(dst, 0, o, w, ds); }
+      else return null;
+      w += ds; r += 12 + cs; }
+    return w == size ? o : null; }
   static uint BE32(byte[] b, int o) { return (uint)((b[o] << 24) | (b[o+1] << 16) | (b[o+2] << 8) | b[o+3]); }
   static int BE16(byte[] b, int o) { return (b[o] << 8) | b[o+1]; }
   static ulong Fnv64(string s) { ulong h = 0xcbf29ce484222325UL; foreach (char ch in s) { int c = ch; if (c >= 97 && c <= 122) c -= 32; h ^= (ulong)(c & 0xff); h *= 0x100000001b3UL; } return h; }
@@ -43,13 +63,16 @@ public static class DatX {
         string path = s.Replace('\\', '/').ToLowerInvariant();
         list.WriteLine(name + "\t" + path + "\t" + ss[k] + "\t" + zs[k] + "\t" + pk[k]);
         if (rx.IsMatch(path) && Total + zs[k] <= cap) {
-          string dest = Path.Combine(outDir, "raw", path.Replace('/', '\\') + ".raw"); Directory.CreateDirectory(Path.GetDirectoryName(dest));
-          File.WriteAllBytes(dest, ReadAt(fs, offs[k], (int)zs[k])); Total += zs[k]; copied++;
+          var raw = ReadAt(fs, offs[k], (int)zs[k]); byte[] full = DoUnpack ? (zs[k] == ss[k] && pk[k] == 0 ? raw : Unpack(raw, (int)ss[k])) : null;
+          if (DoUnpack && full == null) Failed++;
+          string dest = full != null ? Path.Combine(outDir, "files", path.Replace('/', '\\')) : Path.Combine(outDir, "raw", path.Replace('/', '\\') + ".raw");
+          Directory.CreateDirectory(Path.GetDirectoryName(dest)); File.WriteAllBytes(dest, full ?? raw); Total += zs[k]; copied++;
           manifest.WriteLine(name + "\t" + path + "\t" + ss[k] + "\t" + zs[k] + "\t" + pk[k] + "\t" + offs[k]); } }
       return name + ": " + named + " of " + paths.Count + " names found, " + copied + " files copied";
     } } }
 '@
 New-Item -ItemType Directory -Force -Path $out | Out-Null
+if ($Unpack) { [DatX]::SetDllDirectory($game) | Out-Null; [DatX]::DoUnpack = $true }
 $list = New-Object System.IO.StreamWriter (Join-Path $out 'all-files.tsv')
 $manifest = New-Object System.IO.StreamWriter (Join-Path $out 'copied.tsv')
 try {
@@ -60,3 +83,5 @@ try {
 } finally { $list.Close(); $manifest.Close() }
 Write-Host ''
 Write-Host ('Done. Copied ' + [math]::Round([DatX]::Total / 1MB, 1) + ' MB into ' + $out) -ForegroundColor Green
+if ($Unpack) { Write-Host ('Unpacked files are in ' + (Join-Path $out 'files')) -ForegroundColor Green }
+if ([DatX]::Failed) { Write-Host ([string][DatX]::Failed + ' files could not be unpacked; they were left packed in the raw folder.') -ForegroundColor Yellow }
