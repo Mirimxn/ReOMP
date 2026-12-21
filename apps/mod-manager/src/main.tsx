@@ -1385,6 +1385,8 @@ function App() {
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<Tab>("mods");
+  // the Game section folds away beside "Add mod ZIPs…"; null = open only while no game is ticked
+  const [gameOpen, setGameOpen] = useState<boolean | null>(null);
   // a background character the NPC editor sent to the character maker
   const [npcEdit, setNpcEdit] = useState<NpcEdit | null>(null);
   const [query, setQuery] = useState("");
@@ -1456,10 +1458,15 @@ function App() {
 
   if (!library) return <main className="app">Loading…</main>;
 
+  const showGame = gameOpen ?? !library.targets.some((t) => t.enabled);
+
   return (
     <main className={`app${dragging && !DROP_TABS.has(tab) ? " dragging" : ""}`}>
       <header>
-        <h1>ReOMP Mod Manager</h1>
+        <div className="title">
+          <h1>ReOMP Mod Manager</h1>
+          {library.ompVersion && <span className="version">{library.ompVersion}</span>}
+        </div>
         <nav className="tabs">
           {TABS.map(([id, label]) => (
             <button key={id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
@@ -1478,6 +1485,15 @@ function App() {
           Start the game
         </button>
         {tab === "mods" ? (
+          <span className="header-actions">
+          <button
+            className={showGame ? "active" : ""}
+            aria-expanded={showGame}
+            title="Which games OMP and your mods are installed into"
+            onClick={() => setGameOpen(!showGame)}
+          >
+            Game {showGame ? "▴" : "▾"}
+          </button>
           <button
             disabled={busy || !library.libraryDir}
             title="Mod ZIPs, or a CHARACTERPALETTEDATA.PRJ you edited: its colour changes become a mod of their own. You can also drop them on this window."
@@ -1485,6 +1501,7 @@ function App() {
           >
             {busy ? "Adding…" : "Add mod ZIPs…"}
           </button>
+          </span>
         ) : (
           <span />
         )}
@@ -1506,13 +1523,13 @@ function App() {
       {tab === "meshes" && <ToolPage src="forge.html" title="Forge" targets={library.targets} game />}
       {PLANNED.has(tab) && <Planned label={TABS.find(([id]) => id === tab)![1]} />}
       <div hidden={tab !== "mods"}>
-      <section>
+      <DeployBanner status={library.deploy} onRetry={() => invoke("retry_deploy").then(refresh)} />
+      <section hidden={!showGame}>
         <h2>Game</h2>
         <p className="hint">
           Tick a game to install OMP{library.ompVersion ? ` (${library.ompVersion})` : ""} and your enabled mods into it.
           Changes are applied automatically. Your old <code>mods</code> folder is kept in <code>legacy-mods</code>.
         </p>
-        <DeployBanner status={library.deploy} onRetry={() => invoke("retry_deploy").then(refresh)} />
         <ul className="mods">
           {library.targets.map((t) => (
             <TargetRow key={t.kind} target={t} onOutcome={showOutcome} />
