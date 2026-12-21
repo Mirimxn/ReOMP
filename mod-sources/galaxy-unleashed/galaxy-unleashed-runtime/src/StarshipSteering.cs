@@ -21,7 +21,7 @@ public partial class GalaxyUnleashed
     // the drive of a starship: on its root or in its Drive child entity
     static SpaceDrive.NativeHandle FindSpaceDrive(ApiEntity.NativeHandle vehicle)
     {
-        var drive = (SpaceDrive.NativeHandle)vehicle.FindComponentByTypeNameRecursive(SpaceDrive.Info.ApiClassName, true);
+        var drive = (SpaceDrive.NativeHandle)(nint)vehicle.FindComponentByTypeNameRecursive(SpaceDrive.Info.ApiClassName, true);
 
         if (drive != nint.Zero)
         {
@@ -30,12 +30,12 @@ public partial class GalaxyUnleashed
 
         var driveEntity = vehicle.FindChildEntity("Drive");
 
-        return driveEntity == nint.Zero ? default : (SpaceDrive.NativeHandle)driveEntity.FindComponentByTypeName(SpaceDrive.Info.ApiClassName);
+        return driveEntity == nint.Zero ? default : (SpaceDrive.NativeHandle)(nint)driveEntity.FindComponentByTypeName(SpaceDrive.Info.ApiClassName);
     }
 
     class StarshipTuning
     {
-        readonly SpaceDrive.NativeHandle _drive;
+        SpaceDrive.NativeHandle _drive;   // not readonly: its properties are set
 
         readonly Vector3 _angularSpeed;
 

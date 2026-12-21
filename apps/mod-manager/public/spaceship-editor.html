@@ -223,6 +223,7 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
         <label id="vehRow" hidden>Vehicle name <input id="vehName" type="text" spellcheck="false" placeholder="for example Red Gunship"></label>
         <label id="driveRow" hidden title="The new vehicle is a copy of this vehicle (how it drives or flies, its camera, collision and weapons) showing your model instead of its own. For example the AAT makes a ship drive on the ground.">Drives like
           <select id="driveLike"><option value="">Its own vehicle</option></select></label>
+        <label id="animRow" hidden style="flex-direction:row;align-items:center;gap:6px"><input id="ownAnims" type="checkbox" checked> Keep its own animations</label>
         <label>Mod name <input id="modName" type="text" spellcheck="false" placeholder="hangar-vehicle"></label>
         <button class="btn" id="modBtn" type="button">Make mod</button>
       </details>
@@ -1357,7 +1358,31 @@ async function makeVehicleMod(){
       const cp = (cdir + N + '_dx11.' + ext).toUpperCase();
       reg(cp, PF.retargetHeader(PF.renameInHeader(await REOMP.readGame(ce), stem, N), cp), true);
     }
-    const pre = PF.apply(tpl, {parts: [], internalName: P, pathSwaps: [{from, path: gp.toLowerCase(), id}]}, {textures: []});
+    const swaps = [{from, path: gp.toLowerCase(), id}];
+    // driving like another vehicle: its animation set (.pod_baked) and skeleton (.dno) swapped back for this model's own,
+    // taken from the game's prefab that draws this model, so the model keeps its own animations
+    if (like && $('#ownAnims').checked){
+      let own = null;
+      for (const e of cands){ const b = await REOMP.readGame(e); let c; try { c = PF.readCharacter(b); } catch (err){ continue; }
+        if (c.renders.some(r => r.model && (r.model.path || '').toLowerCase() === lowOwn)){ own = b; break; } }
+      if (!own) throw new Error('no vehicle prefab in ' + dir + ' uses this model, so its animations can\'t be found (untick "Keep its own animations")');
+      const depsOf = b => { const D = PF.Deps(b), r = []; for (let k = 0; k < D.nrec; k++) r.push(D.path(D.recNode(k)).toLowerCase()); return r; };
+      const pick = (paths, folder) => ({
+        pod: paths.find(p => p.startsWith(folder) && /\/animation\/[^/]*\.pod_baked$/.test(p)),
+        dno: paths.find(p => p.startsWith(folder) && /^[^/]*\.dno$/.test(p.slice(folder.length))),
+      });
+      const mine = pick(depsOf(own), dir), theirs = pick(depsOf(tpl), C.selfPath.toLowerCase().replace(/[^/]*$/, ''));
+      const idOf = (b, path) => { const low = new Uint8Array(b.length); for (let i = 0; i < b.length; i++){ const c = b[i]; low[i] = c >= 65 && c <= 90 ? c + 32 : c; }
+        const t = PF.enc(path); outer: for (let i = 25; i + t.length <= low.length; i++){ for (let k = 0; k < t.length; k++) if (low[i + k] !== t[k]) continue outer;
+          const h = i - 25; if (b[h] === 2 && b[h + 1] === 0 && b[h + 2] === 0 && b[h + 3] === 0 && b[h + 4] === 1) return b.slice(h + 5, h + 21); }
+        return null; };
+      for (const k of ['pod', 'dno']){
+        if (!mine[k] || !theirs[k] || mine[k] === theirs[k]) continue;
+        const rid = idOf(own, mine[k]);
+        if (rid) swaps.push({from: theirs[k], path: mine[k], id: rid});
+      }
+    }
+    const pre = PF.apply(tpl, {parts: [], internalName: P, pathSwaps: swaps}, {textures: []});
     reg(pre.selfPath.toUpperCase(), pre.data, true);
     const row = 'Hangar_' + P;
     actions.push({typeId: 'v1/register-custom-vehicle-action', payload: {id: row, name: veh, templateMatch: '/' + C.selfPath.split('/').pop().replace(/\.prefab_baked$/i, '.prefab').toLowerCase(),
@@ -1375,7 +1400,7 @@ async function makeVehicleMod(){
 let driveListed = false;
 $('#modKind').addEventListener('change', async () => {
   const isNew = $('#modKind').value === 'new';
-  $('#vehRow').hidden = $('#driveRow').hidden = !isNew;
+  $('#vehRow').hidden = $('#driveRow').hidden = $('#animRow').hidden = !isNew;
   if (isNew && !driveListed && window.REOMP){ driveListed = true;
     try {
       const list = (await REOMP.gameFiles(/^chars\/vehicles\/[^/]+\/[^/]+\.prefab_baked$/i)).map(e => e.path.toLowerCase());
