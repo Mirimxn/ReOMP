@@ -47,6 +47,17 @@ window.REOMP = (() => {
       if (!o.ok) throw new Error([o.title, ...(o.details || [])].filter(Boolean).join(" "));
       return "Added " + name + " to your mods. Enable it in the Mods tab." + (o.details && o.details.length ? " " + o.details.join(" ") : "");
     },
+    // an installed mod's mod.json (text), by its id
+    async manifest(id) {
+      return invoke("mod_manifest", { id });
+    },
+    // replaces files inside an installed mod with those of `zip` (paths relative to the mod folder, mod.json included),
+    // the same update the Bacta Tank makes; resolves to the manager's message
+    async update(id, zip) {
+      const o = await invoke("package_update", zip instanceof Uint8Array ? zip : new Uint8Array(zip), { headers: { "mod-id": id } });
+      if (!o.ok) throw new Error([o.title, ...(o.details || [])].filter(Boolean).join(" "));
+      return (o.details || []).join(" ");
+    },
     // resolves to the message to show ("Saved C:\…\file.gsc.") or "" when the dialog was closed
     async save(name, bytes) {
       const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);

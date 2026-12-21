@@ -219,7 +219,7 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
       <button class="btn" id="fbxBtn" type="button">Export shown parts as FBX (with colors)</button>
       <details class="modbox" id="modBox" hidden>
         <summary>Save as a mod…</summary>
-        <label>Kind <select id="modKind"><option value="replace">A replacement for this game model</option><option value="new">A new vehicle (a copy with these colors)</option></select></label>
+        <label>Kind <select id="modKind"><option value="replace">A replacement for this game model</option><option value="new">A new vehicle (a copy with these colors)</option><option value="update" disabled>An update to its own mod</option></select></label>
         <label id="vehRow" hidden>Vehicle name <input id="vehName" type="text" spellcheck="false" placeholder="for example Red Gunship"></label>
         <label id="driveRow" hidden title="The new vehicle is a copy of this vehicle (how it drives or flies, its camera, collision and weapons) showing your model instead of its own. For example the AAT makes a ship drive on the ground.">Drives like
           <select id="driveLike"><option value="">Its own vehicle</option></select></label>
@@ -1138,7 +1138,17 @@ function setScope(s){
 
 /* ---------- loading ---------- */
 function showError(msg){ $('#dropErr').textContent = msg; $('#drop').hidden = false; $('#busy').hidden = true; }
+// the installed mod the open model came from (opened from Game vehicles), for "An update to its own mod"
+let ownerMod = null;
+function showOwnerMod(){
+  const o = document.querySelector('#modKind option[value="update"]');
+  if (!o) return;
+  o.disabled = !ownerMod;
+  o.textContent = ownerMod ? 'An update to its own mod (' + ownerMod + ')' : 'An update to its own mod (open the model from Game vehicles)';
+  if (!ownerMod && $('#modKind').value === 'update'){ $('#modKind').value = 'replace'; $('#modKind').dispatchEvent(new Event('change')); }
+}
 async function loadFile(file){
+  ownerMod = null; showOwnerMod();
   $('#dropErr').textContent = ''; $('#busy').hidden = false;
   await new Promise(r => setTimeout(r, 30));
   try {
@@ -1288,7 +1298,8 @@ applyTheme(); resize();
       const name = e.path.split('/').pop();
       b.append(name, el('small', null, e.path.slice(0, -name.length) + ' · ' + e.from));
       b.addEventListener('click', async () => {
-        try { const bytes = await REOMP.readGame(e); await loadFile(new File([bytes], name.toUpperCase())); }
+        try { const bytes = await REOMP.readGame(e); await loadFile(new File([bytes], name.toUpperCase()));
+          ownerMod = e.from.startsWith('mod ') ? e.from.slice(4) : null; showOwnerMod(); }
         catch (err){ showError('Could not read ' + name + ': ' + ((err && err.message) || err)); }
       });
       list.append(b);
@@ -1319,6 +1330,15 @@ async function makeVehicleMod(){
   const reg = (path, data, asNew) => { files.push([path, data]);
     if (!asNew && archived){ deps.add('asset-replacement'); actions.push({typeId: 'asset-replacement/register', payload: {path: path.toLowerCase(), srcPath: path}}); }
     else { deps.add('v1'); actions.push({typeId: 'v1/register-custom-resource-action', payload: {path: path.toUpperCase(), srcPath: path}}); } };
+  if (kind === 'update'){   // the recolored model goes back into the mod it came from, where its mod.json puts it
+    if (!ownerMod) throw new Error('open the model from Game vehicles to update the mod it came from');
+    let mj;
+    try { mj = JSON.parse(await REOMP.manifest(ownerMod)); } catch (e){ throw new Error('could not read the mod.json of ' + ownerMod + ': ' + ((e && e.message) || e)); }
+    const act = (mj.actions || []).find(a => a.payload && typeof a.payload.path === 'string' && typeof a.payload.srcPath === 'string' && a.payload.path.toLowerCase() === lowOwn);
+    if (!act) throw new Error(ownerMod + "'s mod.json doesn't declare " + lowOwn);
+    const how = await REOMP.update(ownerMod, PF.zip([['mod.json', PF.enc(JSON.stringify(mj, null, 2))], [act.payload.srcPath, out]]));
+    return 'Updated ' + ownerMod + ' with the new colors.' + (how ? ' ' + how : '') + (vertsChanged ? '' : ' Nothing was painted, so the model keeps its colors.');
+  }
   let name = $('#modName').value, desc;
   if (kind === 'replace'){
     reg(own.toUpperCase(), out, false);
@@ -1400,6 +1420,7 @@ async function makeVehicleMod(){
 let driveListed = false;
 $('#modKind').addEventListener('change', async () => {
   const isNew = $('#modKind').value === 'new';
+  $('#modName').disabled = $('#modKind').value === 'update';
   $('#vehRow').hidden = $('#driveRow').hidden = $('#animRow').hidden = !isNew;
   if (isNew && !driveListed && window.REOMP){ driveListed = true;
     try {

@@ -88,6 +88,7 @@
           <option value="head">New head accessory</option>
           <option value="body">New body accessory (pauldron, kama…)</option>
           <option value="item">New item (held in the hand)</option>
+          <option value="update" disabled>Update its own mod</option>
         </select>
         <span>Name</span><input id="modMesh" placeholder="name of the new mesh" style="background:#262a32;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 8px">
         <span>Mod</span><input id="modId" placeholder="mod folder name" style="background:#262a32;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 8px">
@@ -1243,6 +1244,7 @@ function vcPanel() {
 }
 $("vcReset").onclick = () => { S.vc.clear(); vcPanel(); vcRedraw(); refresh(); };
 async function openGsc(file) {
+  S.ownerMod = null;   // set again when opened from Game meshes out of an installed mod
   try {
     const bytes = await readFile(file);
     const gsc = Core.loadGSC(bytes);
@@ -1600,11 +1602,17 @@ window.FORGE = (() => {
   function refresh() {
     syncDummy();
     modSec.hidden = !S.gsc;
-    const k = kindSel.value, replace = k === "replace";
+    // "Update its own mod": the mesh was opened from Game meshes out of an installed mod
+    { const o = kindSel.querySelector('option[value="update"]'); const owner = S.gsc && S.ownerMod;
+      o.disabled = !owner; o.textContent = owner ? "Update its own mod (" + owner + ")" : "Update its own mod (open the mesh from Game meshes)";
+      if (!owner && kindSel.value === "update") kindSel.value = "replace"; }
+    const k = kindSel.value, update = k === "update", replace = k === "replace" || update;
     meshIn.disabled = replace;
+    modIn.disabled = update;
     const ready = !!S.gsc && (S.assign.size > 0 || S.vc.size > 0);   // new parts, or only new vertex colours
     let why = "";
     if (!S.gsc) why = "";
+    else if (update) why = "Puts the changed mesh back into " + S.ownerMod + ", in place of its " + (S.gamePath || "mesh") + ".";
     else if (replace) why = S.gamePath ? "Replaces " + S.gamePath + " for every character that uses it." : "Open the mesh from Game meshes (or type its game path below) so the mod knows what it replaces.";
     else {
       const ref = stemOf();
@@ -1659,6 +1667,16 @@ window.FORGE = (() => {
     const files = [], actions = [];
     const reg = (path, data) => { files.push([path, data]); actions.push({ typeId: "asset-replacement/register", payload: { path: path.toLowerCase(), srcPath: path } }); };
     const kind = kindSel.value;
+    if (kind === "update") {   // into the mod it came from, at the file its mod.json registers for this game path
+      if (!S.ownerMod || !S.gamePath) throw new Error("open the mesh from Game meshes to update the mod it came from");
+      let mj;
+      try { mj = JSON.parse(await REOMP.manifest(S.ownerMod)); } catch (e) { throw new Error("could not read the mod.json of " + S.ownerMod + ": " + ((e && e.message) || e)); }
+      const act = (mj.actions || []).find(a => a.payload && typeof a.payload.path === "string" && typeof a.payload.srcPath === "string" && a.payload.path.toLowerCase() === S.gamePath.toLowerCase());
+      if (!act) throw new Error(S.ownerMod + "'s mod.json doesn't declare " + S.gamePath);
+      const how = await REOMP.update(S.ownerMod, PF.zip([["mod.json", PF.enc(JSON.stringify(mj, null, 2))], [act.payload.srcPath, r.data]]));
+      log("Updated " + S.ownerMod + "." + (how ? " " + how : ""), "o");
+      return;
+    }
     if (kind === "replace") reg(S.gamePath.toUpperCase(), r.data);
     else {
       const ref = stemOf(), U = fitName(meshIn.value || (asIs && (S.gscName || "").replace(/(_dx11)?\.gsc$/i, "")) || "new", ref.length), dir = dirOf();
@@ -1709,7 +1727,7 @@ window.FORGE = (() => {
           try {
             const bytes = await REOMP.readGame(e);
             await openGsc(new File([bytes], name.toUpperCase()));
-            S.gamePath = e.path; S.companions = {};
+            S.gamePath = e.path; S.companions = {}; S.ownerMod = e.from.startsWith("mod ") ? e.from.slice(4) : null;
             for (const x of ["pc_shaders", "nxg_textures"]) {
               const [c] = await REOMP.gameFiles(new RegExp("^" + e.path.replace(/\.gsc$/i, "." + x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i"));
               if (c) S.companions[x] = await REOMP.readGame(c);
