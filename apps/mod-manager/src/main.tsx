@@ -941,6 +941,244 @@ function FarLookEditor({ npc, area, onClose }: { npc: NpcView; area: string; onC
   );
 }
 
+// The character maker's file library (prefab.js, built into forge-lib.js), for copying game files.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let pfPromise: Promise<any> | null = null;
+const pfLib = () =>
+  (pfPromise ??= fetch("/forge-lib.js")
+    .then((r) => r.text())
+    .then((src) => new Function(src + "\nreturn PF;")()));
+const enc = (t: string) => new TextEncoder().encode(t);
+const hexOf = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+function findBytes(d: Uint8Array, p: Uint8Array, from = 0): number {
+  for (let i = d.indexOf(p[0], from); i >= 0 && i <= d.length - p.length; i = d.indexOf(p[0], i + 1)) {
+    let j = 1;
+    while (j < p.length && d[i + j] === p[j]) j++;
+    if (j === p.length) return i;
+  }
+  return -1;
+}
+const rand16 = () => crypto.getRandomValues(new Uint8Array(16));
+const gameFile = async (path: string) => new Uint8Array(await invoke<ArrayBuffer>("npc_file", { path }));
+const AGENT_TYPES = "systems/population/agenttypesdata.prj";
+const STATIC_AGENT_TYPES = "systems/population/staticagenttypesdata.prj";
+
+/// The far-away heads the game's agent types use (".../x.prefab" there; the files are ".prefab_baked").
+async function bulkHeads(): Promise<string[]> {
+  const text = latin1((await gameFile(AGENT_TYPES)).buffer as ArrayBuffer);
+  const all = [...text.matchAll(/chars\/population\/bulk\/[a-z0-9_\/]+\.prefab(?=\0)/gi)].map((m) => m[0].toLowerCase() + "_baked");
+  return [...new Set(all)].filter((p) => p.startsWith("chars/population/bulk/attachments/")).sort();
+}
+
+/// A mod that gives a background character another far-away head, as `corusclone-test` 1.0.14 did by hand.
+/// The game loads an area's far-away heads from the area's load list (`*_population.scene_baked.res`), which
+/// can only be changed in place, so the new head is a copy of the chosen one under a name of the old head's
+/// length: the area scene's head handle, the load list's records for the head and its model, and the agent
+/// type's head all point at the copy with the same new IDs. Every character of those areas wearing the old
+/// head changes with it.
+async function makeHeadMod(npc: NpcView, wearers: NpcView[], newHead: string, modId: string): Promise<{ zip: Uint8Array; note: string }> {
+  const PF = await pfLib();
+  const H = (npc.head ?? "").toLowerCase();
+  const hm = /^(.*\/)([a-z0-9_]+)\.prefab_baked$/.exec(H);
+  if (!hm) throw new Error("this character has no far-away head file");
+  const [, dir, hs] = hm;
+  const gm = /^(.*\/)([a-z0-9_]+)\.prefab_baked$/.exec(newHead.toLowerCase());
+  if (!gm) throw new Error("choose a head");
+  const gs = gm[2];
+  if (gs === hs) throw new Error("that is its head already");
+  // the copy's name: the new head's, cut or filled to the old one's length, with a code of this mod
+  let h = 0;
+  for (const c of modId + "|" + newHead) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const code = h.toString(36).slice(-3).padStart(3, "0");
+  let copy = gs.slice(0, Math.max(0, hs.length - 4)) + "_" + code;
+  while (copy.length < hs.length) copy += "x";
+  copy = copy.slice(0, hs.length);
+  if (hs.length < 8) throw new Error("the old head's name is too short to fit a copy");
+  // the new head and its model
+  const gPrefab = await gameFile(newHead);
+  const D = PF.Deps(gPrefab);
+  let gModel = "";
+  for (let k = 0; k < D.nrec; k++) {
+    const p = String(D.path(D.recNode(k))).toLowerCase();
+    if (/\.model$/.test(p) && !/_lod\d/.test(p)) gModel = p;
+  }
+  if (!gModel) throw new Error(fileName(newHead) + " names no model");
+  const gModelFile = await gameFile(gModel.replace(/\.model$/, "_dx11.model"));
+  const P = rand16(), M = rand16(), M2 = rand16();
+  const modelDir = gModel.slice(0, gModel.lastIndexOf("/") + 1);
+  // the copy of the head: its model renamed, its own source name (the ID agent types know it by) and its header
+  const C = PF.readCharacter(gPrefab);
+  let cp: Uint8Array = PF.apply(
+    gPrefab,
+    { internalName: C.baseName, keepId: true, pathSwaps: [{ from: gModel, path: modelDir + copy + ".model", id: M }] },
+    { textures: [] },
+  ).data;
+  {
+    const hdr = new DataView(cp.buffer, cp.byteOffset).getUint32(0) + 4;
+    const lower = cp.map((c) => (c >= 65 && c <= 90 ? c + 32 : c));
+    const at = findBytes(lower.subarray(0, hdr), enc("/" + gs + ".prefab\0"));
+    if (at >= 0) cp.set(P, at + gs.length + 9);
+  }
+  const prefabPath = dir + copy + ".prefab_baked";
+  const modelPath = modelDir + copy + "_dx11.model";
+  const selfOf = (b: Uint8Array, name: string) => String(PF.selfPath(b)).replace(/[^/]*$/, name);
+  cp = PF.retargetHeader(cp, selfOf(gPrefab, copy + ".prefab_baked"), P);
+  const cm: Uint8Array = PF.retargetHeader(gModelFile, selfOf(gModelFile, copy + "_dx11.model"), M2);
+  // the areas: this one, and every other where these character types walk with the same head
+  const uids = wearers.map((w) => w.uid);
+  const users = await invoke<[string, number, string | null][]>("npc_uid_scenes", { uids });
+  const scenes = [...new Set([npc.scene, ...users.filter(([, , head]) => (head ?? "").toLowerCase() === H).map(([p]) => p)])];
+  const patches: { path: string; find: Uint8Array; replace: Uint8Array }[] = [];
+  const skipped: string[] = [];
+  for (const scenePath of scenes) {
+    const scene = await gameFile(scenePath);
+    const res = await gameFile(scenePath + ".res").catch(() => null);
+    const at = findBytes(scene, enc(H + "\0"));
+    if (!res || at < 21 || scene[at - 21] !== 1) {
+      skipped.push(scenePath);
+      continue;
+    }
+    patches.push({ path: scenePath, find: enc(hs + ".prefab_baked\0"), replace: enc(copy + ".prefab_baked\0") });
+    patches.push({ path: scenePath, find: scene.slice(at - 20, at - 4), replace: P });
+    const R = PF.Deps(res);
+    for (const [suffix, nid] of [
+      [".prefab_baked", P],
+      ["_dx11.model", M2],
+      [".model", M],
+    ] as const) {
+      let rec: Uint8Array | null = null;
+      for (let k = 0; k < R.nrec; k++) if (String(R.path(R.recNode(k))).toLowerCase().endsWith("/" + hs + suffix)) rec = R.recs[k];
+      if (!rec) {
+        if (suffix === ".prefab_baked") throw new Error(areaOf(scenePath) + "'s load list doesn't list " + hs);
+        continue;
+      }
+      patches.push({ path: scenePath + ".res", find: enc(hs + suffix + "\0"), replace: enc(copy + suffix + "\0") });
+      patches.push({ path: scenePath + ".res", find: rec.slice(28, 44), replace: nid });
+    }
+  }
+  // the character types' own head (agent types: ".../x.prefab" with the ID the head's source name has)
+  for (const w of wearers) {
+    if (!w.alias) continue;
+    const typesPath = w.standing ? STATIC_AGENT_TYPES : AGENT_TYPES;
+    const types = await gameFile(typesPath);
+    const name = enc(w.alias + "\0");
+    const lead = new Uint8Array(4 + name.length);
+    new DataView(lead.buffer).setUint32(0, name.length, true);
+    lead.set(name, 4);
+    const a = findBytes(types, lead);
+    const hp = a < 0 ? -1 : findBytes(types, enc(dir + hs + ".prefab\0"), a);
+    if (a < 0 || hp < 0 || hp - a > 2000 || types[hp - 21] !== 1) continue;
+    const end = hp + dir.length + hs.length + 8;
+    const find = types.slice(a, end);
+    const replace = find.slice();
+    replace.set(P, hp - 20 - a);
+    replace.set(enc(copy), hp + dir.length - a);
+    if (!patches.some((x) => x.path === typesPath && hexOf(x.find) === hexOf(find))) patches.push({ path: typesPath, find, replace });
+  }
+  const up = (p: string) => p.toUpperCase();
+  const actions = [
+    { typeId: "v1/register-custom-resource-action", payload: { path: up(prefabPath), srcPath: up(prefabPath) } },
+    { typeId: "v1/register-custom-resource-action", payload: { path: up(modelPath), srcPath: up(modelPath) } },
+    ...patches.map((x) => ({ typeId: "asset-replacement/patch", payload: { path: x.path, find: hexOf(x.find), replace: hexOf(x.replace) } })),
+  ];
+  const changed = wearers.map((w) => w.alias ?? "#" + w.uid);
+  const manifest = {
+    name: `${npc.alias ?? "character"} far-away head`,
+    version: "1.0.0",
+    description: `Gives ${changed.join(", ")} the far-away head ${gs} (as ${copy}).`,
+    dependencies: [
+      { id: "asset-replacement", minVersion: "1.2.0" },
+      { id: "v1", minVersion: "0.2.0" },
+    ],
+    actions,
+  };
+  const zip: Uint8Array = PF.zip([
+    [modId + "/mod.json", enc(JSON.stringify(manifest, null, 2))],
+    [modId + "/" + up(prefabPath), cp],
+    [modId + "/" + up(modelPath), cm],
+  ]);
+  const others = scenes.length - 1 - skipped.length;
+  const note =
+    `Characters wearing ${hs} far away get ${gs}: ${changed.join(", ")}` +
+    (others > 0 ? `, here and in ${others} other area${others > 1 ? "s" : ""} where they walk` : "") +
+    "." +
+    (skipped.length ? ` Not changed in ${skipped.map(areaOf).join(", ")} (its load list couldn't be read).` : "");
+  return { zip, note };
+}
+const areaOf = (scenePath: string) => fileName(scenePath).replace(/_population\.scene_baked$/i, "");
+
+/// Choose another far-away head for a background character (and every character of the area wearing the same one).
+function FarHeadEditor({ npc, all, onClose }: { npc: NpcView; all: NpcView[]; onClose: () => void }) {
+  const [heads, setHeads] = useState<string[] | null>(null);
+  const [filter, setFilter] = useState("");
+  const [head, setHead] = useState<string | null>(null);
+  const [modId, setModId] = useState(`${(npc.alias ?? "npc").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-head`.replace(/^-+/, ""));
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    bulkHeads()
+      .then(setHeads)
+      .catch((e) => setNote(String(e)));
+  }, []);
+  const H = (npc.head ?? "").toLowerCase();
+  const wearers = all.filter((n) => !n.placed && (n.head ?? "").toLowerCase() === H);
+  const shown = (heads ?? []).filter((h) => h !== H && h.includes(filter.toLowerCase()));
+  const save = async () => {
+    if (!head) return;
+    setBusy(true);
+    setNote("Making the mod…");
+    try {
+      const { zip, note } = await makeHeadMod(npc, wearers, head, modId.trim().toLowerCase());
+      const o = await window.__TAURI__.core.invoke<{ ok: boolean; title?: string; details?: string[] }>("package_bytes", zip, {
+        headers: { "file-name": `${modId}.zip`, "to-library": "1" },
+      });
+      setNote(o.ok ? `Added ${modId} to your mods. Enable it in the Mods tab. ${note}` : (o.title ?? "Couldn't add the mod"));
+    } catch (e) {
+      setNote("Couldn't make the mod: " + String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="far-look">
+      <h3>Far-away head of {npc.alias}</h3>
+      <p className="hint">
+        Pick the head it wears far away. Its colours still come from its cell ({npc.atlases[0] ? `cell ${npc.atlases[0][1]}` : "none"}),
+        mapped with the new head's own UVs.
+        {wearers.length > 1 && ` In this area ${wearers.map((w) => w.alias ?? "#" + w.uid).join(", ")} wear the same head and change with it.`}
+        {npc.modded && " A mod already changes this character in this area: switch it off first if the new head doesn't show."}
+      </p>
+      <div className="far-look-body">
+        <div className="far-look-side" style={{ minWidth: 280 }}>
+          <input placeholder="Search heads" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <ul className="head-list" style={{ maxHeight: 320, overflow: "auto", listStyle: "none", padding: 0, margin: 0 }}>
+            {heads === null && <li className="hint">Reading the heads…</li>}
+            {shown.map((h) => (
+              <li key={h}>
+                <button className={h === head ? "primary" : undefined} style={{ width: "100%", textAlign: "left" }} onClick={() => setHead(h)}>
+                  {fileName(h).replace(/^pop_minifig_head_|^pop_/, "")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="far-look-side">
+          <p>Now: {fileName(npc.head)}</p>
+          {npc.atlases[0] && <FarPreview head={npc.head} body={npc.body} atlas={npc.atlases[0][0]} cell={npc.atlases[0][1]} />}
+          <p>New: {head ? fileName(head) : "—"}</p>
+          {head && npc.atlases[0] && <FarPreview head={head} body={npc.body} atlas={npc.atlases[0][0]} cell={npc.atlases[0][1]} />}
+          <input value={modId} onChange={(e) => setModId(e.target.value)} aria-label="Mod folder name" />
+          <button className="primary" onClick={save} disabled={!head || busy || !/^[a-z0-9_-]+$/i.test(modId.trim())}>
+            Make the mod
+          </button>
+          <button onClick={onClose}>Close</button>
+          {note && <p className="hint">{note}</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /// NPC editor, stage 1 (plans/npc-editor.md): pick an area and see its background characters as the game
 /// defines them. Editing comes in the next stages.
 function NpcEditor({
@@ -962,6 +1200,7 @@ function NpcEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [looking, setLooking] = useState<NpcView | null>(null);
+  const [heading, setHeading] = useState<NpcView | null>(null);
   const [reads, setReads] = useState(0);
 
   const open = (k: string) => {
@@ -1037,6 +1276,7 @@ function NpcEditor({
       </div>
       {error && <p className="problem">{error}</p>}
       {busy && <p className="hint">Reading…</p>}
+      {heading && npcs && <FarHeadEditor npc={heading} all={npcs} onClose={() => setHeading(null)} />}
       {looking && (
         <FarLookEditor
           npc={looking}
@@ -1075,6 +1315,11 @@ function NpcEditor({
                       <button onClick={() => setLooking(n)} title="Another cell of the same picture, or your own picture in its cell">
                         Far-away look…
                       </button>
+                      {n.head && (
+                        <button onClick={() => setHeading(n)} title="Another far-away head (a copy of one of the game's, loaded in this area)">
+                          Far-away head…
+                        </button>
+                      )}
                     </>
                   )}
                 </div>

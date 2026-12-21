@@ -61,6 +61,7 @@ fn main() {
             commands::assets_paths,
             commands::assets_read,
             commands::npc_areas,
+            commands::npc_uid_scenes,
             commands::npc_area,
             commands::npc_cell,
             commands::npc_file,

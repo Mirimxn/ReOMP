@@ -1116,6 +1116,31 @@ pub async fn npc_areas(app: AppHandle) -> Result<Vec<NpcArea>, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// The population scenes (of the areas listed by `npc_areas`) whose agent types include any of `uids`, with
+/// the head each of those agents wears there: a far-away head change follows the character type to every area.
+#[tauri::command]
+pub async fn npc_uid_scenes(app: AppHandle, uids: Vec<u32>) -> Result<Vec<(String, u32, Option<String>)>, String> {
+    let list: Vec<String> = match NPC_AREAS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some((_, _, list)) => list.iter().map(|(p, _)| p.clone()).collect(),
+        None => return Err("Open the NPC tab's area list first.".into()),
+    };
+    let index = asset_index(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for path in list {
+            let Ok(scene) = read_modded(&index, &path) else { continue };
+            for a in crate::npc::parse_scene_agents(&scene) {
+                if uids.contains(&a.uid) && !out.iter().any(|(p, u, _): &(String, u32, Option<String>)| *p == path && *u == a.uid) {
+                    out.push((path.clone(), a.uid, a.head.path.clone()));
+                }
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// The agent types an area's population scene loads, with their names, palettes and far-away cells.
 #[tauri::command]
 pub async fn npc_area(app: AppHandle, path: String) -> Result<Vec<crate::npc::NpcView>, String> {
