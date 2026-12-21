@@ -61,7 +61,8 @@ public partial class GalaxyUnleashed
 
                 // never on top of a vehicle spawned before: two vehicles started inside each other crashed the game
                 // (a V35 landspeeder placed on a speeder bike spawned at the same spot seconds earlier)
-                var spot = playerPosition + heading * distance + new Vector3(0f, 1f, 0f);
+                // at the player's feet height (+0.1): hovering vehicles and starships stay at the height they start at, so 1 unit up left them floating
+                var spot = playerPosition + heading * distance + new Vector3(0f, 0.1f, 0f);
 
                 for (var tries = 0; tries < 12; tries++)
                 {
