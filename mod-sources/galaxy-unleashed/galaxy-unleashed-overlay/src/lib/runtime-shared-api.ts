@@ -41,6 +41,7 @@ export interface VehicleInfo {
   prefabResourcePath: string;
   class: VehicleClass;
   kind: "ground" | "space" | null;
+  crashed: boolean;
 }
 
 export function getVehicleClassName(vehicleClass: VehicleClass) {

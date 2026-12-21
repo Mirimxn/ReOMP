@@ -20,6 +20,8 @@ public partial class GalaxyUnleashed
 
         public string Kind { get; }
 
+        public string? PrefabResourcePath { get; init; }
+
         StarshipTuning? _tuning;
 
         public SpawnedVehicle(ApiWorld.NativeHandle world, ApiEntity.NativeHandle parent, ApiEntity.NativeHandle vehiclePrefab, Vector3 position, float yawDegrees)
@@ -98,6 +100,12 @@ public partial class GalaxyUnleashed
                     _instance!.LogVehicleSpawn($"  steering not applied: {e.Message}");
                     _tuning = null;
                 }
+            }
+
+            if (_age == 30 && PrefabResourcePath != null)
+            {
+                _instance!.MarkSpawnPending(null);
+                _instance.ClearVehicleCrash(PrefabResourcePath);
             }
 
             if (_age == 1 || _age == 30 || _age == 300)

@@ -31,6 +31,7 @@ public partial class GalaxyUnleashed
         }
 
         var kinds = FetchVehicleKinds();
+        var crashes = FetchVehicleCrashes();
 
         _vehiclesInfo = v1VehiclesInfo
             .Select(v1VehicleInfo =>
@@ -44,6 +45,7 @@ public partial class GalaxyUnleashed
                     PrefabResourcePath = v1VehicleInfo.PrefabResourcePath,
                     Class = v1VehicleInfo.Class,
                     Kind = kinds.TryGetValue(v1VehicleInfo.PrefabResourcePath, out var kind) ? kind : null,
+                    Crashed = crashes.Contains(v1VehicleInfo.PrefabResourcePath),
                 };
             })
             .GroupBy(vehicleInfo => vehicleInfo.Id)

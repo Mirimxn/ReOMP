@@ -86,8 +86,13 @@ public partial class GalaxyUnleashed
                     spot += heading * 3f;
                 }
 
+                _instance.MarkSpawnPending(_vehicleInfo.PrefabResourcePath);
+
                 var vehicle = new SpawnedVehicle(world, parent, _prefabResource.FetchCApi1Prefab(), spot,
-                    MathF.Atan2(heading.X, heading.Z) * 180f / MathF.PI);
+                    MathF.Atan2(heading.X, heading.Z) * 180f / MathF.PI)
+                {
+                    PrefabResourcePath = _vehicleInfo.PrefabResourcePath,
+                };
 
                 _instance.RememberVehicleKind(_vehicleInfo.PrefabResourcePath, vehicle.Kind);
             }

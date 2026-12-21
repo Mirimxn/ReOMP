@@ -15,5 +15,8 @@ public partial class GalaxyUnleashed
 
         // "ground" or "space" once the vehicle has been spawned (its prefab tells), otherwise null
         public string? Kind;
+
+        // its spawn crashed the game before
+        public bool Crashed;
     }
 }

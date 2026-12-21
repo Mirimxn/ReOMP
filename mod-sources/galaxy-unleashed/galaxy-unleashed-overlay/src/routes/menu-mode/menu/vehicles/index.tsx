@@ -131,11 +131,18 @@ function SpawnTab() {
                             ? <></>
                             : <Badge variant="secondary">{vehicleInfo.kind === "space" ? "Space" : "Ground"}</Badge>
                         }
+                        {
+                          vehicleInfo.crashed
+                            ? <Badge variant="destructive">Crashed the game</Badge>
+                            : <></>
+                        }
                       </div>
                     </TableCell>
                     <TableCell className="text-right">
                       <Button
                         size="sm"
+                        variant={vehicleInfo.crashed ? "destructive" : "default"}
+                        title={vehicleInfo.crashed ? "The game crashed the last time this vehicle was spawned" : undefined}
                         onClick={async () => {
                           await spawnVehicle({
                             vehicleId: vehicleInfo.id,
@@ -143,7 +150,7 @@ function SpawnTab() {
                         }}
                       >
                         <PlusIcon />
-                        Spawn
+                        {vehicleInfo.crashed ? "Spawn anyway" : "Spawn"}
                       </Button>
                     </TableCell>
                   </TableRow>
