@@ -1,6 +1,6 @@
 # Character animation files (.an4 / .clip) — research notes
 
-Status: format partly mapped, keys not decoded yet. Goal: import/export game animations in Blender.
+Status: R2-D2 (ANIE, type-6 keys) decodes and poses correctly; minifig layouts and the Euler order still to verify. Goal: import/export game animations in Blender.
 
 ## Where the files are
 - `GAME*.DAT` hold ~15,600 `*_dx11.an4` (keyframe data) and ~21,000 `*.clip` (how an animation is played).
@@ -46,3 +46,18 @@ Array serializer: 0x140237782 (version checks `ANIA`/`ANID`/`ANIE`).
 ## Next
 Find the runtime sampler (the code that turns KeyTypes + key data into bone rotations/translations), decode R2 walk,
 check it by drawing R2 on his skeleton, then write the Blender importer/exporter.
+
+## Decoding (verified on R2-D2 idle, walk, celebrate, deactivated)
+The ANI-E block keeps the ANI-D layout that TTGames-Workshop (github.com/Loomirr/TTGames-Workshop, `formats/cu3`)
+documented for older LEGO games; their ANI-D sampler was the starting point. Offsets from the `ANIE` tag:
+- +4: u16 nodes, keys, stride (bytes per key group), old frames, curves, old first.
+- +17 u8 integer-constant count, +19 u8 flags, +22 u16 frames, +28 f32 minimum, scale, +36 u32 x9 section offsets,
+  +72 f32 ratio, first frame. key position = (frame - first) * ratio.
+- Sections: [0] (scale, min) f32 pairs for every animated curve, [1] constants, [2] u16 type per node x curve,
+  [3] key groups (stride bytes each, 4 keys per group), [4] u8 per node: bit 2 = translation active, bit 1 = rotation active.
+- Curves per node (6): tx ty tz, then Euler rx ry rz (radians).
+- Type word: with flags & 0x20 the low 15 bits are the type and bit 15 = stepped. 14 = 0, 15 = 1,
+  >= 16 = constant `type * scale + minimum`, 6 = u32 per group: low byte value + four 6-bit blend positions,
+  7 = four u16: value + 12-bit blends. value = (v0 + (v1 - v0) * blend[key % 4]) * curve scale + curve min,
+  v1 = the next group's value.
+- Checked: decoded translations equal the skeleton's local bind offsets; R2 poses render correctly (`render_r2.py`).

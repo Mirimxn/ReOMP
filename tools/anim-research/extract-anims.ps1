@@ -1,9 +1,10 @@
 # Read-only: lists every file in the game's GAME*.DAT archives and copies out a few animation-related
 # files (still packed) into .\anim-research next to this script. Nothing in the game folder is changed.
+param([string]$Pattern = '^chars/minifig/clonetrooper/|^chars/super_character/super_minifig/|^chars/super_character/super_face/animation/|^chars/droids/r2d2/', [string]$Out = 'anim-research')
 $ErrorActionPreference = 'Stop'
 $game = 'C:\Program Files (x86)\Steam\steamapps\common\LEGO Star Wars - The Skywalker Saga'
-$out = Join-Path $PSScriptRoot 'anim-research'
-$pattern = '^chars/minifig/clonetrooper/|^chars/super_character/super_minifig/|^chars/super_character/super_face/animation/|^chars/droids/r2d2/'
+$out = Join-Path $PSScriptRoot $Out
+$pattern = $Pattern
 $cap = 350MB
 Add-Type -Language CSharp -TypeDefinition @'
 using System; using System.IO; using System.Text; using System.Collections.Generic; using System.Text.RegularExpressions;
