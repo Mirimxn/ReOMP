@@ -13,6 +13,19 @@ public partial class GalaxyUnleashed : IDisposable
 
         if (_instance._modeState is PlayModeState)
         {
+            // starship steering: Page Up turns faster, Page Down slower
+            var key = (PInvoke.User32.VirtualKey)inputHookClientNativeMessage.WParam;
+
+            if (key == PInvoke.User32.VirtualKey.VK_PRIOR || key == PInvoke.User32.VirtualKey.VK_NEXT)
+            {
+                if ((PInvoke.User32.WindowMessage)inputHookClientNativeMessage.Type == PInvoke.User32.WindowMessage.WM_KEYDOWN)
+                {
+                    _instance.ChangeStarshipSteering(key == PInvoke.User32.VirtualKey.VK_PRIOR ? 1.25f : 0.8f);
+                }
+
+                return true;
+            }
+
             if ((PInvoke.User32.VirtualKey)inputHookClientNativeMessage.WParam == PInvoke.User32.VirtualKey.VK_F1)
             {
                 if ((PInvoke.User32.WindowMessage)inputHookClientNativeMessage.Type == PInvoke.User32.WindowMessage.WM_KEYUP)

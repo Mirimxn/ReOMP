@@ -27,6 +27,8 @@ interface RuntimeApi {
   fetchVehicleSpawnDistance: (argsAsString: string) => Promise<string>;
   setVehicleSpawnDistance: (argsAsString: string) => Promise<void>;
   snapshotVehicles: (argsAsString: string) => Promise<void>;
+  fetchStarshipTuning: (argsAsString: string) => Promise<string>;
+  setStarshipTuning: (argsAsString: string) => Promise<void>;
   fetchClosestNpcSpawnerInPlayerEntityRangeId: (argsAsString: string) => Promise<string>;
   setIsNpcSpawnerEnabled: (argsAsString: string) => Promise<void>;
   setNpcSpawnerConfig: (argsAsString: string) => Promise<void>;
@@ -157,6 +159,41 @@ export async function snapshotVehicles(
   },
 ) {
   await getRuntimeApi().snapshotVehicles(JSON.stringify(args));
+}
+
+export interface StarshipTuning {
+  steering: number;
+  planetaryFlight: boolean;
+}
+
+export const fetchStarshipTuning = async (
+  args: {},
+) => {
+  return JSON.parse(
+    await getRuntimeApi().fetchStarshipTuning(JSON.stringify(args)),
+  ) as StarshipTuning;
+};
+
+export function useStarshipTuning() {
+  return useSuspenseQuery({
+    queryKey: [`GalaxyUnleashed.StarshipTuning`],
+    queryFn: fetchStarshipTuning,
+    networkMode: `always`,
+    retry: true,
+    retryDelay: 100,
+    staleTime: 250,
+    refetchInterval: 250,
+    refetchIntervalInBackground: true,
+  }).data;
+}
+
+export async function setStarshipTuning(
+  args: {
+    steering?: number;
+    planetaryFlight?: boolean;
+  },
+) {
+  await getRuntimeApi().setStarshipTuning(JSON.stringify(args));
 }
 
 export async function removeSpawnedVehicles(

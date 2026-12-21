@@ -35,10 +35,12 @@ import {
 import {
   getVehicleClassName,
   removeSpawnedVehicles,
+  setStarshipTuning,
   setVehicleSpawnDistance,
   snapshotVehicles,
   spawnVehicle,
   useSpawnedVehiclesCount,
+  useStarshipTuning,
   useVehicleSpawnDistance,
   useVehiclesInfo,
 } from "@/lib/runtime-api";
@@ -202,6 +204,7 @@ function SettingsTab() {
             }
           }}
         />
+        <StarshipSettings />
         <Label className="pt-4">Debug: vehicle snapshot</Label>
         <p className="text-sm text-muted-foreground">
           Writes the parts of your character and of each spawned vehicle, and whether each is on, to omp-data/galaxy-unleashed/vehicle-snapshots.log in the game folder.
@@ -230,6 +233,57 @@ function SettingsTab() {
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function StarshipSettings() {
+  const tuning = useStarshipTuning();
+
+  return (
+    <div className="flex flex-col gap-2 pt-4">
+      <Label>Starship steering: {tuning.steering.toFixed(2)}x</Label>
+      <p className="text-sm text-muted-foreground">
+        How fast spawned starships turn. While playing, Page Up turns faster and Page Down slower.
+      </p>
+      <div className="flex flex-row gap-2">
+        <Button
+          variant="outline"
+          onClick={async () => {
+            await setStarshipTuning({ steering: tuning.steering * 0.8 });
+          }}
+        >
+          Slower
+        </Button>
+        <Button
+          variant="outline"
+          onClick={async () => {
+            await setStarshipTuning({ steering: 1 });
+          }}
+        >
+          Normal
+        </Button>
+        <Button
+          variant="outline"
+          onClick={async () => {
+            await setStarshipTuning({ steering: tuning.steering * 1.25 });
+          }}
+        >
+          Faster
+        </Button>
+      </div>
+      <Label className="pt-2">Planetary flight (experiment): {tuning.planetaryFlight ? "on" : "off"}</Label>
+      <p className="text-sm text-muted-foreground">
+        Switches on a "Planetary Flight" setting of the starship drive, which the game's ships have off.
+      </p>
+      <Button
+        variant="outline"
+        onClick={async () => {
+          await setStarshipTuning({ planetaryFlight: !tuning.planetaryFlight });
+        }}
+      >
+        {tuning.planetaryFlight ? "Turn off" : "Turn on"}
+      </Button>
+    </div>
   );
 }
 

@@ -20,6 +20,8 @@ public partial class GalaxyUnleashed
 
         public string Kind { get; }
 
+        StarshipTuning? _tuning;
+
         public SpawnedVehicle(ApiWorld.NativeHandle world, ApiEntity.NativeHandle parent, ApiEntity.NativeHandle vehiclePrefab, Vector3 position, float yawDegrees)
         {
             _entity = vehiclePrefab.Clone();
@@ -77,6 +79,24 @@ public partial class GalaxyUnleashed
             }
 
             _age++;
+
+            if (_age == 2 && Kind == "space")
+            {
+                _tuning = StarshipTuning.For(_entity);
+            }
+
+            if (_tuning != null && _age % 15 == 0)
+            {
+                try
+                {
+                    _tuning.Apply(_instance!._starshipSteering, _instance._starshipPlanetaryFlight);
+                }
+                catch (Exception e)
+                {
+                    _instance!.LogVehicleSpawn($"  steering not applied: {e.Message}");
+                    _tuning = null;
+                }
+            }
 
             if (_age == 1 || _age == 30 || _age == 300)
             {

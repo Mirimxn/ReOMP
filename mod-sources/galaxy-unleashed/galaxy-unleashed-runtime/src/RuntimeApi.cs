@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
@@ -64,6 +65,33 @@ public partial class GalaxyUnleashed
             var args = JsonConvert.DeserializeObject<SnapshotVehiclesArgs>(argsAsJson, _jsonSerializerSettings);
 
             _instance!._gameThreadActions.Enqueue(() => _instance!.SnapshotVehicles(args.Note ?? ""));
+        }
+
+        public string FetchStarshipTuning(string argsAsJson)
+        {
+            return JsonConvert.SerializeObject(new { Steering = _instance!._starshipSteering, PlanetaryFlight = _instance!._starshipPlanetaryFlight }, _jsonSerializerSettings);
+        }
+
+        struct SetStarshipTuningArgs
+        {
+            public float? Steering;
+
+            public bool? PlanetaryFlight;
+        }
+
+        public void SetStarshipTuning(string argsAsJson)
+        {
+            var args = JsonConvert.DeserializeObject<SetStarshipTuningArgs>(argsAsJson, _jsonSerializerSettings);
+
+            if (args.Steering is float steering && float.IsFinite(steering))
+            {
+                _instance!._starshipSteering = Math.Clamp(steering, 0.1f, 50f);
+            }
+
+            if (args.PlanetaryFlight is bool planetaryFlight)
+            {
+                _instance!._starshipPlanetaryFlight = planetaryFlight;
+            }
         }
 
         public string FetchVehicleSpawnDistance(string argsAsJson)
