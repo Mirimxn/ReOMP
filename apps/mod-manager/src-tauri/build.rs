@@ -4,5 +4,8 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         println!("cargo:rustc-link-lib=dylib=stdc++");
     }
+    // the app icon goes into the exe from here; rebuild when it changes (a cached build kept the old icon)
+    println!("cargo:rerun-if-changed=icons/icon.ico");
+    println!("cargo:rerun-if-changed=icons/icon.png");
     tauri_build::build();
 }
