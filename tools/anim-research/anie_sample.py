@@ -1,3 +1,6 @@
+# ANI-E (.an4) decoder and sampler for LEGO Star Wars: The Skywalker Saga.
+# Based on the ANI-D layout and sampler documented by TTGames-Workshop (Loomirr and contributors):
+# https://github.com/Loomirr/TTGames-Workshop
 import struct,math,sys
 def load(p):
     d=open(p,'rb').read();h=struct.unpack('>I',d[:4])[0]+4;b=d[h:]

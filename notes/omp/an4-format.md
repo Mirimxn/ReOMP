@@ -48,7 +48,7 @@ Find the runtime sampler (the code that turns KeyTypes + key data into bone rota
 check it by drawing R2 on his skeleton, then write the Blender importer/exporter.
 
 ## Decoding (verified on R2-D2 idle, walk, celebrate, deactivated)
-The ANI-E block keeps the ANI-D layout that TTGames-Workshop (github.com/Loomirr/TTGames-Workshop, `formats/cu3`)
+Credit: the ANI-E block keeps the ANI-D layout that TTGames-Workshop by Loomirr and contributors (https://github.com/Loomirr/TTGames-Workshop, `formats/cu3`)
 documented for older LEGO games; their ANI-D sampler was the starting point. Offsets from the `ANIE` tag:
 - +4: u16 nodes, keys, stride (bytes per key group), old frames, curves, old first.
 - +17 u8 integer-constant count, +19 u8 flags, +22 u16 frames, +28 f32 minimum, scale, +36 u32 x9 section offsets,

@@ -24,3 +24,7 @@ Open an empty workspace in your coding agent and point it at the setup guide. [A
 ## Support
 
 For support, include the build you installed, your platform and the steps that reproduce the issue. [TTGames LEGO Modding Discord server](https://discord.gg/9gYXPka)
+
+## Credits
+
+- **Animation format research:** the `.an4` animation work in [`tools/anim-research/`](tools/anim-research/README.md) builds on [TTGames-Workshop](https://github.com/Loomirr/TTGames-Workshop) by Loomirr and its contributors. Their documented ANI-D layout and sampler for older LEGO games was the starting point for decoding this game's ANI-E animations.
