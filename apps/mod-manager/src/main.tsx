@@ -1129,7 +1129,7 @@ function FarHeadEditor({ npc, all, onClose }: { npc: NpcView; all: NpcView[]; on
     setNote("Making the mod…");
     try {
       const { zip, note } = await makeHeadMod(npc, wearers, head, modId.trim().toLowerCase());
-      const o = await window.__TAURI__.core.invoke<{ ok: boolean; title?: string; details?: string[] }>("package_bytes", zip, {
+      const o = await window.__TAURI__.core.invoke<{ ok: boolean; title?: string; details?: string[] }>("package_bytes", zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength) as ArrayBuffer, {
         headers: { "file-name": `${modId}.zip`, "to-library": "1" },
       });
       setNote(o.ok ? `Added ${modId} to your mods. Enable it in the Mods tab. ${note}` : (o.title ?? "Couldn't add the mod"));
