@@ -221,6 +221,8 @@ h2{font-family:var(--f-display);font-weight:600;font-size:14px;letter-spacing:.1
         <summary>Save as a mod…</summary>
         <label>Kind <select id="modKind"><option value="replace">A replacement for this game model</option><option value="new">A new vehicle (a copy with these colors)</option></select></label>
         <label id="vehRow" hidden>Vehicle name <input id="vehName" type="text" spellcheck="false" placeholder="for example Red Gunship"></label>
+        <label id="driveRow" hidden title="The new vehicle is a copy of this vehicle (how it drives or flies, its camera, collision and weapons) showing your model instead of its own. For example the AAT makes a ship drive on the ground.">Drives like
+          <select id="driveLike"><option value="">Its own vehicle</option></select></label>
         <label>Mod name <input id="modName" type="text" spellcheck="false" placeholder="hangar-vehicle"></label>
         <button class="btn" id="modBtn" type="button">Make mod</button>
       </details>
@@ -1328,8 +1330,17 @@ async function makeVehicleMod(){
     // the game's vehicle prefab that draws this model (the one named like it first)
     const cands = (await REOMP.gameFiles(new RegExp('^' + reEsc(dir) + '[^/]*\\.prefab_baked$', 'i')))
       .sort((a, b) => (b.path.includes('/' + stem + '.') ? 1 : 0) - (a.path.includes('/' + stem + '.') ? 1 : 0));
-    let tpl = null, C = null;
-    for (const e of cands){ const b = await REOMP.readGame(e); let c; try { c = PF.readCharacter(b); } catch (err){ continue; }
+    let tpl = null, C = null, from = lowOwn;
+    const like = $('#driveLike').value;
+    if (like){   // another vehicle's prefab, its main model swapped for this one
+      const [e] = await REOMP.gameFiles(new RegExp('^' + reEsc(like) + '$', 'i'));
+      if (!e) throw new Error('the game has no ' + like);
+      tpl = await REOMP.readGame(e); C = PF.readCharacter(tpl);
+      const m = C.renders.map(r => r.model && r.model.path).filter(Boolean);
+      from = (m.find(x => /_dx11\.ghg$/i.test(x)) || m[0] || '').toLowerCase();
+      if (!from) throw new Error(like + ' draws no model to swap');
+    }
+    if (!tpl) for (const e of cands){ const b = await REOMP.readGame(e); let c; try { c = PF.readCharacter(b); } catch (err){ continue; }
       if (c.renders.some(r => r.model && (r.model.path || '').toLowerCase() === lowOwn)){ tpl = b; C = c; break; } }
     if (!tpl) throw new Error('no vehicle prefab in ' + dir + ' uses this model, so there is nothing to copy');
     const N = fitName(veh, stem.length), P = fitName(veh, C.baseName.length);
@@ -1346,12 +1357,12 @@ async function makeVehicleMod(){
       const cp = (cdir + N + '_dx11.' + ext).toUpperCase();
       reg(cp, PF.retargetHeader(PF.renameInHeader(await REOMP.readGame(ce), stem, N), cp), true);
     }
-    const pre = PF.apply(tpl, {parts: [], internalName: P, pathSwaps: [{from: lowOwn, path: gp.toLowerCase(), id}]}, {textures: []});
+    const pre = PF.apply(tpl, {parts: [], internalName: P, pathSwaps: [{from, path: gp.toLowerCase(), id}]}, {textures: []});
     reg(pre.selfPath.toUpperCase(), pre.data, true);
     const row = 'Hangar_' + P;
     actions.push({typeId: 'v1/register-custom-vehicle-action', payload: {id: row, name: veh, templateMatch: '/' + C.selfPath.split('/').pop().replace(/\.prefab_baked$/i, '.prefab').toLowerCase(),
       prefabResourcePath: pre.selfPath.toLowerCase(), unlocked: true}});
-    desc = 'Adds ' + veh + ', a recolored ' + C.baseName + ' (made in Hangar).';
+    desc = 'Adds ' + veh + ', a recolored ' + stem + (like ? ' that drives like ' + C.baseName : '') + ' (made in Hangar).';
     name = name || veh;
   }
   const mod = slugMod(name) || 'hangar-vehicle';
@@ -1361,7 +1372,18 @@ async function makeVehicleMod(){
   const msg = await REOMP.addToLibrary(mod + '.zip', zip);
   return msg + (vertsChanged ? '' : ' Nothing was painted, so the model keeps its colors.');
 }
-$('#modKind').addEventListener('change', () => { $('#vehRow').hidden = $('#modKind').value !== 'new'; });
+let driveListed = false;
+$('#modKind').addEventListener('change', async () => {
+  const isNew = $('#modKind').value === 'new';
+  $('#vehRow').hidden = $('#driveRow').hidden = !isNew;
+  if (isNew && !driveListed && window.REOMP){ driveListed = true;
+    try {
+      const list = (await REOMP.gameFiles(/^chars\/vehicles\/[^/]+\/[^/]+\.prefab_baked$/i)).map(e => e.path.toLowerCase());
+      const sel = $('#driveLike');
+      for (const p of [...new Set(list)].sort()){ const o = document.createElement('option'); o.value = p; o.textContent = p.split('/').pop().replace(/\.prefab_baked$/, ''); sel.appendChild(o); }
+    } catch (e){ driveListed = false; }
+  }
+});
 $('#modBtn').addEventListener('click', async () => {
   const b = $('#modBtn'); b.disabled = true; modMsg('Making the mod…');
   try { modMsg(await makeVehicleMod(), 'ok'); }
