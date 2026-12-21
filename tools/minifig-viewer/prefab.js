@@ -539,8 +539,11 @@ function apply(d0,plan,ctx){
   // single handles pointed at another game file (an item's model or shot): the old file's load-list record is copied for it
   // swaps by path, for a file whose handle places aren't known (an item's model in the preview scene): every handle to
   // the old path in the file points at the new one
+  // matched without regard to case: a prefab may spell the path as Chars/Vehicles/TradeFederation_AAT/TRADEFEDERATION_AAT_dx11.ghg
+  let lowered=null;
   for(const sw of plan.pathSwaps||[]){const want=sw.from.toLowerCase();
-    for(const p of findAll(d0,enc(want)).concat(want!==sw.from?findAll(d0,enc(sw.from)):[])){const h=p-25;if(h<0)continue;
+    if(!lowered){lowered=new Uint8Array(d0.length);for(let i=0;i<d0.length;i++){const c=d0[i];lowered[i]=c>=65&&c<=90?c+32:c;}}
+    for(const p of findAll(lowered,enc(want))){const h=p-25;if(h<0)continue;
       if(d0[h]!==2||d0[h+1]!==0||d0[h+2]!==0||d0[h+3]!==0||d0[h+4]!==1)continue;
       const hp=handlePath(d0,h);if(!hp||hp.toLowerCase()!==want||edits.some(e=>e[0]==h))continue;putHandle(h,sw.path,sw.id);
       if(!modelSwaps.some(m=>m[0]==hp&&m[1]==sw.path))modelSwaps.push([hp,sw.path,sw.id]);}}   // and the new file joins the load list
@@ -643,9 +646,12 @@ function apply(d0,plan,ctx){
   const entries=[];
   for(const t of ctx.textures){if(!paths.includes(t.path)){if(t.rec){entries.push([t.path,t.rec.slice()]);continue;}const r=new Uint8Array(64);const rv=dv(r);[36,0,0,0xffffffff,0,0,0xffffffff].forEach((x,i)=>rv.setUint32(4*i,x,false));r.set(t.id,28);rv.setUint32(44,2,false);entries.push([t.path,r]);}}
   const dropOld=new Set();
-  for(const [oldp,newp,nid] of modelSwaps){for(const [a,b] of [[oldp,newp],[oldp.replace(/_dx11\./,'_nxg.'),newp.replace(/_dx11\./,'_nxg.')]]){
+  // load-list paths are lower case; a handle may spell its path in mixed case
+  let outLower=null;
+  for(const [oldp0,newp,nid] of modelSwaps){const oldp=oldp0.toLowerCase();for(const [a,b] of [[oldp,newp],[oldp.replace(/_dx11\./,'_nxg.'),newp.replace(/_dx11\./,'_nxg.')]]){
       const k=paths.indexOf(a);if(k<0||paths.includes(b)||entries.some(e=>e[0]===b))continue;let rec=H.recs[k];if(nid&&b===newp){rec=rec.slice();rec.set(nid,28);}entries.push([b,rec]);
-      if(find(out,enc(oldp+'\0'),ov.getUint32(0,false)+4)<0)dropOld.add(a);}}
+      if(!outLower){outLower=new Uint8Array(out.length);for(let i=0;i<out.length;i++){const c=out[i];outLower[i]=c>=65&&c<=90?c+32:c;}}
+      if(find(outLower,enc(oldp+'\0'),ov.getUint32(0,false)+4)<0)dropOld.add(a);}}
   {const known=new Set(paths.map(p=>p.toLowerCase()).concat(entries.map(e=>e[0].toLowerCase())));const cache=new Map();
     for(const [p,U] of donorPaths){if(!cache.has(U)){const DU=Deps(U.d);const m=new Map();for(let k=0;k<DU.nrec;k++){const q=DU.path(DU.recNode(k)).toLowerCase();if(!m.has(q))m.set(q,[]);m.get(q).push(DU.recs[k]);}cache.set(U,m);}
       const m=cache.get(U);for(const q of [p.toLowerCase(),p.toLowerCase().replace(/_dx11\./,'_nxg.')]){if(known.has(q))continue;known.add(q);for(const r of m.get(q)||[])entries.push([q,r]);}}}
