@@ -2,7 +2,7 @@
 
 `io_lswtss_anim.py` imports game characters (`.ghg`: skeleton plus meshes bound to it with the game's skin weights)
 and animations (`.an4`) into Blender.
-Status: import only. Export back to the game is the next step.
+Status: import and export (as a mod that replaces a game animation). Export not yet tested in the game.
 
 ## Credit
 
@@ -29,3 +29,23 @@ UV0 and UV1 are imported; materials and textures are not yet.
 
 Each key becomes one frame (scene at 30 fps). Game space (y up) is converted to Blender's z up.
 Supported: 6-curve (move + rotate) and 9-curve (with scale) skeletal animations, key types 6 and 7.
+
+## Animate and export
+
+1. Import the character and the animation you want to replace (or any animation of the same rig as a starting point).
+2. Animate in Pose Mode: select bones, rotate/move them, press I to insert keyframes. Keep the scene frame range
+   (Output properties) on the frames you want; the game plays 30 frames per second.
+3. File > Export > **LSWTSS animation (mod)**. Pick a folder (for example the game's `mods` folder), a mod name and the
+   original `.an4` to replace (filled in from the imported action). It writes `<mod name>/mod.json` and the new file at
+   the game's path. Exporting again into the same mod adds or updates files.
+
+How it is written: every frame becomes a key. Each bone gets its 6 curves back in game space (move x/y/z, then X, Y, Z
+angles in the game's order); unmoving curves become rest-pose or constant entries, moving ones the game's 8-bit
+"type 6" keys (an anchor per 4 frames plus 6-bit blends; anchors are chosen to minimise the error, typically under
+0.5 degrees). The new block is added to the end of a copy of the original file and its record is pointed at it, so the
+rest of the file (other actors such as the face, names, tree) stays as it was. Lower-detail copies of the body
+animation are not written; the game then uses the main one (as in files that have none).
+
+Replacing a shared animation (for example `basic_male_minifig/idle_dx11.an4`) changes it for every character that
+uses it. The `.clip` that plays it is not changed; if your animation is much longer or shorter than the original,
+events timed in the clip (footsteps, effects) may not line up.

@@ -10,10 +10,10 @@
 bl_info = {
     "name": "LEGO Skywalker Saga animations (.an4)",
     "author": "ReOMP (decoder based on TTGames-Workshop research)",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (3, 6, 0),
-    "location": "File > Import",
-    "description": "Import game characters (.ghg: skeleton + skinned meshes) and animations (.an4)",
+    "location": "File > Import / Export",
+    "description": "Import game characters (.ghg) and animations (.an4); export animations as a mod",
     "category": "Import-Export",
 }
 
@@ -224,18 +224,40 @@ def _resource_body(data):
     return data[struct.unpack_from(">I", data, 0)[0] + 4:]
 
 
+def block_refs(body, e):
+    """Animation blocks in an .an4 body that a record points to, in record order: [(record offset, block offset)]."""
+    tag = b"ANIE" if e == ">" else b"EINA"
+    blocks = set()
+    i = body.find(tag)
+    while i >= 0:
+        blocks.add(i)
+        i = body.find(tag, i + 1)
+    refs = []
+    for o in range(0, len(body) - 3, 4):
+        v = struct.unpack_from(e + "I", body, o)[0]
+        if v in blocks and v != o:
+            refs.append((o, v))
+    return refs
+
+
+def find_block(body, e, clip=0):
+    """The block the game plays: the clip-th one pointed to by a record (the first is the body animation)."""
+    refs = block_refs(body, e)
+    if not refs:
+        raise FormatError("No ANI-E animation block in this file")
+    # the first referenced blocks drive the full skeleton; later ones are face/cape actors with fewer bones
+    most = max(struct.unpack_from(e + "H", body, b + 4)[0] for _, b in refs)
+    main = [b for _, b in refs if struct.unpack_from(e + "H", body, b + 4)[0] == most]
+    return main[min(clip, len(main) - 1)]
+
+
 class Animation:
     """ANI-E block of an .an4 file. Sample with values(key) -> per node [tx, ty, tz, rx, ry, rz]."""
 
-    def __init__(self, data):
+    def __init__(self, data, clip=0):
         body = _resource_body(data)
         e = "<" if body[0] in (0x14, 0x15, 0x16) and body[1] == 0 else ">"
-        at = struct.unpack_from(e + "I", body, 0xD4)[0]
-        tag = b"ANIE" if e == ">" else b"EINA"
-        if body[at:at + 4] != tag:
-            at = body.find(tag)
-            if at < 0:
-                raise FormatError("No ANI-E animation block in this file")
+        at = find_block(body, e, clip)
         a = body[at:]
         self.e, self.a = e, a
         g = lambda f, o: struct.unpack_from(e + f, a, o)
@@ -371,6 +393,222 @@ def local_matrix(values, rest_local_col):
 
 
 # ----------------------------------------------------------------------------------------------
+# Writing: encode sampled curves into an ANI-E block and put it into a copy of an original .an4
+# ----------------------------------------------------------------------------------------------
+
+def euler_xyz_from_matrix(R, prev=None):
+    """Inverse of euler_xyz_matrix. With prev, picks the equivalent angles closest to it (no 2*pi jumps)."""
+    sy = max(-1.0, min(1.0, -R[2][0]))
+    ry = math.asin(sy)
+    if abs(sy) < 0.999999:
+        rx = math.atan2(R[2][1], R[2][2])
+        rz = math.atan2(R[1][0], R[0][0])
+    else:  # gimbal lock: put everything on x
+        rz = 0.0
+        rx = math.atan2(-R[1][2], R[1][1]) if sy > 0 else math.atan2(-R[1][2], R[1][1])
+    sols = [(rx, ry, rz), (rx + math.pi, math.pi - ry, rz + math.pi)]
+    if prev is None:
+        return sols[0]
+    best, bd = None, None
+    for sol in sols:
+        sol = tuple(a + 2 * math.pi * round((p - a) / (2 * math.pi)) for a, p in zip(sol, prev))
+        d = sum((a - p) ** 2 for a, p in zip(sol, prev))
+        if bd is None or d < bd:
+            best, bd = sol, d
+    return best
+
+
+def _encode_type6(values):
+    """Values of one curve at every key -> (scale, minimum, [u32 per group]). Each group of 4 keys stores an 8-bit
+    anchor and four 6-bit blends towards the next group's anchor, so the anchors are chosen to bracket each group."""
+    K = len(values)
+    G = (K + 7) // 4
+    vmin, vmax = min(values), max(values)
+    scale = (vmax - vmin) / 255 or 1e-9
+    p = [(v - vmin) / scale for v in values]
+    groups = [p[4 * g:4 * g + 4] for g in range(G)]      # groups past the last key are empty (padding)
+
+    def cands(g):
+        c = {0, 255}
+        for gg in (g - 1, g):
+            if 0 <= gg < G and groups[gg]:
+                c.update(int(round(x)) for x in groups[gg])
+                c.add(int(math.floor(min(groups[gg]))))
+                c.add(int(math.ceil(max(groups[gg]))))
+        return sorted(max(0, min(255, x)) for x in c)
+
+    def fit(a, b, grp):
+        err, ts = 0.0, []
+        for x in grp:
+            if a == b:
+                t = 0
+            else:
+                t = max(0, min(63, int(round((x - a) / (b - a) * 63))))
+            err += (a + (b - a) * t / 63 - x) ** 2
+            ts.append(t)
+        return err, ts
+    C = [cands(g) for g in range(G)]
+    # dynamic programming over the anchor of each group (anchor g and g+1 bound group g)
+    cost = {a: 0.0 for a in C[0]}
+    back = []
+    for g in range(G - 1):
+        nc, nb = {}, {}
+        for b in C[g + 1]:
+            best = None
+            for a, ca in cost.items():
+                e = ca + fit(a, b, groups[g])[0]
+                if best is None or e < best[0]:
+                    best = (e, a)
+            nc[b], nb[b] = best
+        cost, back = nc, back + [nb]
+    # last group: blends towards itself (its keys are padding past the end)
+    last = min(cost, key=lambda a: cost[a] + fit(a, a, groups[G - 1])[0])
+    anchors = [last]
+    for nb in reversed(back):
+        anchors.append(nb[anchors[-1]])
+    anchors.reverse()
+    words = []
+    for g in range(G):
+        a = anchors[g]
+        b = anchors[g + 1] if g + 1 < G else a
+        _, ts = fit(a, b, groups[g])
+        ts += [ts[-1] if ts else 0] * (4 - len(ts))
+        w = a
+        for q, t in enumerate(ts):
+            w |= t << (8 + 6 * q)
+        words.append(w)
+    return scale, vmin, words
+
+
+def encode_block(samples, template, node_flags=None):
+    """samples[key][node] = [tx, ty, tz, rx, ry, rz] (game space, absolute local values; None = rest pose).
+    template: Animation of the original block (byte order, flags). Returns the new block bytes."""
+    e = template.e
+    K = len(samples)
+    nodes = len(samples[0])
+    curves = 6
+    flags = (template.flags | 0x20 | 0x80) & ~0x10
+    nflags = list(node_flags if node_flags is not None else template.node_flags)
+    chans = []
+    for n in range(nodes):
+        for c in range(curves):
+            vals = [samples[k][n][c] for k in range(K)]
+            chans.append(None if any(v is None for v in vals) else vals)
+    # constants share one scale: keep the small ones as constants, larger ones become flat keyed curves
+    consts = [v[0] for v in chans if v and max(v) - min(v) < 1e-6 and abs(v[0]) > 1e-7]
+    cmin, cmax = (min(consts), max(consts)) if consts else (0.0, 0.0)
+    if cmax - cmin > 0.6:   # precision guard, like the game's own files (range of a few tenths)
+        mid = sorted(consts)[len(consts) // 2]
+        cmin, cmax = mid - 0.3, mid + 0.3
+    cscale = max((cmax - cmin) / 32000, 1e-7)
+    cbase = cmin - 16 * cscale
+    types, scalemin, keyed, constlist = [], [], [], []
+    for i, vals in enumerate(chans):
+        n, c = divmod(i, curves)
+        group_bit = 2 if c < 3 else 1
+        if vals is None or not (nflags[n] & group_bit):
+            types.append(14)
+            continue
+        flat = max(vals) - min(vals) < 1e-6
+        if flat and abs(vals[0]) < 1e-7:
+            types.append(14)
+            continue
+        if flat:
+            kind = int(round((vals[0] - cbase) / cscale))
+            if 16 <= kind <= 0x7FFF and abs(kind * cscale + cbase - vals[0]) < 2e-5:
+                types.append(kind)
+                if kind - 16 not in constlist:
+                    constlist.append(kind - 16)
+                continue
+        types.append(6)
+        sc, mn, words = _encode_type6(vals)
+        scalemin.append((sc, mn))
+        keyed.append(words)
+    G = (K + 7) // 4
+    stride = 4 * len(keyed)
+    # sections, in the game's order: constants, types, (scale, min), key groups, node flags
+    def al(x):
+        return (x + 3) & ~3
+    o_const = 0x50
+    o_types = al(o_const + 2 * len(constlist))
+    o_scale = al(o_types + 2 * len(types))
+    o_keys = al(o_scale + 8 * len(scalemin))
+    o_flags = o_keys + G * stride
+    end = al(o_flags + nodes)
+    b = bytearray(end)
+    b[0:0x50] = template.a[0:0x50]
+    struct.pack_into(e + "6H", b, 4, nodes, K, stride, 0, curves, 0xFFFF)
+    b[16], b[17], b[18], b[19] = 0, 0, 0, flags
+    struct.pack_into(e + "H", b, 22, K)
+    struct.pack_into(e + "2f", b, 28, cbase, cscale)
+    struct.pack_into(e + "9I", b, 36, o_scale, o_const, o_types, o_keys, o_flags, 0, 0, 0, 0)
+    struct.pack_into(e + "2f", b, 72, 1.0, 0.0)
+    struct.pack_into(e + "%dH" % len(constlist), b, o_const, *constlist)
+    struct.pack_into(e + "%dH" % len(types), b, o_types, *types)
+    for i, (sc, mn) in enumerate(scalemin):
+        struct.pack_into(e + "2f", b, o_scale + 8 * i, sc, mn)
+    for g in range(G):
+        for j, words in enumerate(keyed):
+            struct.pack_into(e + "I", b, o_keys + g * stride + 4 * j, words[g])
+    b[o_flags:o_flags + nodes] = bytes(nflags)
+    return bytes(b)
+
+
+def replace_block(data, new_block, nodes, clip=0):
+    """Copy of an original .an4 whose main animation block (the one driving `nodes` bones) is replaced:
+    the new block goes at the end of the file and the record that pointed to the old one points to it."""
+    hl = struct.unpack_from(">I", data, 0)[0] + 4
+    head, body = data[:hl], bytearray(data[hl:])
+    e = "<" if body[0] in (0x14, 0x15, 0x16) and body[1] == 0 else ">"
+    refs = [(r, b) for r, b in block_refs(body, e) if struct.unpack_from(e + "H", body, b + 4)[0] == nodes]
+    if not refs:
+        raise FormatError("The original file has no animation block for %d bones" % nodes)
+    old = sorted(set(b for _, b in refs))[min(clip, len(set(b for _, b in refs)) - 1)]
+    target = (old, [r for r, b in refs if b == old])
+    while len(body) % 16:
+        body.append(0)
+    at = len(body)
+    body += new_block
+    for r in target[1]:
+        struct.pack_into(e + "I", body, r, at)
+    struct.pack_into(e + "I", body, 4, len(body))
+    return bytes(head) + bytes(body)
+
+
+def game_path_of(path):
+    """Game resource path of an extracted file: the part after .../files/ (as written by extract-game-files)."""
+    p = path.replace("\\", "/")
+    k = p.lower().rfind("/files/")
+    return p[k + 7:].lower() if k >= 0 else None
+
+
+def write_mod(mod_dir, mod_name, game_path, data):
+    """Write the file into an OMP mod folder and register it as a replacement for the game's file."""
+    import json
+    os.makedirs(mod_dir, exist_ok=True)
+    dest = os.path.join(mod_dir, *game_path.split("/"))
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "wb") as f:
+        f.write(data)
+    mpath = os.path.join(mod_dir, "mod.json")
+    if os.path.exists(mpath):
+        with open(mpath, "r", encoding="utf-8") as f:
+            man = json.load(f)
+    else:
+        man = {"name": mod_name, "description": "Animations made in Blender.", "dependencies": [{"id": "v1"}], "actions": []}
+    man.setdefault("actions", [])
+    man["actions"] = [a for a in man["actions"] if not (a.get("typeId") == "v1/register-custom-resource-action"
+                                                       and a.get("payload", {}).get("path", "").lower() == game_path)]
+    man["actions"].append({"typeId": "v1/register-custom-resource-action",
+                           "payload": {"path": game_path, "srcPath": game_path}})
+    if not any(d.get("id") == "v1" for d in man.get("dependencies", [])):
+        man.setdefault("dependencies", []).append({"id": "v1"})
+    with open(mpath, "w", encoding="utf-8") as f:
+        json.dump(man, f, indent=2)
+    return dest
+
+
+# ----------------------------------------------------------------------------------------------
 # Blender part
 # ----------------------------------------------------------------------------------------------
 
@@ -474,7 +712,7 @@ if bpy:
             objs.append(ob)
         return objs
 
-    def apply_animation(obj, bones, anim, action_name):
+    def apply_animation(obj, bones, anim, action_name, source=""):
         if anim.nodes != len(bones):
             raise FormatError("The animation drives %d bones but the skeleton has %d. Pick the skeleton of the "
                               "rig it was made for (%s)." % (anim.nodes, len(bones), anim.rig))
@@ -484,11 +722,12 @@ if bpy:
         rest_local = [row_to_col(b["local"]) for b in bones]
         rest_local_b = [_mat(game_to_blender(m)) for m in rest_local]
         names = [b["name"] for b in bones]
-        frames = list(range(anim.keys))
+        keys = list(range(anim.keys))
+        frames = [anim.first + k / anim.ratio if anim.ratio else k for k in keys]   # key -> game frame
         loc = {n: [[], [], []] for n in names}
         rot = {n: [[], [], [], []] for n in names}
         scl = {n: [[], [], []] for n in names}
-        for k in frames:
+        for k in keys:
             vals = anim.values(k)
             for i, n in enumerate(names):
                 m = _mat(game_to_blender(local_matrix(vals[i], rest_local[i])))
@@ -516,11 +755,12 @@ if bpy:
                     for kp in fc.keyframe_points:
                         kp.interpolation = "LINEAR"
                     fc.update()
+        act["lswtss_source"] = source
         act["lswtss_first"] = anim.first
         act["lswtss_ratio"] = anim.ratio
         act["lswtss_rig"] = anim.rig
         sc = bpy.context.scene
-        sc.frame_start, sc.frame_end = 0, anim.keys - 1
+        sc.frame_start, sc.frame_end = 0, max(0, int(round(frames[-1])))
         sc.render.fps = 30
         return act
 
@@ -566,7 +806,7 @@ if bpy:
                 else:
                     bones = read_skeleton(open(obj["lswtss_skeleton"], "rb").read())
                 name = os.path.basename(self.filepath).replace("_dx11.an4", "")
-                apply_animation(obj, bones, anim, name)
+                apply_animation(obj, bones, anim, name, self.filepath)
             except (FormatError, OSError, struct.error) as ex:
                 self.report({"ERROR"}, str(ex))
                 return {"CANCELLED"}
@@ -606,18 +846,120 @@ if bpy:
             self.report({"INFO"}, "%d bones, %d mesh pieces" % (len(bones), n))
             return {"FINISHED"}
 
+
+    def _to_game(m):
+        """Blender 4x4 (mathutils) -> game-space column matrix as nested lists."""
+        return game_to_blender([list(r) for r in m])          # the y/z swap is its own inverse
+
+    def sample_action(context, obj, names):
+        """samples[frame][bone] = [tx, ty, tz, rx, ry, rz] in game space, from the armature's current action."""
+        sc = context.scene
+        keep = sc.frame_current
+        prev = [None] * len(names)
+        out = []
+        for f in range(sc.frame_start, sc.frame_end + 1):
+            sc.frame_set(f)
+            row = []
+            for i, n in enumerate(names):
+                pb = obj.pose.bones[n]
+                local = pb.parent.matrix.inverted() @ pb.matrix if pb.parent else pb.matrix
+                m = _to_game(local)
+                R = [[m[r][c] for c in range(3)] for r in range(3)]
+                for c in range(3):                                   # drop any scale
+                    ln = math.sqrt(sum(R[r][c] ** 2 for r in range(3))) or 1.0
+                    for r in range(3):
+                        R[r][c] /= ln
+                eul = euler_xyz_from_matrix(R, prev[i])
+                prev[i] = eul
+                row.append([m[0][3], m[1][3], m[2][3]] + list(eul))
+            out.append(row)
+        sc.frame_set(keep)
+        return out
+
+    class EXPORT_OT_lswtss_an4(bpy.types.Operator):
+        """Export the active game armature's animation to the game: writes a mod that replaces one game animation"""
+        bl_idname = "export_anim.lswtss_an4"
+        bl_label = "Export LSWTSS animation (mod)"
+        bl_options = {"REGISTER"}
+        directory: StringProperty(name="Mods folder", subtype="DIR_PATH",
+                                  description="Folder to create the mod in (for example the game's mods folder)")
+        original: StringProperty(name="Animation to replace (.an4)", subtype="FILE_PATH",
+                                 description="The extracted game file this animation replaces. "
+                                             "Default: the file the action was imported from")
+        mod_name: StringProperty(name="Mod name", default="blender-animations",
+                                 description="Mod folder name; exporting again to the same mod adds or updates files")
+
+        def invoke(self, context, event):
+            obj = context.active_object
+            act = obj.animation_data.action if obj and obj.animation_data else None
+            if act and not self.original:
+                self.original = act.get("lswtss_source", "")
+            context.window_manager.fileselect_add(self)
+            return {"RUNNING_MODAL"}
+
+        def draw(self, context):
+            self.layout.prop(self, "mod_name")
+            self.layout.prop(self, "original")
+
+        def execute(self, context):
+            obj = context.active_object
+            try:
+                if not (obj and obj.type == "ARMATURE" and "lswtss_bones" in obj):
+                    raise FormatError("Select an armature imported with this add-on")
+                if not self.original or not os.path.exists(bpy.path.abspath(self.original)):
+                    raise FormatError("Choose the original game animation (.an4) this one replaces")
+                src = bpy.path.abspath(self.original)
+                game_path = game_path_of(src)
+                if not game_path:
+                    raise FormatError("The original must be a file from extract-game-files (inside its 'files' folder), "
+                                      "so its game path is known")
+                data = open(src, "rb").read()
+                template = Animation(data)
+                names = list(obj["lswtss_bones"])
+                if template.nodes != len(names):
+                    raise FormatError("That animation drives %d bones, this armature has %d" % (template.nodes, len(names)))
+                samples = sample_action(context, obj, names)
+                # bones whose movement or rotation now differs from the rest pose are switched on
+                flags = list(template.node_flags)
+                for i, n in enumerate(names):
+                    b = obj.data.bones[n]
+                    rest = _to_game(b.parent.matrix_local.inverted() @ b.matrix_local if b.parent else b.matrix_local)
+                    rt = [rest[0][3], rest[1][3], rest[2][3]]
+                    rr = euler_xyz_from_matrix([[rest[r][c] for c in range(3)] for r in range(3)])
+                    for row in samples:
+                        v = row[i]
+                        if max(abs(v[c] - rt[c]) for c in range(3)) > 1e-4:
+                            flags[i] |= 2
+                        if max(abs(math.remainder(v[3 + c] - rr[c], 2 * math.pi)) for c in range(3)) > 1e-3:
+                            flags[i] |= 1
+                block = encode_block(samples, template, flags)
+                out = replace_block(data, block, template.nodes)
+                Animation(out)                                   # read it back before writing anything
+                mod_dir = os.path.join(bpy.path.abspath(self.directory), self.mod_name)
+                dest = write_mod(mod_dir, self.mod_name, game_path, out)
+            except (FormatError, OSError, struct.error, ValueError) as ex:
+                self.report({"ERROR"}, str(ex))
+                return {"CANCELLED"}
+            self.report({"INFO"}, "Wrote %s (%d frames) and %s" % (dest, len(samples), os.path.join(mod_dir, "mod.json")))
+            return {"FINISHED"}
+
+    def _menu_export(self, context):
+        self.layout.operator(EXPORT_OT_lswtss_an4.bl_idname, text="LSWTSS animation (mod)")
+
     def _menu(self, context):
         self.layout.operator(IMPORT_OT_lswtss_ghg_skeleton.bl_idname, text="LSWTSS character (.ghg)")
         self.layout.operator(IMPORT_OT_lswtss_an4.bl_idname, text="LSWTSS animation (.an4)")
 
-    _classes = (IMPORT_OT_lswtss_an4, IMPORT_OT_lswtss_ghg_skeleton)
+    _classes = (IMPORT_OT_lswtss_an4, IMPORT_OT_lswtss_ghg_skeleton, EXPORT_OT_lswtss_an4)
 
     def register():
         for c in _classes:
             bpy.utils.register_class(c)
         bpy.types.TOPBAR_MT_file_import.append(_menu)
+        bpy.types.TOPBAR_MT_file_export.append(_menu_export)
 
     def unregister():
         bpy.types.TOPBAR_MT_file_import.remove(_menu)
+        bpy.types.TOPBAR_MT_file_export.remove(_menu_export)
         for c in reversed(_classes):
             bpy.utils.unregister_class(c)
