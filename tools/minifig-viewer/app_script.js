@@ -1097,6 +1097,19 @@ async function packModel(p,P,tag,dirFrom){const B=p.newModel.bytes,sp=p.newModel
     let c=PF.renameInHeader(src,ref,U);
     files.push([dir+U.toUpperCase()+'_DX11.'+e2.toUpperCase(),PF.retargetHeader(c,dir+U.toUpperCase()+'_DX11.'+e2)]);}
   return {path:(dir+U+'_dx11.'+ext).toLowerCase(),id,files,missing};}
+// a changed scene of the same size as unpack patches (each replaces every place its bytes are found): each run of
+// changed bytes with enough bytes around it that every place those bytes are found changes the same way
+function scenePatches(a,b){const hx=(x)=>Array.from(x,c=>c.toString(16).padStart(2,'0')).join('');
+  const places=(st,en)=>{const p=a.subarray(st,en),r=[];for(let i=a.indexOf(p[0]);i>=0&&i<=a.length-p.length;i=a.indexOf(p[0],i+1)){let j=1;while(j<p.length&&a[i+j]===p[j])j++;if(j===p.length)r.push(i);}return r;};
+  const same=(st,en)=>places(st,en).every(q=>{for(let k=0;k<en-st;k++)if(b[q+k]!==b[st+k])return false;return true;});
+  const out=[],seen=new Set();let i=0,floor=0;const n=a.length;
+  while(i<n){if(a[i]===b[i]){i++;continue;}let last=i,j=i;while(j<n&&j-last<32){if(a[j]!==b[j])last=j;j++;}
+    let st=i,en=last+1;const grow=()=>{if(st>floor)st--;if(en<n)en++;};
+    while(en-st<24&&(st>floor||en<n))grow();
+    while(!same(st,en)&&en-st<4096&&(st>floor||en<n))grow();
+    if(!same(st,en))throw new Error('a change at byte '+i+' of the scene could not be made into a patch');
+    const f=hx(a.subarray(st,en));if(!seen.has(f)){seen.add(f);out.push({find:f,replace:hx(b.subarray(st,en))});}floor=en;i=en;}
+  return out;}
 // NPC editor: the area's scene is patched in place, so the copy's name keeps the base's length: the base with its
 // last characters replaced by "_" and a short code from the mod, area and character
 function npcName(base,key){const L=base.length;const h=PF.crc32(PF.enc(key)).toString(36).padStart(7,'0');
@@ -1224,6 +1237,8 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   const pname=inScene?C.baseName:npc?npcName(C.baseName,mod+'|'+npc.scene+'|'+npc.uid):replace?C.baseName:internalName(id,C.baseName);const files=[],resources=[],texList=[],alone=[];const cache=new Map();
   const tick=()=>new Promise(r=>setTimeout(r,0));
   async function texFor(m,folder,stem,ref){
+    // a puzzle scene is patched in place: the new file takes the replaced one's record, so it must be in its folder
+    if(inScene&&ref&&ref.path){const f=ref.path.split('/').slice(-2,-1)[0];if(f&&f.toLowerCase()!==folder.toLowerCase()){if(stem.startsWith(folder))stem=f+stem.slice(folder.length);folder=f;}}
     if(m.src){const key=m.src.name+'|'+m.src.size+'|'+m.flip;if(cache.has(key))return cache.get(key);
       say('Encoding '+m.src.name+'…');await tick();
       const gp=`Chars/Super_Character_Texture/${folder.toUpperCase()}/${stem.toUpperCase()}_DX11.texture`;
@@ -1248,7 +1263,8 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       r={path:`chars/super_character_texture/${folder}/${stem}.texture`.toLowerCase(),id:t.id};}
     else r={path:g.path.toLowerCase(),id:PF.headerId(b)};
     texList.push(r);cache.set(key,r);return r;}
-  const P=pname.toLowerCase();
+  // (a puzzle scene's files take over the names of those they replace, padded: so their names are kept short)
+  const P=inScene?'q'+PF.crc32(PF.enc(mod+'|'+npc.scene+'|'+C.root)).toString(36).slice(-3):pname.toLowerCase();
   // items given a model from your computer: packed like a part's new model, in the folder of the model they replace
   const customSwaps=[];
   for(const [k,it] of CH.items.entries()){const ed=CH.itemEdits&&CH.itemEdits[it.path];if(!ed||!ed.custom)continue;
@@ -1302,7 +1318,7 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   for(const p of parts.filter(q=>q.entity&&!q.added))plan.parts.push(await partPlan(p));
   say('Writing the prefab…');await tick();
   plan.nodeNames=await modelNodeNames(plan,files);
-  const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root,inPlace:inScene});
+  const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root,inPlace:inScene,sameSize:inScene});
   for(const a of CH.addItems||[]){const d=CH.donors[a.donor];if(!d)continue;const g=PF.graft(pre.data,d.bytes,a.name,{parent:'Items',merge:true});pre.data=g.data;
     for(const l of g.log)say(l);if(g.unlisted.length)console.warn('not in the load list of '+d.name,g.unlisted);}
   // a whole weapon copied from another character (Copy from other characters → Item): its meshes past the paired ones
@@ -1370,11 +1386,17 @@ async function exportMod(){if(!CH)return;const C=CH.C;
       say('Updated '+src.id+': '+(out.length-1)+' changed file'+(out.length>2?'s':'')+(added.length?', '+added.length+' new':'')+'. '+how);return;}
     await saveFile(src.id+'.zip',PF.zip(out.map(([n,d])=>[src.id+'/'+n,d])));
     say('Exported '+src.id+'.zip with '+(out.length-1)+' files for mods/'+src.id+(added.length?' and '+added.length+' new entries in its mod.json':'')+'. Unzip it into the mods folder over the old one (close the game first).');return;}
-  if(inScene){   // NPC editor, puzzle character: the puzzle scene with this character changed replaces the game's
+  if(inScene){   // NPC editor, puzzle character: the puzzle scene is changed while the game unpacks it (the game reads
+    // these scenes from their place in the archives, so a whole replaced scene is never used): same size, as a hand edit
+    if(pre.tooLong&&pre.tooLong.length)throw new Error('these names are longer than the files they replace in the scene: '+pre.tooLong.map(x=>x.split('/').pop()).join(', '));
+    if(pre.data.length!==CH.bytes.length)throw new Error('the change needs a bigger scene (an added part or item?), which the game would not load. Only part, model and texture changes and colours work for puzzle characters.');
+    const patches=scenePatches(CH.bytes,pre.data);
+    if(!patches.length)throw new Error('nothing changed in the scene');
     const manifest={name:name||(npc.alias+' ('+npc.area+')'),version:'1.0.0',description:desc||('Changes '+npc.alias+' in '+npc.scene.split('/').pop()+'.'),
       dependencies:[{id:'asset-replacement',minVersion:'1.2.0'}],
-      actions:[{typeId:RES_ACTION(npc.scene.toLowerCase()),payload:{path:npc.scene.toLowerCase(),srcPath:prefabRel}},
-        ...resources.filter(r=>r!=prefabRel).map(r=>({typeId:RES_ACTION(r),payload:{path:r,srcPath:r}}))]};
+      actions:[...resources.filter(r=>r!=prefabRel).map(r=>({typeId:RES_ACTION(r),payload:{path:r,srcPath:r}})),
+        ...patches.map(x=>({typeId:'asset-replacement/patch',payload:{path:npc.scene.toLowerCase(),find:x.find,replace:x.replace}}))]};
+    for(let i=files.length-1;i>=0;i--)if(files[i][0]==prefabRel)files.splice(i,1);
     files.unshift(['mod.json',PF.enc(JSON.stringify(manifest,null,1))]);
     await saveFile(mod+'.zip',PF.zip(files.map(([n,d])=>[mod+'/'+n,d])));
     const others=(typeof sceneCharacters=='function'?sceneCharacters(CH.bytes):[]).filter(r=>r!==C.root);

@@ -143,6 +143,11 @@ function renameInPlace(d,ip,log){const hx=(b)=>Array.from(b,x=>x.toString(16).pa
   const folderNode=(parts)=>{let par=0;for(const part of parts){let c=child(par,part);
       if(c==null){const off=blob.length;blob.push(...enc(part),0,0);c=nodes.length;nodes.push([0,nodes[par][0],off,par,0]);nodes[par][0]=c;}par=c;}return par;};
   // the leaf node for a path: renamed in place when only renamed records use it and the folder is the same
+  // same size (a patched scene): the old leaf's name is overwritten, padded with zeros; nothing is added
+  const sameLeaf=(path,oldNode)=>{const parts=path.split('/');const leaf=parts.pop();const n=nodes[oldNode];
+    const oldName=nameAt(n[2]);if(leaf.length>oldName.length)return 'its name is longer than '+oldName;
+    let par=n[3];for(let i=parts.length-1;i>=0;i--){if(!par||nameAt(nodes[par][2]).toLowerCase()!==parts[i].toLowerCase())return 'it is in another folder than '+oldName;par=nodes[par][3];}
+    const b=enc(leaf);for(let i=0;i<oldName.length;i++)blob[n[2]+i]=i<b.length?b[i]:0;return null;};
   const leafFor=(path,oldNode,only)=>{const parts=path.split('/');const leaf=parts.pop();const par=folderNode(parts);
     const have=child(par,leaf);if(have!=null)return have;
     if(oldNode!=null&&only&&nodes[oldNode][3]==par){const off=blob.length;blob.push(...enc(leaf),0,0);nodes[oldNode][2]=off;return oldNode;}
@@ -153,12 +158,15 @@ function renameInPlace(d,ip,log){const hx=(b)=>Array.from(b,x=>x.toString(16).pa
   for(const r of ip.renames.values()){const ks=[];for(let k=0;k<recs.length;k++)if(pathOf(k)===r.op.toLowerCase())ks.push(k);
     if(!ks.length){ip.extra.push([r.np,r.nid]);continue;}
     const oldNode=dv(recs[ks[0]]).getUint32(4,false);const users=recs.filter(x=>dv(x).getUint32(4,false)==oldNode).length;
+    if(ip.sameSize){const why=sameLeaf(r.np,oldNode);if(why){unplaced.push(r.np);log.push(r.np+': '+why);continue;}
+      idMap[hx(r.nid)]=recs[ks[0]].slice(28,44);swapIds.push([r.nid,recs[ks[0]].slice(28,44)]);log.push(r.op+' → '+r.np+' (its record, renamed in place)');continue;}
     const leaf=leafFor(r.np,oldNode,users==ks.length);const oid=recs[ks[0]].slice(28,44);
     for(const k of ks)dv(recs[k]).setUint32(4,leaf,false);
     idMap[hx(r.nid)]=oid;swapIds.push([r.nid,oid]);log.push(r.op+' → '+r.np+' (its record, id kept)');}
   const free=dups.filter(k=>dv(recs[k]).getUint32(0,false)===0x24);   // spare texture records
   const seenNew=new Set();
   for(const [np,nid] of ip.extra){const key=np.toLowerCase();if(seenNew.has(key))continue;seenNew.add(key);
+    if(ip.sameSize){if(![...Array(recs.length).keys()].some(k=>pathOf(k)===key)){unplaced.push(np);log.push('no record for '+np);}continue;}
     if([...Array(recs.length).keys()].some(k=>pathOf(k)===key))continue;
     const isTex=/\.texture$/i.test(np);const k=isTex?free.shift():undefined;
     if(k===undefined){unplaced.push(np);log.push('no record left for '+np);continue;}
@@ -572,7 +580,7 @@ function apply(d0,plan,ctx){
   // longer list is not loaded. So the list keeps its records: a replaced file's record is renamed to the new file
   // (keeping its id), and every handle in the scene that named the old file names the new one, like a hand edit of the
   // scene would. Characters of the scene that share that file change with it.
-  const inPlace=ctx&&ctx.inPlace?{renames:new Map(),extra:[],shared:new Set()}:null;
+  const inPlace=ctx&&ctx.inPlace?{renames:new Map(),extra:[],shared:new Set(),tooLong:new Set(),sameSize:!!ctx.sameSize}:null;
   if(inPlace){const L=(x)=>x.toLowerCase();
     for(const [op,oid,np,nid] of swaps){if(L(op)===L(np))continue;const r=inPlace.renames.get(L(op));
       if(!r)inPlace.renames.set(L(op),{op,oid,np,nid});else if(L(r.np)!==L(np))inPlace.extra.push([np,nid]);}
@@ -605,6 +613,13 @@ function apply(d0,plan,ctx){
         const at=nodeNameAt(d0,h);if(!at||done.has(at.pos)||names.includes(at.name)||/^loc_/i.test(at.name))continue;
         const want=names.find(n=>!/^loc_/i.test(n));if(!want)continue;done.add(at.pos);
         const b=enc(want+'\0');edits.push([at.pos,at.len,cat([u32le(b.length),b])]);log.push(np.split('/').pop()+': draws '+want+' (was '+at.name+')');}}}
+  // a scene patched while the game unpacks it (sameSize): it must keep its size, so a handle that names another
+  // file keeps its length, the new path padded with zeros (as a hand edit of the scene does); a longer path can't
+  if(inPlace&&ctx.sameSize){for(const e of edits){const [pos,oldLen,nb]=e;
+      if(nb.length<26||nb[0]!==2||nb[4]!==1||d0[pos]!==2||d0[pos+4]!==1||nb.length===oldLen)continue;
+      const L=dv(d0).getUint32(pos+21,true);const nl=nb[21]|nb[22]<<8|nb[23]<<16|nb[24]<<24;
+      if(nl>L){const np=latin(nb,25,25+nl-1);inPlace.tooLong.add(np);continue;}
+      const b=new Uint8Array(oldLen);b.set(nb.subarray(0,21));dv(b).setUint32(21,L,true);b.set(nb.subarray(25,25+nl),25);e[2]=b;}}
   // size-changing edits, highest position first, growing every enclosing object and the object list
   // the same field edited twice (two parts of one entity both carrying its lift or locator): the last edit wins
   {const byPos=new Map();for(const e of edits)byPos.set(e[0],e);edits.length=0;edits.push(...byPos.values());}
@@ -640,7 +655,7 @@ function apply(d0,plan,ctx){
         log.push('source path '+cur+' → '+want);}
       // its resource id: new, so the character doesn't share the base's roster id (the rename above already did this when it found it)
       if(!(so>0)){const ip=at+2+want.length+1;const oid=out.slice(ip,ip+16);const rid=rand16();for(const o of findAll(out,oid))out.set(rid,o);}}}
-  if(inPlace){const r=renameInPlace(out,inPlace,log);return {data:r.data,selfPath:C.newSelfPath,log,idMap:r.idMap,unplaced:r.unplaced,shared:[...inPlace.shared]};}
+  if(inPlace){const r=renameInPlace(out,inPlace,log);return {data:r.data,selfPath:C.newSelfPath,log,idMap:r.idMap,unplaced:r.unplaced,shared:[...inPlace.shared],tooLong:[...inPlace.tooLong],renames:[...inPlace.renames.values()]};}
   // header load list: new textures, swapped models
   const H=Deps(out);const paths=[];for(let k=0;k<H.nrec;k++)paths.push(H.path(H.recNode(k)));
   const entries=[];

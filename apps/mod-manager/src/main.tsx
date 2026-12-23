@@ -1145,7 +1145,7 @@ async function makeHeadMod(
   ]);
   const others = scenes.length - 1 - skipped.length;
   const note =
-    (only ? `${changed.join(", ")} gets ${gs} far away (the others keep ${hs})` : `Characters wearing ${hs} far away get ${gs}: ${changed.join(", ")}`) +
+    (only ? `${changed.join(", ")} gets ${gs} far away (experimental: the others keep ${hs})` : `Characters wearing ${hs} far away get ${gs}: ${changed.join(", ")}`) +
     (others > 0 ? `, here and in ${others} other area${others > 1 ? "s" : ""} where they walk` : "") +
     "." +
     (skipped.length ? ` Not changed in ${skipped.map(areaOf).join(", ")} (its load list couldn't be read).` : "");
@@ -1161,7 +1161,7 @@ function FarHeadEditor({ npc, all, onClose }: { npc: NpcView; all: NpcView[]; on
   const [modId, setModId] = useState(`${(npc.alias ?? "npc").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-head`.replace(/^-+/, ""));
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [only, setOnly] = useState(true);
+  const [only, setOnly] = useState(false);
   useEffect(() => {
     bulkHeads()
       .then(setHeads)
@@ -1218,10 +1218,11 @@ function FarHeadEditor({ npc, all, onClose }: { npc: NpcView; all: NpcView[]; on
             <div className="hint">
               {wearers.map((w) => w.alias ?? "#" + w.uid).join(", ")} wear the same head here.
               <label style={{ display: "block" }}>
-                <input type="radio" checked={only} onChange={() => setOnly(true)} /> Only {npc.alias}
+                <input type="radio" checked={!only} onChange={() => setOnly(false)} /> Change it for all of them
               </label>
               <label style={{ display: "block" }}>
-                <input type="radio" checked={!only} onChange={() => setOnly(false)} /> Change it for all of them
+                <input type="radio" checked={only} onChange={() => setOnly(true)} /> Only {npc.alias} (experimental: the new head is
+                loaded by asset-replacement instead of the area, and may not show far away)
               </label>
             </div>
           )}
