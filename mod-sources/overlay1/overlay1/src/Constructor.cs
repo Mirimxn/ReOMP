@@ -7,7 +7,9 @@ partial class Overlay1
     public Overlay1(int order)
     {
         Order = order;
-        IsVisible = false;
+        // drawn unless its mod hides it: overlay mods made for OMP never set IsVisible (TSS Emotes, test-cef-mod);
+        // with it off they took the input while open but drew nothing
+        IsVisible = true;
 
         ChromiumWebBrowser = new CefSharp.OffScreen.ChromiumWebBrowser(
             automaticallyCreateBrowser: false
