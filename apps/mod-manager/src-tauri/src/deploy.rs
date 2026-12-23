@@ -344,7 +344,7 @@ impl Deployment {
         // 1. Stop if anything the manager installed was changed by someone else.
         for (rel, sha) in &previous_files {
             let path = rel_path(game, rel);
-            if path.is_file() {
+            if path.is_file() && !runtime_output(rel) {
                 let actual = package::sha256_file(&path).map_err(|e| format!("{label}: can't read {}: {e}", path.display()))?;
                 if actual != *sha {
                     return Err(format!(
@@ -732,6 +732,13 @@ fn without_resources(text: &str, skipped: &BTreeSet<String>) -> Result<String, S
     serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
 }
 
+/// A log a mod writes in its own folder while the game runs (`mods/<id>/….log`, such as TSS Emotes'
+/// `action-data-context-probe.log`): not installed from the ZIP, and not checked for outside changes.
+fn runtime_output(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    lower.starts_with("mods/") && lower.ends_with(".log")
+}
+
 /// Unpacks a mod ZIP to `<stage>/mods/<id>/` and returns each file with its hash.
 fn extract_mod(m: &DeployMod, stage: &Path) -> Result<Vec<(String, String)>, String> {
     let info = package::read_package(&m.zip).map_err(|e| format!("{}: {e}", m.zip.display()))?;
@@ -748,6 +755,9 @@ fn extract_mod(m: &DeployMod, stage: &Path) -> Result<Vec<(String, String)>, Str
         }
         // read_package already rejected unsafe names.
         let rel = format!("{MODS_DIR}/{}", entry.name());
+        if runtime_output(&rel) {
+            continue;
+        }
         let target = rel_path(stage, &rel);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("Can't create {}: {e}", parent.display()))?;
@@ -1168,6 +1178,14 @@ mod tests {
         assert_eq!(saved, Some(receipts));
         assert!(dir.join("dinput8.dll").is_file());
         assert!(!fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(TXN_PREFIX)));
+    }
+
+    #[test]
+    fn runtime_logs_of_mods_are_left_alone() {
+        assert!(runtime_output("mods/tss-emotes/action-data-context-probe.log"));
+        assert!(runtime_output("MODS/X/Sub/Out.LOG"));
+        assert!(!runtime_output("mods/x/mod.json"));
+        assert!(!runtime_output("omp-asset-replacement.log"));
     }
 
     #[test]
