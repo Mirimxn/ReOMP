@@ -568,6 +568,36 @@ def encode_block(samples, template, node_flags=None, timing=None):
     return bytes(b)
 
 
+def patch_curves(data, new_values, clip=0):
+    """Copy of an original .an4 with only the data of curves that are already keyed (type 6) re-encoded.
+
+    new_values: {(node, curve): [value at every key]} in curve space. Nothing else changes, not even the size,
+    so this is the safest edit the game can get. Raises FormatError for a curve the original doesn't key."""
+    hl = struct.unpack_from(">I", data, 0)[0] + 4
+    body = bytearray(data[hl:])
+    A = Animation(data, clip)
+    e = A.e
+    at = find_block(bytes(body), e, clip)
+    sc_at = {}
+    o = A.offs[0]
+    for i, d in enumerate(A.desc):
+        if d["active"] and d["kind"] in (6, 7):
+            sc_at[i] = o
+            o += 8
+    for (n, c), vals in new_values.items():
+        i = n * A.curves + c
+        d = A.desc[i]
+        if not (d["active"] and d["kind"] == 6):
+            raise FormatError("Curve %d of bone %d isn't keyed in the original" % (c, n))
+        if len(vals) != A.keys:
+            raise FormatError("Curve needs %d values" % A.keys)
+        sc, mn, words = _encode_type6(vals)
+        struct.pack_into(e + "2f", body, at + sc_at[i], sc, mn)
+        for g, w in enumerate(words):
+            struct.pack_into(e + "I", body, at + A.offs[3] + g * A.stride + d["ko"], w)
+    return bytes(data[:hl]) + bytes(body)
+
+
 def replace_block(data, new_block, nodes, clip=0):
     """Copy of an original .an4 whose main animation block (the one driving `nodes` bones) is replaced in place.
 
