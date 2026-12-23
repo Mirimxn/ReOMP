@@ -59,3 +59,7 @@ events timed in the clip (footsteps, effects) may not line up.
 - Export keeps the original's keys, length and timing: the action is sampled at the original key times
   (where import put them). The game plays a clip for its own length, so an animation with a different
   key count didn't play properly.
+- Exported mods carry a `version` (1.0.0, then +1 on the last part each export to the same mod) and a
+  `minVersion` for v1, as the ReOMP Mod Manager requires. Export also writes `<mod>-<version>.zip` next to the
+  mod folder: import that zip in the Mod Manager (it installs a higher version as an update). Don't export into
+  the game's `mods` folder; the manager owns it.

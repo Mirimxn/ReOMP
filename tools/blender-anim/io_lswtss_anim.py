@@ -596,6 +596,9 @@ def game_path_of(path):
     return p[k + 7:].lower() if k >= 0 else None
 
 
+V1_MIN_VERSION = "0.3.0"
+
+
 def write_mod(mod_dir, mod_name, game_path, data):
     """Write the file into an OMP mod folder and register it as a replacement for the game's file."""
     import json
@@ -609,7 +612,18 @@ def write_mod(mod_dir, mod_name, game_path, data):
         with open(mpath, "r", encoding="utf-8") as f:
             man = json.load(f)
     else:
-        man = {"name": mod_name, "description": "Animations made in Blender.", "dependencies": [{"id": "v1"}], "actions": []}
+        man = {"name": mod_name, "description": "Animations made in Blender.",
+               "dependencies": [{"id": "v1", "minVersion": V1_MIN_VERSION}], "actions": []}
+    # ReOMP's Mod Manager needs a version and installs a higher one as an update: each export to the same mod
+    # adds 1 to the last part
+    old = str(man.get("version", ""))
+    ver = [1, 0, 0]
+    if old:
+        ver = ([int(x) if x.isdigit() else 0 for x in old.split(".")] + [0, 0, 0])[:3]
+        ver[2] += 1
+    version = "%d.%d.%d" % tuple(ver)
+    man = dict([("name", man.get("name", mod_name)), ("description", man.get("description", "Animations made in Blender.")),
+                ("version", version)] + [(k, v) for k, v in man.items() if k not in ("name", "description", "version")])
     man.setdefault("actions", [])
     man["actions"] = [a for a in man["actions"] if not (a.get("typeId") == "v1/register-custom-resource-action"
                                                        and a.get("payload", {}).get("path", "").lower() == game_path)]
@@ -617,9 +631,20 @@ def write_mod(mod_dir, mod_name, game_path, data):
                            "payload": {"path": game_path, "srcPath": game_path}})
     if not any(d.get("id") == "v1" for d in man.get("dependencies", [])):
         man.setdefault("dependencies", []).append({"id": "v1"})
+    for d in man["dependencies"]:
+        d.setdefault("minVersion", V1_MIN_VERSION if d.get("id") == "v1" else "0.0.0")
     with open(mpath, "w", encoding="utf-8") as f:
         json.dump(man, f, indent=2)
-    return dest
+    # the package to import in the Mod Manager: one top folder named with the mod id
+    import zipfile
+    mod_id = os.path.basename(os.path.normpath(mod_dir))
+    zpath = os.path.join(os.path.dirname(os.path.normpath(mod_dir)), "%s-%s.zip" % (mod_id, version))
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+        for root, _, files in os.walk(mod_dir):
+            for fn in files:
+                full = os.path.join(root, fn)
+                z.write(full, os.path.join(mod_id, os.path.relpath(full, mod_dir)).replace(os.sep, "/"))
+    return dest, zpath
 
 
 # ----------------------------------------------------------------------------------------------
@@ -965,7 +990,8 @@ if bpy:
         bl_label = "Export LSWTSS animation (mod)"
         bl_options = {"REGISTER"}
         directory: StringProperty(name="Mods folder", subtype="DIR_PATH",
-                                  description="Folder to create the mod in (for example the game's mods folder)")
+                                  description="Folder to create the mod and its zip in. Not the game's mods folder: "
+                                              "the Mod Manager installs the zip there")
         original: StringProperty(name="Animation to replace (.an4)", subtype="FILE_PATH",
                                  description="The extracted game file this animation replaces. "
                                              "Default: the file the action was imported from")
@@ -1025,11 +1051,11 @@ if bpy:
                 out = replace_block(data, block, template.nodes)
                 Animation(out)                                   # read it back before writing anything
                 mod_dir = os.path.join(bpy.path.abspath(self.directory), self.mod_name)
-                dest = write_mod(mod_dir, self.mod_name, game_path, out)
+                dest, zpath = write_mod(mod_dir, self.mod_name, game_path, out)
             except (FormatError, OSError, struct.error, ValueError) as ex:
                 self.report({"ERROR"}, str(ex))
                 return {"CANCELLED"}
-            self.report({"INFO"}, "Wrote %s (%d frames) and %s" % (dest, len(samples), os.path.join(mod_dir, "mod.json")))
+            self.report({"INFO"}, "Wrote %s (%d keys). Import %s in the Mod Manager" % (dest, len(samples), zpath))
             return {"FINISHED"}
 
     def _menu_export(self, context):
