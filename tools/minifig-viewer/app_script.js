@@ -1081,13 +1081,19 @@ function renderCharacter(){const sec=$('charSec'),ex=$('exportSec');sec.hidden=e
 function sameLen(s,L,salt){s=s.toLowerCase().replace(/[^a-z0-9_]/g,'');const h=PF.crc32(PF.enc(salt)).toString(36).padStart(7,'0');while(s.length<L)s+=h;return s.slice(0,L);}
 // dirFrom: the folder to pack it in (a puzzle scene's copy goes next to the model it replaces, so the scene's load
 // list only renames that file)
-async function packModel(p,P,tag,dirFrom){const B=p.newModel.bytes,sp=p.newModel.selfPath;const ext=sp.split('.').pop().toUpperCase();
+// fit: a puzzle scene's model path the new model takes over (in place, so its file name can't be longer; the model's
+// own name, which its .pc_shaders and .nxg_textures follow, keeps its length)
+async function packModel(p,P,tag,dirFrom,fit){const B=p.newModel.bytes,sp=p.newModel.selfPath;const ext=sp.split('.').pop().toUpperCase();
   // the folder its header names for its companions (chars/items for a blaster), or the game finds no shaders for it
   const ds=dirFrom||sp;const dir=PF.companionDir(B)||ds.slice(0,ds.lastIndexOf('/')+1).toUpperCase();const fileStem=p.newModel.name.replace(/\.[^.]+$/,'').toLowerCase();
   const ref=(PF.modelStem(B)||sp.split('/').pop().replace(/_dx11\.[^.]+$/i,'')).toLowerCase();
   let U=sameLen(ref.split('_')[0]+'_'+P+(tag||''),ref.length,P+'|'+ref+'|'+tag);if(U===ref)U=U.slice(0,-1)+(U.endsWith('z')?'y':'z');
   const id=new Uint8Array(16);crypto.getRandomValues(id);
-  const files=[[dir+U.toUpperCase()+'_DX11.'+ext,PF.retargetHeader(PF.renameInHeader(B,ref,U),dir+U.toUpperCase()+'_DX11.'+ext,id)]];const missing=[];
+  let F=U;if(fit){const oldStem=fit.split('/').pop().replace(/_dx11\.[^.]+$/i,'').replace(/\.[^.]+$/,'');
+    if(F.length>oldStem.length){F=sameLen(ref.split('_')[0]+'_'+P+(tag||''),oldStem.length,P+'|file|'+ref+'|'+tag);if(F===oldStem.toLowerCase())F=F.slice(0,-1)+(F.endsWith('z')?'y':'z');}}
+  // (the model itself goes in the folder of the one it replaces; its companions where its header looks for them)
+  const gdir=fit?fit.slice(0,fit.lastIndexOf('/')+1).toUpperCase():dir;
+  const files=[[gdir+F.toUpperCase()+'_DX11.'+ext,PF.retargetHeader(PF.renameInHeader(B,ref,U),gdir+F.toUpperCase()+'_DX11.'+ext,id)]];const missing=[];
   for(const e2 of ['pc_shaders','nxg_textures']){let src=null;
     for(const k of [fileStem+'.'+e2,ref+'_dx11.'+e2])if(!src&&extraFiles.has(k))src=extraFiles.get(k).data;
     // not dropped: the files of the game model it was made from, then those of the model it replaces
@@ -1096,7 +1102,7 @@ async function packModel(p,P,tag,dirFrom){const B=p.newModel.bytes,sp=p.newModel
     // the companion names the model it belongs to (a shaders file names its GSC): that name follows the model's new one
     let c=PF.renameInHeader(src,ref,U);
     files.push([dir+U.toUpperCase()+'_DX11.'+e2.toUpperCase(),PF.retargetHeader(c,dir+U.toUpperCase()+'_DX11.'+e2)]);}
-  return {path:(dir+U+'_dx11.'+ext).toLowerCase(),id,files,missing};}
+  return {path:(gdir+F+'_dx11.'+ext).toLowerCase(),id,files,missing};}
 // a changed scene of the same size as unpack patches (each replaces every place its bytes are found): each run of
 // changed bytes with enough bytes around it that every place those bytes are found changes the same way
 function scenePatches(a,b){const hx=(x)=>Array.from(x,c=>c.toString(16).padStart(2,'0')).join('');
@@ -1299,10 +1305,12 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     const same=parts.filter(q=>q.entity&&((q.newModel?q.newModel.path:q.origModel).split('/').slice(-2,-1)[0]||'additionalmodel')==folder);
     const tag=same.length>1?String(same.indexOf(p)+1):'';
     if(p.newModel){pc.model={path:p.newModel.path,id:p.newModel.id};
-      if(!p.newModel.orig||inScene){const pk=await packModel(p,P,tag,inScene?p.origModel:null);pc.model={path:pk.path,id:pk.id};files.push(...pk.files);resources.push(...pk.files.map(f=>f[0]));if(pk.missing.length)alone.push(p.newModel.name+' ('+pk.missing.join(', ')+')');}pc.special=p.special||'[All Specials]';pc.tex={};
+      if(!p.newModel.orig||inScene){const pk=await packModel(p,P,tag,inScene?p.origModel:null,inScene?p.origModel:null);pc.model={path:pk.path,id:pk.id};files.push(...pk.files);resources.push(...pk.files.map(f=>f[0]));if(pk.missing.length)alone.push(p.newModel.name+' ('+pk.missing.join(', ')+')');}pc.special=p.special||'[All Specials]';pc.tex={};
       const cf=(s.refs&&s.refs.color)?s.refs.color.field:'diffuse_1';
-      for(const k of EXPORT_MAPS){const m=s.maps[k];let t=await texFor(m,folder,[folder,P,tag,KIND_TAG[k]].filter(Boolean).join('_'),null);if(t===undefined)t=null;
-        if(k=='color'){pc.tex.diffuse_0=cf=='diffuse_0'?t:null;pc.tex.diffuse_1=cf=='diffuse_1'?t:null;}else pc.tex[MAP_FIELD[k]]=t;}
+      for(const k of EXPORT_MAPS){const m=s.maps[k];let t=await texFor(m,folder,[folder,P,tag,KIND_TAG[k]].filter(Boolean).join('_'),null);
+        // a puzzle scene keeps its size: a slot with no picture for the new model keeps what it had
+        if(t===undefined){if(inScene)continue;t=null;}
+        if(k=='color'){if(inScene){pc.tex[cf]=t;continue;}pc.tex.diffuse_0=cf=='diffuse_0'?t:null;pc.tex.diffuse_1=cf=='diffuse_1'?t:null;}else pc.tex[MAP_FIELD[k]]=t;}
 }
     else if(p.mats&&p.mats[0].id!=null){pc.mats=[];   // one entry per material override
       for(const m of p.mats){const ms=m.surface,e={id:m.id};
