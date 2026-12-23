@@ -2,14 +2,8 @@ namespace OMP.LSWTSS;
 
 public partial class Overlay1
 {
-    bool? _isVisible;
-
-    /// <summary>Whether the page is drawn over the game. A mod that sets it decides; for one that never does (overlay mods
-    /// made for OMP, such as TSS Emotes, which only switch <see cref="IsActive"/>), the page is drawn while it is active.
-    /// Drawing every overlay from the start, as 0.1.1 did, crashed the game while a level loaded.</summary>
-    public bool IsVisible
-    {
-        get => _isVisible ?? IsActive;
-        set => _isVisible = value;
-    }
+    /// <summary>Draws the page even while it isn't active (Galaxy Unleashed's menus). The page is always drawn while it is
+    /// <see cref="IsActive"/>, so overlay mods made for OMP, which only switch IsActive (TSS Emotes), show when open.
+    /// A field, as in 0.1.0: mods built against it (Galaxy Unleashed 0.2.15) set it directly.</summary>
+    public bool IsVisible;
 }

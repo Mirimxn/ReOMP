@@ -22,7 +22,7 @@ partial class Overlay1
                 {
                     foreach (var instance in _instances!)
                     {
-                        if (instance.IsVisible)
+                        if (instance.IsVisible || instance.IsActive)
                         {
                             if (
                                 instance._directX11OverlayQuad == null
