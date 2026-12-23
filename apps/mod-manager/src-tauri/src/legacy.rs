@@ -52,6 +52,7 @@ pub fn find(game_dirs: &[PathBuf]) -> Vec<LegacyMod> {
 
 /// Adds the fields the manager requires and keeps everything else as it was.
 pub fn upgrade_manifest(text: &str) -> Result<String, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut value: Value = serde_json::from_str(text).map_err(|e| format!("mod.json isn't valid JSON: {e}"))?;
     let object = value.as_object_mut().ok_or("mod.json must be a JSON object")?;
     if !matches!(object.get("version"), Some(Value::String(_))) {
@@ -177,6 +178,9 @@ mod tests {
         assert_eq!(upgraded["dependencies"][1]["id"], "c-api1");
         assert_eq!(upgraded["actions"][0]["typeId"], "x");
         assert_eq!(upgraded["extra"], 1);
+        let bom = upgrade_manifest("\u{feff}{\"name\":\"TSS Emotes\",\"actions\":[],\"dependencies\":[{\"id\":\"v1\"}]}").unwrap();
+        assert!(!bom.starts_with('\u{feff}'));
+        assert!(crate::package::parse_manifest(&bom).is_ok());
         let kept = upgrade_manifest(r#"{"name":"M","version":"2.0.0","actions":[],"dependencies":[{"id":"v1","minVersion":"1.0.0"}]}"#).unwrap();
         assert!(kept.contains("2.0.0") && kept.contains("1.0.0"));
     }

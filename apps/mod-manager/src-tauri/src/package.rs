@@ -238,6 +238,8 @@ fn check_entry_path(raw: &str, is_dir: bool) -> Result<Vec<String>, String> {
 }
 
 pub fn parse_manifest(text: &str) -> Result<Manifest, String> {
+    // Windows tools (PowerShell's Set-Content, Notepad) often start the file with a byte order mark; OMP reads past it
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let value: Value = serde_json::from_str(text).map_err(|e| format!("mod.json isn't valid JSON: {e}"))?;
     let object = value.as_object().ok_or("mod.json must be a JSON object")?;
 
