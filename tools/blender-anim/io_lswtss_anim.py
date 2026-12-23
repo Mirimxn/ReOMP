@@ -569,24 +569,40 @@ def encode_block(samples, template, node_flags=None, timing=None):
 
 
 def replace_block(data, new_block, nodes, clip=0):
-    """Copy of an original .an4 whose main animation block (the one driving `nodes` bones) is replaced:
-    the new block goes at the end of the file and the record that pointed to the old one points to it."""
+    """Copy of an original .an4 whose main animation block (the one driving `nodes` bones) is replaced in place.
+
+    The new block takes the old one's place and everything after it (face actor, its blocks, the names) moves
+    along, so the file keeps the game's own layout. Offsets in the part before the block that point past the old
+    block are moved by the same amount; the data after it only uses offsets relative to itself."""
     hl = struct.unpack_from(">I", data, 0)[0] + 4
-    head, body = data[:hl], bytearray(data[hl:])
+    head, body = data[:hl], bytes(data[hl:])
     e = "<" if body[0] in (0x14, 0x15, 0x16) and body[1] == 0 else ">"
     refs = [(r, b) for r, b in block_refs(body, e) if struct.unpack_from(e + "H", body, b + 4)[0] == nodes]
     if not refs:
         raise FormatError("The original file has no animation block for %d bones" % nodes)
-    old = sorted(set(b for _, b in refs))[min(clip, len(set(b for _, b in refs)) - 1)]
-    target = (old, [r for r, b in refs if b == old])
-    while len(body) % 16:
-        body.append(0)
-    at = len(body)
-    body += new_block
-    for r in target[1]:
-        struct.pack_into(e + "I", body, r, at)
-    struct.pack_into(e + "I", body, 4, len(body))
-    return bytes(head) + bytes(body)
+    blocks = sorted(set(b for _, b in refs))
+    start = blocks[min(clip, len(blocks) - 1)]
+    a = body[start:]
+    flags_at = struct.unpack_from(e + "I", a, 36 + 16)[0]          # section [4], node flags, ends the block
+    n = struct.unpack_from(e + "H", a, 4)[0]
+    end = start + ((flags_at + n + 3) & ~3)
+    while end % 4:
+        end += 1
+    nb = bytearray(new_block)
+    while len(nb) % 4:
+        nb.append(0)
+    # keep the old block's alignment relation for what follows (offsets after it are 4- or 16-aligned)
+    while (start + len(nb)) % 16 != end % 16:
+        nb += b"\0\0\0\0"
+    delta = start + len(nb) - end
+    pre = bytearray(body[:start])
+    for o in range(0, start - 3, 4):
+        v = struct.unpack_from(e + "I", pre, o)[0]
+        if end <= v <= len(body) and o != 4:
+            struct.pack_into(e + "I", pre, o, v + delta)
+    out = pre + nb + body[end:]
+    struct.pack_into(e + "I", out, 4, len(out))
+    return bytes(head) + bytes(out)
 
 
 def game_path_of(path):
