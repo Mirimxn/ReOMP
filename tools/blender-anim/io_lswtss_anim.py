@@ -490,9 +490,10 @@ def _encode_type6(values):
     return scale, vmin, words
 
 
-def encode_block(samples, template, node_flags=None):
-    """samples[key][node] = [tx, ty, tz, rx, ry, rz] (game space, absolute local values; None = rest pose).
-    template: Animation of the original block (byte order, flags). Returns the new block bytes."""
+def encode_block(samples, template, node_flags=None, timing=None):
+    """samples[key][node] = [tx, ty, tz, rx, ry, rz] (curve space, absolute local values; None = rest pose).
+    template: Animation of the original block (byte order, flags). timing: (frames, ratio, first) to write;
+    default one key per frame. Returns the new block bytes."""
     e = template.e
     K = len(samples)
     nodes = len(samples[0])
@@ -549,10 +550,11 @@ def encode_block(samples, template, node_flags=None):
     b[0:0x50] = template.a[0:0x50]
     struct.pack_into(e + "6H", b, 4, nodes, K, stride, 0, curves, 0xFFFF)
     b[16], b[17], b[18], b[19] = 0, 0, 0, flags
-    struct.pack_into(e + "H", b, 22, K)
+    frames, ratio, first = timing if timing else (K, 1.0, 0.0)
+    struct.pack_into(e + "H", b, 22, frames)
     struct.pack_into(e + "2f", b, 28, cbase, cscale)
     struct.pack_into(e + "9I", b, 36, o_scale, o_const, o_types, o_keys, o_flags, 0, 0, 0, 0)
-    struct.pack_into(e + "2f", b, 72, 1.0, 0.0)
+    struct.pack_into(e + "2f", b, 72, ratio, first)
     struct.pack_into(e + "%dH" % len(constlist), b, o_const, *constlist)
     struct.pack_into(e + "%dH" % len(types), b, o_types, *types)
     for i, (sc, mn) in enumerate(scalemin):
@@ -922,7 +924,11 @@ if bpy:
         """Blender 4x4 (mathutils) -> game-space column matrix as nested lists."""
         return game_to_blender([list(r) for r in m])          # the y/z swap is its own inverse
 
-    def sample_action(context, obj, names):
+    def template_times(template):
+        """Game frame of each key of the original animation (where import put them)."""
+        return [template.first + k / template.ratio if template.ratio else float(k) for k in range(template.keys)]
+
+    def sample_action(context, obj, names, times=None):
         """samples[frame][bone] = [tx, ty, tz, rx, ry, rz] in game space, from the armature's current action."""
         sc = context.scene
         keep = sc.frame_current
@@ -930,8 +936,8 @@ if bpy:
         corr = _corr(obj, len(names))
         parent_ix = [names.index(obj.pose.bones[n].parent.name) if obj.pose.bones[n].parent else -1 for n in names]
         out = []
-        for f in range(sc.frame_start, sc.frame_end + 1):
-            sc.frame_set(f)
+        for f in (times if times is not None else range(sc.frame_start, sc.frame_end + 1)):
+            sc.frame_set(int(math.floor(f)), subframe=f - math.floor(f))
             row = []
             for i, n in enumerate(names):
                 pb = obj.pose.bones[n]
@@ -993,7 +999,9 @@ if bpy:
                 names = list(obj["lswtss_bones"])
                 if template.nodes != len(names):
                     raise FormatError("That animation drives %d bones, this armature has %d" % (template.nodes, len(names)))
-                samples = sample_action(context, obj, names)
+                # same keys, length and timing as the original: the game plays the clip for its own length,
+                # and an animation with fewer keys holds its last pose (or never moves) in the game
+                samples = sample_action(context, obj, names, template_times(template))
                 # bones whose movement or rotation now differs from the rest pose are switched on
                 flags = list(template.node_flags)
                 corr = _corr(obj, len(names))
@@ -1011,7 +1019,7 @@ if bpy:
                             flags[i] |= 2
                         if max(abs(math.remainder(v[3 + c] - rr[c], 2 * math.pi)) for c in range(3)) > 1e-3:
                             flags[i] |= 1
-                block = encode_block(samples, template, flags)
+                block = encode_block(samples, template, flags, (template.frames, template.ratio, template.first))
                 out = replace_block(data, block, template.nodes)
                 Animation(out)                                   # read it back before writing anything
                 mod_dir = os.path.join(bpy.path.abspath(self.directory), self.mod_name)

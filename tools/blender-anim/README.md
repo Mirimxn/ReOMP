@@ -56,3 +56,6 @@ events timed in the clip (footsteps, effects) may not line up.
   and fingers swapped sides. Animations imported or exported with 0.3 need re-importing with 0.4.
 - Bones now point along their chain (legs down, fingers outward). Only the display changes: the add-on keeps a
   per-bone correction on the armature and removes it on export. Re-import characters made with 0.3 to get it.
+- Export keeps the original's keys, length and timing: the action is sampled at the original key times
+  (where import put them). The game plays a clip for its own length, so an animation with a different
+  key count didn't play properly.
