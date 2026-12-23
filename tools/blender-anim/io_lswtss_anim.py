@@ -10,7 +10,7 @@
 bl_info = {
     "name": "LEGO Skywalker Saga animations (.an4)",
     "author": "ReOMP (decoder based on TTGames-Workshop research)",
-    "version": (0, 3, 0),
+    "version": (0, 4, 0),
     "blender": (3, 6, 0),
     "location": "File > Import / Export",
     "description": "Import game characters (.ghg) and animations (.an4); export animations as a mod",
@@ -375,11 +375,21 @@ def row_to_col(m16):
     return [[m16[c * 4 + r] for c in range(4)] for r in range(4)]
 
 
+def flip_z(m4_col):
+    """F*M*F with F = diag(1, 1, -1): between the skeleton's space and the animation curves' space.
+
+    The curves are stored with z mirrored relative to the model and its bind pose (the same z reflection
+    TTGames-Workshop applies to ANI-D curves): a finger whose bind offset is +0.021 on z is keyed at -0.021,
+    and rotations about x and y change sign while those about z don't."""
+    return [[-v if (r == 2) != (c == 2) and r < 3 and c < 4 else v for c, v in enumerate(row)]
+            for r, row in enumerate(m4_col)]
+
+
 def local_matrix(values, rest_local_col):
-    """Column-vector local matrix (game space) from sampled [tx,ty,tz,rx,ry,rz,sx,sy,sz]; None keeps rest."""
+    """Column-vector local matrix (model space) from sampled [tx,ty,tz,rx,ry,rz,sx,sy,sz]; None keeps rest."""
     tx, ty, tz, rx, ry, rz = values[:6]
     sx, sy, sz = (list(values[6:9]) + [None] * 3)[:3]
-    m = [row[:] for row in rest_local_col]
+    m = flip_z(rest_local_col)                                  # work in the curves' space
     if rx is not None and ry is not None and rz is not None:
         R = euler_xyz_matrix(rx, ry, rz)
         scl = [1.0 if v is None else v for v in (sx, sy, sz)]
@@ -389,7 +399,7 @@ def local_matrix(values, rest_local_col):
     for r, v in enumerate((tx, ty, tz)):
         if v is not None:
             m[r][3] = v
-    return m
+    return flip_z(m)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -625,24 +635,84 @@ if bpy:
     def _mat(m):
         return Matrix([list(r) for r in m])
 
+    _HELPER = ("driven", "peg", "weapon", "sheath", "attach", "impact")
+
+    def _display_targets(bones):
+        """For each bone, the joint(s) its Blender bone should point at: the main child chain."""
+        kids = [[] for _ in bones]
+        for i, b in enumerate(bones):
+            if b["parent"] >= 0:
+                kids[b["parent"]].append(i)
+        desc = [0] * len(bones)
+        for i in reversed(range(len(bones))):
+            for k in kids[i]:
+                desc[i] += 1 + desc[k]
+        out = []
+        for i, b in enumerate(bones):
+            c = [k for k in kids[i] if not any(h in bones[k]["name"].lower() for h in _HELPER)]
+            sided = lambda k: bones[k]["name"].lower().startswith(("left", "right"))
+            if not sided(i) and any(not sided(k) for k in c):
+                c = [k for k in c if not sided(k)]
+            best = max((desc[k] for k in c), default=-1)
+            out.append([k for k in c if desc[k] == best])
+        return out
+
+    def display_corrections(bones):
+        """Per bone, a rotation C (Blender space, 4x4) so that game_world @ C points the bone along its chain.
+
+        Only the Blender bone's display changes: import and export put C back, so the game sees the same
+        bone frames and the mesh deforms the same."""
+        G = [_mat(game_to_blender(row_to_col(b["world"]))) for b in bones]
+        targets = _display_targets(bones)
+        corr, length, ydir = [], [], []
+        for i, b in enumerate(bones):
+            head = G[i].to_translation()
+            y = G[i].to_3x3().col[1].normalized()
+            d, ln = None, 0.0
+            if targets[i]:
+                t = sum((G[k].to_translation() for k in targets[i]), head * 0) / len(targets[i])
+                if (t - head).length > 1e-3:
+                    d, ln = (t - head).normalized(), (t - head).length
+            if d is None:                                      # end of a chain: carry on the parent's direction
+                p = b["parent"]
+                d = ydir[p] if p >= 0 else y
+                ln = max(0.3 * length[p], 0.005) if p >= 0 else 0.02
+            q = y.rotation_difference(d)
+            N = Matrix.Translation(head) @ (q.to_matrix() @ G[i].to_3x3()).to_4x4()
+            C = G[i].inverted() @ N
+            corr.append(C)
+            length.append(ln)
+            ydir.append(d)
+        return G, corr, length
+
+    def _corr(obj, n):
+        flat = obj.get("lswtss_corr")
+        if not flat or len(flat) != 16 * n:
+            return [Matrix.Identity(4) for _ in range(n)]
+        return [Matrix([list(flat[i * 16 + r * 4:i * 16 + r * 4 + 4]) for r in range(4)]) for i in range(n)]
+
     def build_armature(context, bones, name):
         arm = bpy.data.armatures.new(name)
         obj = bpy.data.objects.new(name, arm)
         context.collection.objects.link(obj)
         context.view_layer.objects.active = obj
+        G, corr, length = display_corrections(bones)
         bpy.ops.object.mode_set(mode="EDIT")
         ebs = []
-        for b in bones:
+        for i, b in enumerate(bones):
             eb = arm.edit_bones.new(b["name"])
             eb.head = (0, 0, 0)
-            eb.tail = (0, 0.02, 0)
-            eb.matrix = _mat(game_to_blender(row_to_col(b["world"])))
+            eb.tail = (0, length[i], 0)
+            eb.matrix = G[i] @ corr[i]
             ebs.append(eb)
         for b, eb in zip(bones, ebs):
             if b["parent"] >= 0:
                 eb.parent = ebs[b["parent"]]
         bpy.ops.object.mode_set(mode="OBJECT")
         obj["lswtss_bones"] = [b["name"] for b in bones]
+        obj["lswtss_corr"] = [v for C in corr for r in C for v in r]
+        arm.display_type = "OCTAHEDRAL"
+        obj.show_in_front = True
         return obj
 
     def build_meshes(context, arm_obj, bones, parts, name):
@@ -721,6 +791,7 @@ if bpy:
         obj.animation_data.action = act
         rest_local = [row_to_col(b["local"]) for b in bones]
         rest_local_b = [_mat(game_to_blender(m)) for m in rest_local]
+        corr = _corr(obj, len(bones))
         names = [b["name"] for b in bones]
         keys = list(range(anim.keys))
         frames = [anim.first + k / anim.ratio if anim.ratio else k for k in keys]   # key -> game frame
@@ -731,7 +802,7 @@ if bpy:
             vals = anim.values(k)
             for i, n in enumerate(names):
                 m = _mat(game_to_blender(local_matrix(vals[i], rest_local[i])))
-                basis = rest_local_b[i].inverted() @ m
+                basis = corr[i].inverted() @ rest_local_b[i].inverted() @ m @ corr[i]
                 t, q, sc = basis.decompose()
                 for c in range(3):
                     loc[n][c].append(t[c])
@@ -856,6 +927,8 @@ if bpy:
         sc = context.scene
         keep = sc.frame_current
         prev = [None] * len(names)
+        corr = _corr(obj, len(names))
+        parent_ix = [names.index(obj.pose.bones[n].parent.name) if obj.pose.bones[n].parent else -1 for n in names]
         out = []
         for f in range(sc.frame_start, sc.frame_end + 1):
             sc.frame_set(f)
@@ -863,7 +936,9 @@ if bpy:
             for i, n in enumerate(names):
                 pb = obj.pose.bones[n]
                 local = pb.parent.matrix.inverted() @ pb.matrix if pb.parent else pb.matrix
-                m = _to_game(local)
+                p = parent_ix[i]
+                local = (corr[p] if p >= 0 else Matrix.Identity(4)) @ local @ corr[i].inverted()   # undo the display turn
+                m = flip_z(_to_game(local))                          # model space -> curve space
                 R = [[m[r][c] for c in range(3)] for r in range(3)]
                 for c in range(3):                                   # drop any scale
                     ln = math.sqrt(sum(R[r][c] ** 2 for r in range(3))) or 1.0
@@ -921,9 +996,13 @@ if bpy:
                 samples = sample_action(context, obj, names)
                 # bones whose movement or rotation now differs from the rest pose are switched on
                 flags = list(template.node_flags)
+                corr = _corr(obj, len(names))
                 for i, n in enumerate(names):
                     b = obj.data.bones[n]
-                    rest = _to_game(b.parent.matrix_local.inverted() @ b.matrix_local if b.parent else b.matrix_local)
+                    rl = b.parent.matrix_local.inverted() @ b.matrix_local if b.parent else b.matrix_local
+                    if b.parent:
+                        rl = corr[names.index(b.parent.name)] @ rl
+                    rest = flip_z(_to_game(rl @ corr[i].inverted()))
                     rt = [rest[0][3], rest[1][3], rest[2][3]]
                     rr = euler_xyz_from_matrix([[rest[r][c] for c in range(3)] for r in range(3)])
                     for row in samples:

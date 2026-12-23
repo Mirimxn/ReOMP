@@ -49,3 +49,10 @@ animation are not written; the game then uses the main one (as in files that hav
 Replacing a shared animation (for example `basic_male_minifig/idle_dx11.an4`) changes it for every character that
 uses it. The `.clip` that plays it is not changed; if your animation is much longer or shorter than the original,
 events timed in the clip (footsteps, effects) may not line up.
+
+## Changes in 0.4.0
+
+- Fixed: animations were applied without the z mirror the game stores curves in, so knees and elbows bent backwards
+  and fingers swapped sides. Animations imported or exported with 0.3 need re-importing with 0.4.
+- Bones now point along their chain (legs down, fingers outward). Only the display changes: the add-on keeps a
+  per-bone correction on the armature and removes it on export. Re-import characters made with 0.3 to get it.

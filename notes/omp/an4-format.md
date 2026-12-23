@@ -56,6 +56,14 @@ documented for older LEGO games; their ANI-D sampler was the starting point. Off
 - Sections: [0] (scale, min) f32 pairs for every animated curve, [1] constants, [2] u16 type per node x curve,
   [3] key groups (stride bytes each, 4 keys per group), [4] u8 per node: bit 2 = translation active, bit 1 = rotation active.
 - Curves per node (6): tx ty tz, then Euler rx ry rz (radians).
+- The curves live in a z-mirrored copy of the model space: local = F * (T(tx,ty,tz) * Rz*Ry*Rx) * F with F = diag(1,1,-1)
+  (column vectors). Evidence: on the minifig, bind offsets with +z are keyed with -z (LeftIndexFinger1 +0.021 / -0.021,
+  toes -0.022 / +0.022) and x rotations have the opposite sign of the bind pose (LeftForeArm bind +47 deg, idle -41.8).
+  Without F the knees and elbows bend backwards and the index and pinky fingers swap sides. TTGames-Workshop applies the
+  same reflection to ANI-D curves (Euler(-rx, -ry, rz)).
+- The GHG joint record (76 bytes after the name) starts with a 4x4 orient matrix (also z-mirrored relative to the bind
+  pose) and a 3-float locator. Animation node flags seen on TSS minifigs are only 1 and 2, so the orient matrix is not
+  applied on top of the curves.
 - Type word: with flags & 0x20 the low 15 bits are the type and bit 15 = stepped. 14 = 0, 15 = 1,
   >= 16 = constant `type * scale + minimum`, 6 = u32 per group: low byte value + four 6-bit blend positions,
   7 = four u16: value + 12-bit blends. value = (v0 + (v1 - v0) * blend[key % 4]) * curve scale + curve min,
