@@ -548,7 +548,9 @@ def encode_block(samples, template, node_flags=None, timing=None):
     end = al(o_flags + nodes)
     b = bytearray(end)
     b[0:0x50] = template.a[0:0x50]
-    struct.pack_into(e + "6H", b, 4, nodes, K, stride, 0, curves, 0xFFFF)
+    # +14 keeps the original's value: the game's minifig animations have 0 there, and a block written with
+    # 0xFFFF (copied from an R2 walk) stayed frozen on its first key in the game
+    struct.pack_into(e + "6H", b, 4, nodes, K, stride, 0, curves, struct.unpack_from(e + "H", template.a, 14)[0])
     b[16], b[17], b[18], b[19] = 0, 0, 0, flags
     frames, ratio, first = timing if timing else (K, 1.0, 0.0)
     struct.pack_into(e + "H", b, 22, frames)
