@@ -596,7 +596,10 @@ function apply(d0,plan,ctx){
   if(plan.nodeNames)for(const [p0,,nb] of edits.slice()){if(nb.length<26||nb[0]!==2||nb[4]!==1)continue;
     const ln=nb[21]|nb[22]<<8|nb[23]<<16|nb[24]<<24;const np=latin(nb,25,25+ln).replace(/\0+$/,'').toLowerCase();
     const names=plan.nodeNames[np];if(!names||!/\.gsc$/.test(np))continue;const at=nodeNameAt(d0,p0);if(!at)continue;
-    if(names.includes(at.name)||/^loc_/i.test(at.name))continue;const want=names.find(n=>!/^loc_/i.test(n));if(!want)continue;
+    if(names.includes(at.name)||/^loc_/i.test(at.name))continue;
+    // (a scene that keeps its size: a name that fits in the old one's place, if the model has one)
+    const fits=(n)=>!(ctx&&ctx.sameSize)||n.length+1<=at.len-4;
+    const want=names.find(n=>!/^loc_/i.test(n)&&fits(n))||names.find(n=>!/^loc_/i.test(n));if(!want)continue;
     const b=enc(want+'\0');edits.push([at.pos,at.len,cat([u32le(b.length),b])]);log.push(np.split('/').pop()+': draws '+want+' (was '+at.name+')');}
   // an item's other meshes, hidden when its main model is swapped (the DC15's barrel end would stay on the new
   // gun): their renders name an object their model doesn't have, so nothing is drawn
@@ -619,7 +622,12 @@ function apply(d0,plan,ctx){
       if(nb.length<26||nb[0]!==2||nb[4]!==1||d0[pos]!==2||d0[pos+4]!==1||nb.length===oldLen)continue;
       const L=dv(d0).getUint32(pos+21,true);const nl=nb[21]|nb[22]<<8|nb[23]<<16|nb[24]<<24;
       if(nl>L){const np=latin(nb,25,25+nl-1);inPlace.tooLong.add(np);continue;}
-      const b=new Uint8Array(oldLen);b.set(nb.subarray(0,21));dv(b).setUint32(21,L,true);b.set(nb.subarray(25,25+nl),25);e[2]=b;}}
+      const b=new Uint8Array(oldLen);b.set(nb.subarray(0,21));dv(b).setUint32(21,L,true);b.set(nb.subarray(25,25+nl),25);e[2]=b;}
+    // text fields (u32 length, text): a shorter text keeps the old length, padded with zeros; a longer one can't
+    for(const e of edits){const [pos,oldLen,nb]=e;if(nb.length===oldLen||nb.length<5||oldLen<5)continue;
+      if(dv(d0).getUint32(pos,true)!==oldLen-4||(nb[0]|nb[1]<<8|nb[2]<<16|nb[3]<<24)!==nb.length-4)continue;
+      if(nb.length>oldLen){inPlace.tooLong.add(latin(nb,4,nb.length).replace(/\0+$/,''));continue;}
+      const b=new Uint8Array(oldLen);dv(b).setUint32(0,oldLen-4,true);b.set(nb.subarray(4),4);e[2]=b;}}
   // size-changing edits, highest position first, growing every enclosing object and the object list
   // the same field edited twice (two parts of one entity both carrying its lift or locator): the last edit wins
   {const byPos=new Map();for(const e of edits)byPos.set(e[0],e);edits.length=0;edits.push(...byPos.values());}
