@@ -56,3 +56,7 @@ Observers and filters run on the game's loading thread in registration order. An
 Up to 1.0.3 this mod also hooked `NttResourceHandle::IsFileExists`, as the original v1 did, to answer "exists" for mod files the archive index doesn't list. To decide, it read the resource handle's path, and for some handles that read crashes the game outright: near the Federal District puzzle in Coruscant the game crashed whenever any mod with registered files was installed. 1.1.0 removes that hook. New characters, vehicles and their previews still load without it.
 
 For a while the crash was blamed on replaced level population scenes and on the palette, because tests with those were the ones that went to that spot. Unchanged copies of both crashed only because of this hook; they can be registered like any other file.
+
+## Archive positions of replaced files (1.3.1)
+
+The game identifies a file by its archive position: the resource load queue looks resources up by it and hashes it into their keys. Up to 1.3.0 a registered file answered the position lookup with "found" but no position, so the game used whatever value was left over, usually another file's position. A replaced animation then loaded but never played. Since 1.3.1 a registered file that the archives also have answers with the original's own position, so it keeps the identity it has in the unmodded game, while its bytes still come from the mod file. The log notes each file once (`uses the original's archive position`). A registered file the archives don't have answers as before.

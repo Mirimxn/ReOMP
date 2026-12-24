@@ -73,11 +73,19 @@ public static partial class AssetReplacement
         }
     );
 
-    // Vtable slot 31 looks a path up in the archives and writes where its data is (archive index and
-    // offset) to arg1. Registered files answer "found" without a position, as OMP always did: answering
-    // "not found" for replaced archive files (1.0.2) made the game crash with ordinary character mods.
+    // Vtable slot 31 looks a path up in the archives and writes where its data is (archive index << 56 |
+    // offset) to arg1. Answering "not found" for replaced archive files (1.0.2) made the game crash with
+    // ordinary character mods, so registered files answer "found".
+    //
+    // Up to 1.3.0 they answered "found" without writing a position. The caller (0x33eb8c0 in the Steam build)
+    // then returns whatever its stack slot held, usually another file's position. The game uses that position
+    // as the file's identity: the resource load queue looks resources up by it and hashes it into their keys,
+    // and read requests are sorted by it. Replaced animations loaded but never played (2026-12-24 tests),
+    // most likely because of that mix-up. Since 1.3.1 a replaced archive file answers with the original's own
+    // position, so it keeps the identity it has without mods; only the bytes come from the mod file (create-file
+    // hook). A registered file the archives don't have still answers "found" without a position.
     // Files the game reads straight from that position (level population scenes, SYSTEMS/POPULATION
-    // data) therefore can't be replaced through this mod yet; see mod.md.
+    // data) still can't be replaced through this mod; see mod.md.
     static readonly CFuncHook1<CApi1.NuFileDeviceDat.FileGetPositionMethod.NativeDelegate> _getPositionHook = new(
         CApi1.NuFileDeviceDat.FileGetPositionMethod.Info.NativePtr,
         (nativeDataRawPtr, arg0, arg1) =>
@@ -95,6 +103,11 @@ public static partial class AssetReplacement
                     }
                     if (IsRegistered(canon))
                     {
+                        var found = _getPositionHook!.Trampoline!(nativeDataRawPtr, arg0, arg1);
+                        if (found != 0)
+                        {
+                            LogPositionOnce(canon, Marshal.ReadInt64(arg1));
+                        }
                         return 1;
                     }
                 }
@@ -102,6 +115,16 @@ public static partial class AssetReplacement
             return _getPositionHook!.Trampoline!(nativeDataRawPtr, arg0, arg1);
         }
     );
+
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _positionLogged = new();
+
+    static void LogPositionOnce(string canon, long position)
+    {
+        if (_positionLogged.TryAdd(canon, 0))
+        {
+            Log($"{canon}: uses the original's archive position 0x{position:X16}");
+        }
+    }
 
     // There used to be a hook on NttResourceHandle.IsFileExists here, from the original v1, answering "exists"
     // for mod files the archive index doesn't list. It read the handle's ResourcePath1, which crashes the game
