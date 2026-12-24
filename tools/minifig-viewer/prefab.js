@@ -587,7 +587,7 @@ function apply(d0,plan,ctx){
   // longer list is not loaded. So the list keeps its records: a replaced file's record is renamed to the new file
   // (keeping its id), and every handle in the scene that named the old file names the new one, like a hand edit of the
   // scene would. Characters of the scene that share that file change with it.
-  const inPlace=ctx&&ctx.inPlace?{renames:new Map(),extra:[],shared:new Set(),tooLong:new Set(),sameSize:!!ctx.sameSize}:null;
+  const inPlace=ctx&&ctx.inPlace?{renames:new Map(),extra:[],shared:new Set(),tooLong:new Set(),dropped:new Set(),sameSize:!!ctx.sameSize}:null;
   if(inPlace){const L=(x)=>x.toLowerCase();
     for(const [op,oid,np,nid] of swaps){if(L(op)===L(np))continue;const r=inPlace.renames.get(L(op));
       if(!r)inPlace.renames.set(L(op),{op,oid,np,nid});else if(L(r.np)!==L(np))inPlace.extra.push([np,nid]);}
@@ -629,7 +629,12 @@ function apply(d0,plan,ctx){
         const b=enc(want+'\0');edits.push([at.pos,at.len,cat([u32le(b.length),b])]);log.push(np.split('/').pop()+': draws '+want+' (was '+at.name+')');}}}
   // a scene patched while the game unpacks it (sameSize): it must keep its size, so a handle that names another
   // file keeps its length, the new path padded with zeros (as a hand edit of the scene does); a longer path can't
-  if(inPlace&&ctx.sameSize){for(const e of edits){const [pos,oldLen,nb]=e;
+  if(inPlace&&ctx.sameSize){
+    // a texture for a slot the scene leaves empty, or a slot cleared, would change the size: left as the scene has it
+    for(let i=edits.length-1;i>=0;i--){const [pos,oldLen,nb]=edits[i];if(d0[pos]!==2||nb[0]!==2||nb.length===oldLen)continue;
+      if(!d0[pos+4]&&nb[4]){const nl=nb[21]|nb[22]<<8|nb[23]<<16|nb[24]<<24;inPlace.dropped.add('empty slot: '+latin(nb,25,25+nl-1).split('/').pop());edits.splice(i,1);}
+      else if(d0[pos+4]&&!nb[4]){inPlace.dropped.add('cleared slot kept: '+(handlePath(d0,pos)||'').split('/').pop());edits.splice(i,1);}}
+    for(const e of edits){const [pos,oldLen,nb]=e;
       if(nb.length<26||nb[0]!==2||nb[4]!==1||d0[pos]!==2||d0[pos+4]!==1||nb.length===oldLen)continue;
       const L=dv(d0).getUint32(pos+21,true);const nl=nb[21]|nb[22]<<8|nb[23]<<16|nb[24]<<24;
       if(nl>L){const np=latin(nb,25,25+nl-1);inPlace.tooLong.add(np);continue;}
@@ -674,7 +679,7 @@ function apply(d0,plan,ctx){
         log.push('source path '+cur+' → '+want);}
       // its resource id: new, so the character doesn't share the base's roster id (the rename above already did this when it found it)
       if(!(so>0)){const ip=at+2+want.length+1;const oid=out.slice(ip,ip+16);const rid=rand16();for(const o of findAll(out,oid))out.set(rid,o);}}}
-  if(inPlace){const r=renameInPlace(out,inPlace,log);return {data:r.data,selfPath:C.newSelfPath,log,idMap:r.idMap,unplaced:r.unplaced,shared:[...inPlace.shared],tooLong:[...inPlace.tooLong],renames:[...inPlace.renames.values()],nodeRenames:ctx.nodeRenames||[]};}
+  if(inPlace){const r=renameInPlace(out,inPlace,log);return {data:r.data,selfPath:C.newSelfPath,log,idMap:r.idMap,unplaced:r.unplaced,shared:[...inPlace.shared],tooLong:[...inPlace.tooLong],dropped:[...inPlace.dropped],renames:[...inPlace.renames.values()],nodeRenames:ctx.nodeRenames||[]};}
   // header load list: new textures, swapped models
   const H=Deps(out);const paths=[];for(let k=0;k<H.nrec;k++)paths.push(H.path(H.recNode(k)));
   const entries=[];

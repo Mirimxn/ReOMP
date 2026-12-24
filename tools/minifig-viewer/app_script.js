@@ -1401,7 +1401,9 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   if(inScene){   // NPC editor, puzzle character: the puzzle scene is changed while the game unpacks it (the game reads
     // these scenes from their place in the archives, so a whole replaced scene is never used): same size, as a hand edit
     if(pre.tooLong&&pre.tooLong.length)throw new Error('these names are longer than the files they replace in the scene: '+pre.tooLong.map(x=>x.split('/').pop()).join(', '));
-    if(pre.data.length!==CH.bytes.length)throw new Error('the change needs a bigger scene (an added part or item?), which the game would not load. Only part, model and texture changes and colours work for puzzle characters.');
+    if(pre.data.length!==CH.bytes.length){const grew=[];const D=pre.data.length-CH.bytes.length;
+      throw new Error('the change makes the scene '+Math.abs(D)+' bytes '+(D>0?'bigger':'smaller')+', which the game would not load (an added part or item?). Only part, model and texture changes and colours work for puzzle characters.'+(pre.log&&pre.log.length?' Changes made: '+pre.log.slice(-6).join('; '):''));}
+    if(pre.dropped&&pre.dropped.length)say('Left as the scene has them (the scene can\'t grow): '+pre.dropped.join(', '),true);
     const patches=scenePatches(CH.bytes,pre.data);
     if(!patches.length)throw new Error('nothing changed in the scene');
     const manifest={name:name||(npc.alias+' ('+npc.area+')'),version:'1.0.0',description:desc||('Changes '+npc.alias+' in '+npc.scene.split('/').pop()+'.'),
@@ -1415,7 +1417,8 @@ async function exportMod(){if(!CH)return;const C=CH.C;
     say((self.MM?MM.done(mod):'Exported '+mod+'.zip')+': '+npc.alias+' ('+C.root+') changed in '+npc.scene.split('/').pop()+'.'+
       (pre.shared&&pre.shared.length?' The scene keeps its own file list, so a file is replaced for everyone in it: '+others.join(', ')+' change too where they used '+pre.shared.map(x=>x.split('/').pop()).join(', ')+'.':'')+
       (pre.unplaced&&pre.unplaced.length?' No room in the scene\'s list for '+pre.unplaced.map(x=>x.split('/').pop()).join(', ')+': it will not show.':'')+
-      ' Another mod that replaces the same scene would clash with it.');return;}
+      (pre.dropped&&pre.dropped.length?' Left as the scene has them (it can\'t grow): '+pre.dropped.join(', ')+'.':'')+
+      ' Another mod that changes the same characters of this scene would clash with it.');return;}
   if(npc){   // NPC editor: a renamed copy (same name length) that only this area's population scene points at
     const hx=(b)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
     const find=PF.unhex(npc.closeUpHandle);const fv=new DataView(find.buffer);const at=npc.prefix??4;   // the UID before a population entry's handle
