@@ -69,3 +69,12 @@ documented for older LEGO games; their ANI-D sampler was the starting point. Off
   7 = four u16: value + 12-bit blends. value = (v0 + (v1 - v0) * blend[key % 4]) * curve scale + curve min,
   v1 = the next group's value.
 - Checked: decoded translations equal the skeleton's local bind offsets; R2 poses render correctly (`render_r2.py`).
+
+## Getting an edited animation into the game (tested 2026-12-24)
+
+- A replacement .an4 registered as a mod file (v1 register-custom-resource) is requested and read (the first pose
+  shows) but never plays. Appending a new block left the default pose; moving later data crashed.
+- The same edit as same-length `asset-replacement/patch` actions on the game's own file plays correctly.
+  So edits must keep the file's size: re-encode only curves the original keys (`patch_curves`).
+- Open question for asset-replacement: why a served .an4 doesn't play (the game may read animation data again
+  from the archive position).

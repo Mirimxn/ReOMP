@@ -63,3 +63,14 @@ events timed in the clip (footsteps, effects) may not line up.
   `minVersion` for v1, as the ReOMP Mod Manager requires. Export also writes `<mod>-<version>.zip` next to the
   mod folder: import that zip in the Mod Manager (it installs a higher version as an update). Don't export into
   the game's `mods` folder; the manager owns it.
+
+## Changes in 0.5.0
+
+- Export now writes a patch mod (`asset-replacement/patch` actions, mod.json only) instead of a replacement .an4.
+  Tested in game: an .an4 served as a mod file loads but never plays (the character freezes on its first frame,
+  even with a near-original file), while the same bytes applied as patches while the game unpacks its own file play.
+- Limit: only curves the original animation already keys can change (that keeps the file's size, which patches
+  need). Export reports every move it had to leave out, with the bone and channel. Pick an original that already
+  moves the bones you want to animate.
+- Exporting again to the same mod replaces that animation's patches and keeps the others; each export raises the
+  version so the Mod Manager installs it as an update.

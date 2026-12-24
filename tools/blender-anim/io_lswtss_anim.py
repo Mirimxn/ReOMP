@@ -10,7 +10,7 @@
 bl_info = {
     "name": "LEGO Skywalker Saga animations (.an4)",
     "author": "ReOMP (decoder based on TTGames-Workshop research)",
-    "version": (0, 4, 0),
+    "version": (0, 5, 0),
     "blender": (3, 6, 0),
     "location": "File > Import / Export",
     "description": "Import game characters (.ghg) and animations (.an4); export animations as a mod",
@@ -598,6 +598,101 @@ def patch_curves(data, new_values, clip=0):
     return bytes(data[:hl]) + bytes(body)
 
 
+CHANNELS = ("move X", "move Y", "move Z", "rotate X", "rotate Y", "rotate Z")
+
+
+def plan_patch(template, samples, rest, names):
+    """Which curves an edit touches. samples[key][node] = 6 curve-space values; rest[node] = the rest pose in curve
+    space. Returns ({(node, curve): values} for curves the original keys, [warnings for the others]).
+
+    Only curves the original already keys can be changed without changing the file's size, and only same-size
+    changes reach the game (as patches; a replaced .an4 file doesn't play)."""
+    orig = [template.values(k) for k in range(template.keys)]
+    edits, skipped = {}, []
+    for n in range(template.nodes):
+        for c in range(6):
+            tol = 2e-4 if c < 3 else 0.0035
+            ov = [orig[k][n][c] if orig[k][n][c] is not None else rest[n][c] for k in range(template.keys)]
+            nv = [samples[k][n][c] for k in range(template.keys)]
+            diff = max(abs(a - b) if c < 3 else abs(math.remainder(a - b, 2 * math.pi)) for a, b in zip(ov, nv))
+            if diff <= tol:
+                continue
+            d = template.desc[n * template.curves + c]
+            if d["active"] and d["kind"] == 6:
+                edits[(n, c)] = nv
+            else:
+                skipped.append("%s %s (%s)" % (names[n], CHANNELS[c], "%.1f deg" % math.degrees(diff) if c >= 3 else "%.3f" % diff))
+    return edits, skipped
+
+
+def patch_actions(orig, new, game_path):
+    """asset-replacement/patch actions that turn the original file's bytes into `new` (same length) as the game
+    unpacks it. Changed bytes close together share one patch; each `find` is at least 32 bytes and unique in the
+    file, so it can't hit other files by chance."""
+    if len(orig) != len(new):
+        raise FormatError("A patch can't change the file's size")
+    runs = []
+    for i in range(len(orig)):
+        if orig[i] != new[i]:
+            if runs and i - runs[-1][1] <= 48:
+                runs[-1][1] = i
+            else:
+                runs.append([i, i])
+    acts = []
+    for s0, e0 in runs:
+        pad = 0
+        while True:
+            a, b = max(0, s0 - 12 - pad), min(len(orig), e0 + 13 + pad)
+            if b - a >= 32 and orig.count(orig[a:b]) == 1:
+                break
+            if a == 0 and b == len(orig):
+                break
+            pad += 4
+        acts.append({"typeId": "asset-replacement/patch",
+                     "payload": {"path": game_path, "find": orig[a:b].hex(), "replace": new[a:b].hex()}})
+    return acts
+
+
+ASSET_REPLACEMENT_MIN_VERSION = "1.0.0"
+
+
+def write_patch_mod(mod_dir, mod_name, game_path, actions):
+    """Writes (or updates) a patch mod: mod.json only. This animation's earlier patches are replaced, other
+    animations' patches are kept. Also writes <mod>-<version>.zip next to the folder for the Mod Manager."""
+    import json
+    import zipfile
+    os.makedirs(mod_dir, exist_ok=True)
+    mpath = os.path.join(mod_dir, "mod.json")
+    man = {}
+    if os.path.exists(mpath):
+        with open(mpath, encoding="utf-8-sig") as f:
+            man = json.load(f)
+    old = str(man.get("version", ""))
+    ver = [1, 0, 0]
+    if old:
+        ver = ([int(x) if x.isdigit() else 0 for x in old.split(".")] + [0, 0, 0])[:3]
+        ver[2] += 1
+    version = "%d.%d.%d" % tuple(ver)
+    key = game_path.replace("\\", "/").lower()
+    kept = [a for a in man.get("actions", [])
+            if str(a.get("payload", {}).get("path", "")).replace("\\", "/").lower() != key]
+    deps = [d for d in man.get("dependencies", []) if d.get("id") != "asset-replacement"]
+    deps.append({"id": "asset-replacement", "minVersion": ASSET_REPLACEMENT_MIN_VERSION})
+    man = {"name": man.get("name", mod_name),
+           "description": man.get("description", "Animations made in Blender."),
+           "version": version, "dependencies": deps, "actions": kept + actions}
+    with open(mpath, "w", encoding="utf-8") as f:
+        json.dump(man, f, indent=1)
+    mod_id = os.path.basename(os.path.normpath(mod_dir))
+    zpath = os.path.join(os.path.dirname(os.path.normpath(mod_dir)), "%s-%s.zip" % (mod_id, version))
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+        for root, _, files in os.walk(mod_dir):
+            for fn in files:
+                full = os.path.join(root, fn)
+                z.write(full, os.path.join(mod_id, os.path.relpath(full, mod_dir)).replace(os.sep, "/"))
+    return mpath, zpath
+
+
 def replace_block(data, new_block, nodes, clip=0):
     """Copy of an original .an4 whose main animation block (the one driving `nodes` bones) is replaced in place.
 
@@ -1031,7 +1126,8 @@ if bpy:
         return out
 
     class EXPORT_OT_lswtss_an4(bpy.types.Operator):
-        """Export the active game armature's animation to the game: writes a mod that replaces one game animation"""
+        """Export the active game armature's animation to the game: a mod that patches one game animation as the
+        game unpacks it (the game doesn't play a replaced .an4 file)"""
         bl_idname = "export_anim.lswtss_an4"
         bl_label = "Export LSWTSS animation (mod)"
         bl_options = {"REGISTER"}
@@ -1076,32 +1172,35 @@ if bpy:
                 # same keys, length and timing as the original: the game plays the clip for its own length,
                 # and an animation with fewer keys holds its last pose (or never moves) in the game
                 samples = sample_action(context, obj, names, template_times(template))
-                # bones whose movement or rotation now differs from the rest pose are switched on
-                flags = list(template.node_flags)
                 corr = _corr(obj, len(names))
+                rest = []
                 for i, n in enumerate(names):
                     b = obj.data.bones[n]
                     rl = b.parent.matrix_local.inverted() @ b.matrix_local if b.parent else b.matrix_local
                     if b.parent:
                         rl = corr[names.index(b.parent.name)] @ rl
-                    rest = flip_z(_to_game(rl @ corr[i].inverted()))
-                    rt = [rest[0][3], rest[1][3], rest[2][3]]
-                    rr = euler_xyz_from_matrix([[rest[r][c] for c in range(3)] for r in range(3)])
-                    for row in samples:
-                        v = row[i]
-                        if max(abs(v[c] - rt[c]) for c in range(3)) > 1e-4:
-                            flags[i] |= 2
-                        if max(abs(math.remainder(v[3 + c] - rr[c], 2 * math.pi)) for c in range(3)) > 1e-3:
-                            flags[i] |= 1
-                block = encode_block(samples, template, flags, (template.frames, template.ratio, template.first))
-                out = replace_block(data, block, template.nodes)
+                    m = flip_z(_to_game(rl @ corr[i].inverted()))
+                    rest.append([m[0][3], m[1][3], m[2][3]] +
+                                list(euler_xyz_from_matrix([[m[r][c] for c in range(3)] for r in range(3)])))
+                edits, skipped = plan_patch(template, samples, rest, names)
+                if not edits:
+                    raise FormatError("Nothing the game can use changed. " + (
+                        "These moves aren't keyed in the original, so they can't be added: " + ", ".join(skipped[:12])
+                        if skipped else "The action matches the original."))
+                out = patch_curves(data, edits)
                 Animation(out)                                   # read it back before writing anything
+                acts = patch_actions(data, out, game_path)
                 mod_dir = os.path.join(bpy.path.abspath(self.directory), self.mod_name)
-                dest, zpath = write_mod(mod_dir, self.mod_name, game_path, out)
+                dest, zpath = write_patch_mod(mod_dir, self.mod_name, game_path, acts)
             except (FormatError, OSError, struct.error, ValueError) as ex:
                 self.report({"ERROR"}, str(ex))
                 return {"CANCELLED"}
-            self.report({"INFO"}, "Wrote %s (%d keys). Import %s in the Mod Manager" % (dest, len(samples), zpath))
+            if skipped:
+                # the app must say when something won't reach the game
+                self.report({"WARNING"}, "%d moves aren't keyed in the original and were left out (only curves the "
+                            "original animates can change): %s%s" % (len(skipped), ", ".join(skipped[:10]),
+                                                                       " ..." if len(skipped) > 10 else ""))
+            self.report({"INFO"}, "Changed %d curves of %s. Import %s in the Mod Manager" % (len(edits), game_path, zpath))
             return {"FINISHED"}
 
     def _menu_export(self, context):
