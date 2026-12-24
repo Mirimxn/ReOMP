@@ -116,6 +116,13 @@ function gscNodeNames(d){const t=find(d,enc('LBTN'));if(t<0)return [];const n=(d
 function nodeNameAt(d,h){const e=h+handleLen(d,h);if(e+9>d.length||d[e]!==2||d[e+1]|d[e+2]|d[e+3]|d[e+4])return null;
   const n=(d[e+5]|d[e+6]<<8|d[e+7]<<16|d[e+8]<<24)>>>0;if(!n||n>256||e+9+n>d.length)return null;
   return {pos:e+5,len:4+n,name:latin(d,e+9,e+9+n).replace(/\0+$/,'')};}
+// a model's object name shortened in place in its name table (the rest padded with zeros, so the other names keep their place)
+function renameNode(d,from,to){if(to.length>from.length)throw new Error('the new name must not be longer');const t=find(d,enc('LBTN'));if(t<0)return d;
+  const n=(d[t+8]<<24|d[t+9]<<16|d[t+10]<<8|d[t+11])>>>0;const out=d.slice();const at=find(out,enc('\0'+from+'\0'),t+11);
+  if(at<0||at>t+12+n)return d;
+  // only the table's last name: the zeros would read as extra empty names, which must not come before other names
+  for(let i=at+1+from.length+1;i<t+12+n;i++)if(out[i])throw new Error('its object '+from+' is not the last name of the model, so it can\'t be shortened to fit the scene');
+  for(let i=0;i<from.length;i++)out[at+1+i]=i<to.length?to.charCodeAt(i):0;return out;}
 function companionDir(d){try{const D=Deps(d);for(let k=0;k<D.nrec;k++){const p=D.path(D.recNode(k));
   if(/\.(nxg_textures|pc_shaders)$/i.test(p)&&p.includes('/'))return p.slice(0,p.lastIndexOf('/')+1).toUpperCase();}}catch(e){}return null;}
 function addDependencies(d,entries){const D=Deps(d);let blob=[...D.blob];const nodes=D.nodes.map(n=>n.slice());let nfiles=D.nfiles;const recs=D.recs.slice();
@@ -599,7 +606,11 @@ function apply(d0,plan,ctx){
     if(names.includes(at.name)||/^loc_/i.test(at.name))continue;
     // (a scene that keeps its size: a name that fits in the old one's place, if the model has one)
     const fits=(n)=>!(ctx&&ctx.sameSize)||n.length+1<=at.len-4;
-    const want=names.find(n=>!/^loc_/i.test(n)&&fits(n))||names.find(n=>!/^loc_/i.test(n));if(!want)continue;
+    let want=names.find(n=>!/^loc_/i.test(n)&&fits(n));
+    // none fits: a shortened name, which the packed model's own name table takes too (plan.nodeRenames, see renameNode)
+    if(!want){const full=names.find(n=>!/^loc_/i.test(n));if(!full)continue;
+      if(ctx&&ctx.sameSize&&at.len-5>=3){let short=full.slice(0,at.len-5);let k=0;while(names.some(n=>n!==full&&n===short)&&k<36)short=full.slice(0,at.len-6)+(k++).toString(36);
+        (ctx.nodeRenames=ctx.nodeRenames||[]).push({model:np,from:full,to:short});want=short;}else want=full;}
     const b=enc(want+'\0');edits.push([at.pos,at.len,cat([u32le(b.length),b])]);log.push(np.split('/').pop()+': draws '+want+' (was '+at.name+')');}
   // an item's other meshes, hidden when its main model is swapped (the DC15's barrel end would stay on the new
   // gun): their renders name an object their model doesn't have, so nothing is drawn
@@ -663,7 +674,7 @@ function apply(d0,plan,ctx){
         log.push('source path '+cur+' → '+want);}
       // its resource id: new, so the character doesn't share the base's roster id (the rename above already did this when it found it)
       if(!(so>0)){const ip=at+2+want.length+1;const oid=out.slice(ip,ip+16);const rid=rand16();for(const o of findAll(out,oid))out.set(rid,o);}}}
-  if(inPlace){const r=renameInPlace(out,inPlace,log);return {data:r.data,selfPath:C.newSelfPath,log,idMap:r.idMap,unplaced:r.unplaced,shared:[...inPlace.shared],tooLong:[...inPlace.tooLong],renames:[...inPlace.renames.values()]};}
+  if(inPlace){const r=renameInPlace(out,inPlace,log);return {data:r.data,selfPath:C.newSelfPath,log,idMap:r.idMap,unplaced:r.unplaced,shared:[...inPlace.shared],tooLong:[...inPlace.tooLong],renames:[...inPlace.renames.values()],nodeRenames:ctx.nodeRenames||[]};}
   // header load list: new textures, swapped models
   const H=Deps(out);const paths=[];for(let k=0;k<H.nrec;k++)paths.push(H.path(H.recNode(k)));
   const entries=[];
@@ -887,6 +898,6 @@ function objectNames(m){const seen=new Map();const isId=(c)=>(c>=48&&c<=57)||(c>
   return [...seen].filter(([,k])=>k.prefixed).sort((a,b)=>b[1].n-a[1].n||a[1].at-b[1].at).map(([s])=>s);}
 
 const unhex=(h)=>{const c=h.replace(/\s+/g,'');const o=new Uint8Array(c.length>>1);for(let i=0;i<o.length;i++)o[i]=parseInt(c.substr(2*i,2),16);return o;};
-return {hiddenBody,lookOf,lookWrites,lookFields,itemRenderPairs,itemExtras,gscNodeNames,nodeNameAt,companionDir,bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
+return {renameNode,hiddenBody,lookOf,lookWrites,lookFields,itemRenderPairs,itemExtras,gscNodeNames,nodeNameAt,companionDir,bodyIds,bodyTexIds,dualHands,unhex,latin,graft,graftable,Schema,objtable,Dec,Deps,readCharacter,apply,retargetHeader,headerId,modelStem,renameInHeader,soundPairs,animSet,itemsOf,itemHandles,mergeClasses,saberColours,saberWrites,itemPairs,verify,retargetTexture,wrapBC7,encodeBC7,bleedHidden,bc7size,zip,crc32,selfPath,srgb,lin,BODY_IDS,BODY_TEX_IDS,specialNames,enc,find,cat,rand16};
 })();
 if(typeof module!='undefined')module.exports=PF;

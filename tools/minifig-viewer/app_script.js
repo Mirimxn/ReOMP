@@ -1327,6 +1327,10 @@ async function exportMod(){if(!CH)return;const C=CH.C;
   say('Writing the prefab…');await tick();
   plan.nodeNames=await modelNodeNames(plan,files);
   const pre=PF.apply(CH.bytes,plan,{textures:texList,root:C.root,inPlace:inScene,sameSize:inScene});
+  // a puzzle scene's render keeps its name's length: a packed model whose object name was too long takes the shortened one
+  for(const r of pre.nodeRenames||[]){const f=files.find(x=>x[0].toLowerCase().replace(/\\/g,'/').endsWith(r.model));
+    if(!f){throw new Error(r.model.split('/').pop()+"'s object "+r.from+' is longer than the name the scene has room for');}
+    f[1]=PF.renameNode(f[1],r.from,r.to);say(r.model.split('/').pop()+': object '+r.from+' renamed '+r.to+' to fit the scene');}
   for(const a of CH.addItems||[]){const d=CH.donors[a.donor];if(!d)continue;const g=PF.graft(pre.data,d.bytes,a.name,{parent:'Items',merge:true});pre.data=g.data;
     for(const l of g.log)say(l);if(g.unlisted.length)console.warn('not in the load list of '+d.name,g.unlisted);}
   // a whole weapon copied from another character (Copy from other characters → Item): its meshes past the paired ones
